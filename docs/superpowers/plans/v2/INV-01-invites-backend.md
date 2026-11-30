@@ -20,36 +20,40 @@
 - Modify: `backend/api-app/src/main/java/dev/emitkit/api/orgs/MembersController.java` (add `DELETE /{userId}`)
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/orgs/MemberRemovalService.java`, `RemoveMemberResponse.java`
 - Modify: `backend/common/src/main/java/dev/emitkit/common/error/ErrorCode.java` (add `GONE(410)`)
+- Modify: `frontend/src/lib/api/appError.ts` (add `"GONE"` to `ERROR_CODES`), `frontend/src/lib/api/errorMessages.ts` (a message for `GONE`: "This link has expired or was already used."), `frontend/src/lib/api/client.test.ts` (the pinned code list grows from 22 to 23). The frontend pins the backend's code list, so the new code must land in the same PR
+- Modify: `backend/api-app/src/main/java/dev/emitkit/api/jobs/EncryptedColumns.java` (register `org_invites.token_enc`; the rewrap job already skips NULL values)
 - Test: `backend/domain/src/test/java/dev/emitkit/domain/INV01SchemaIT.java` (extends `PostgresIT`), `backend/api-app/src/test/java/dev/emitkit/api/invites/INV01InvitesIT.java`, `backend/api-app/src/test/java/dev/emitkit/api/orgs/INV01MemberRemovalIT.java`
 - Modify (test): `backend/api-app/src/test/java/dev/emitkit/api/orgs/OrgSyncServiceTest.java` (add the pin tests)
 
 ## Interfaces
 
 - **Consumes:**
-  - [FLAG-01](FLAG-01-feature-flags.md): `FeatureFlag.INVITES`, `@RequiresFlag`.
-  - [AUD-01](AUD-01-audit-core.md): `@Audited(action, target)` on service methods. Actions `member.invite`, `member.remove`.
-  - [NTF-01](NTF-01-outbox-relay.md): `DomainEventPublisher.publish(DomainEvent)` (MANDATORY, in the caller's transaction) and the sealed `DomainEvent` type `InviteCreated`.
+  - [FLAG-01](FLAG-01-feature-flags.md): `FeatureFlag.INVITES`, `@RequiresFlag` (only on routes with `{orgId}`; it checks only the global switch otherwise), `FeatureFlags.isEnabled(flag, orgId)`.
+  - [AUD-01](AUD-01-audit-core.md): `@Audited(action, targetType, target, org, metadata)` on service methods (`org` is required). Actions `member.invite`, `member.remove`.
+  - [NTF-01](NTF-01-outbox-relay.md): `DomainEventPublisher.publish(DomainEvent)` (MANDATORY, in the caller's transaction) and the record `InviteCreated(String id, String orgId, Instant occurredAt, String inviteId, String email, String role, String invitedByUserId, Instant expiresAt)`.
   - Existing: `OrgAccessService.require`, `Membership`, `Permission.MEMBER_ROLE_EDIT`, `OrgMemberRepository` (`countByOrgIdAndRole`), `OrganizationRepository.findByIdForUpdate`, `SecretCipher` (`encrypt(plaintext, SecretContext)`), `SecretContext(table, column, rowId)`, `UserRepository`, `OrgSyncService`, `VcsProvider.forProject(userId, RateLimitPolicy.INTERACTIVE).listOrgs()`.
 - **Produces:**
   - Table `org_invites` (below). Entity `dev.emitkit.domain.OrgInvite extends BaseEntity`. Repository `OrgInviteRepository` with `Optional<OrgInvite> findByTokenHash(String)`, `List<OrgInvite> findByOrgIdAndAcceptedAtIsNullOrderByCreatedAtDesc(String)`, `boolean existsByOrgIdAndEmailAndAcceptedAtIsNull(String, String)`, `Optional<OrgInvite> findByIdForUpdate(String)` (`@Lock(PESSIMISTIC_WRITE)`).
   - `ErrorCode.GONE(410)`: used for an expired or already-accepted invite.
-  - Event: `InviteCreated(String inviteId, String orgId, String email, Role role, String invitedByUserId, Instant expiresAt, String tokenEnc)`. `tokenEnc` is `SecretCipher.encrypt(rawToken, new SecretContext("org_invites", "token_enc", inviteId))`. The raw token never goes into the outbox. [INV-02](INV-02-invite-email.md) decrypts it with the same context. If NTF-01 names the components differently, use NTF-01's names and keep these values.
+  - Event: `new InviteCreated(Ids.newUlid(), orgId, Instant.now(), inviteId, email, role.name(), invitedByUserId, expiresAt)`, type string `InviteCreated` in the outbox. The payload carries **no token and no `tokenEnc`**. The raw token is stored only as `token_hash` (lookup) and `token_enc = SecretCipher.encrypt(rawToken, new SecretContext("org_invites", "token_enc", inviteId))`. [INV-02](INV-02-invite-email.md) loads the invite by `inviteId` and decrypts `token_enc` with the same context. Accept sets `token_enc` to NULL; cancel deletes the row.
   - Endpoints. All behind `INVITES` (404 when off).
 
 | Method & path | Permission | Request | Success | Errors |
 |---|---|---|---|---|
 | `GET /api/v1/orgs/{orgId}/invites` | MEMBER_ROLE_EDIT | none | 200 `InviteResponse[]` (pending only, newest first) | 403 non-admin; 404 non-member |
 | `POST /api/v1/orgs/{orgId}/invites` | MEMBER_ROLE_EDIT | `CreateInviteRequest` | 201 `InviteResponse` | 400 `VALIDATION_FAILED` (bad email or role); 409 `CONFLICT` (a pending invite for that email exists) |
-| `POST /api/v1/invites/{iid}/resend` | MEMBER_ROLE_EDIT | none | 200 `InviteResponse` | 410 `GONE` (already accepted); 404 unknown or non-member |
+| `POST /api/v1/invites/{iid}/resend` | MEMBER_ROLE_EDIT | none | 200 `InviteResponse` | 410 `GONE` (already accepted); 404 unknown, non-member, or flag off for the invite's org |
 | `DELETE /api/v1/invites/{iid}` | MEMBER_ROLE_EDIT | none | 204 | 409 `CONFLICT` (already accepted); 404 |
 | `POST /api/v1/invites/{token}/accept` | authenticated session (not a permission) | none | 200 `AcceptInviteResponse` | 401 `UNAUTHENTICATED` (no session); 404 `NOT_FOUND` (unknown token); 410 `GONE` (expired or already accepted); 409 `CONFLICT` (already a member of the org) |
-| `DELETE /api/v1/orgs/{orgId}/members/{userId}` | MEMBER_ROLE_EDIT | none | 200 `RemoveMemberResponse` | 409 `CONFLICT` (last admin); 404 (not a member) |
+| `DELETE /api/v1/orgs/{orgId}/members/{userId}` | MEMBER_ROLE_EDIT | none | 200 `RemoveMemberResponse` | 400 `VALIDATION_FAILED` "An organization needs at least one admin" (last admin; the same code and text the v1 role-change rule in `MembersController` returns); 404 (not a member) |
+
+  **Flag checks.** `@RequiresFlag(FeatureFlag.INVITES)` goes only on the routes with `{orgId}` (list, create, member DELETE). The `/invites/{iid}/…` and `/invites/{token}/accept` routes have no `{orgId}`, so FLAG-01 would check only the global switch and 404 an org on the allowlist. Those three methods carry no `@RequiresFlag`; the service loads the invite and calls `featureFlags.isEnabled(INVITES, invite.getOrgId())`, throwing `AppException(NOT_FOUND)` when it is off. An unknown token and a flag-off org give the same 404.
 
   - `CreateInviteRequest` JSON: `{"email": "string, valid email, max 255, stored lower-case", "role": "ADMIN|EDITOR|VIEWER"}`.
   - `InviteResponse` JSON: `{"id": "...", "email": "...", "role": "EDITOR", "invitedByLogin": "alice", "createdAt": "ISO instant", "expiresAt": "ISO instant", "expired": false}`. Never the token or its hash.
   - `AcceptInviteResponse` JSON: `{"orgId": "...", "role": "EDITOR"}`.
   - `RemoveMemberResponse` JSON: `{"willReturnOnSync": true}`. `true` only when the member has `role_source = SYNC` and GitHub still lists the org for that user. `false` for a `MANUAL` member.
-  - Audit: `member.invite` (`target_type = "invite"`, `target_id` = invite id, metadata `{"role": "..."}`; no token and no email in metadata). `member.remove` (`target_type = "member"`, `target_id` = user id, metadata `{"roleSource": "SYNC|MANUAL"}`).
+  - Audit: `member.invite` (`targetType = "invite"`, `target = "#result.id"`, `org = "#orgId"`, `metadata = "{role: #request.role()}"`; no token and no email in metadata). `member.remove` (`targetType = "member"`, `target = "#targetUserId"`, `org = "#orgId"`, metadata `{"roleSource": "SYNC|MANUAL"}`).
 
 **Table** (`V15__org_invites.sql`):
 
@@ -61,7 +65,7 @@ CREATE TABLE org_invites (
     role         varchar(16)  NOT NULL CONSTRAINT org_invites_role_check
                      CHECK (role IN ('ADMIN', 'EDITOR', 'VIEWER')),
     token_hash   varchar(64)  NOT NULL UNIQUE,
-    token_enc    text         NOT NULL,
+    token_enc    text,                                  -- NULL once accepted
     invited_by   varchar(26)  NOT NULL REFERENCES users (id),
     created_at   timestamptz  NOT NULL,
     expires_at   timestamptz  NOT NULL,
@@ -71,7 +75,7 @@ CREATE TABLE org_invites (
 CREATE INDEX org_invites_org_id_idx ON org_invites (org_id, created_at DESC);
 ```
 
-`token_enc` is a column the spec does not list. It exists so that resend and the email in [INV-02](INV-02-invite-email.md) can reach the raw token without storing it in plaintext. Note this in the PR.
+`token_enc` is a column the spec does not list. It exists so that resend and the email in [INV-02](INV-02-invite-email.md) can reach the raw token without storing it in plaintext. It is nullable: `accept` clears it, so an accepted invite holds no recoverable token. Register it in `EncryptedColumns.ALL` as `new EncryptedColumn("org_invites", "token_enc", "id")`. Note both in the PR.
 
 ## Tasks
 
@@ -86,6 +90,7 @@ CREATE INDEX org_invites_org_id_idx ON org_invites (org_id, created_at DESC);
 @Test void findByTokenHash_returnsRow() { }
 @Test void pendingList_excludesAccepted_andOrdersNewestFirst() { }
 @Test void existsPending_isFalseOnceAccepted() { }
+@Test void tokenEnc_nullable_afterAccept() { }
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
@@ -95,7 +100,7 @@ CREATE INDEX org_invites_org_id_idx ON org_invites (org_id, created_at DESC);
 - [ ] **Step 3: Implement**
 
   - `V15__org_invites.sql` exactly as in the table above.
-  - `OrgInvite extends BaseEntity`. Constructor `OrgInvite(String id, String orgId, String email, Role role, String tokenHash, String tokenEnc, String invitedBy, Instant createdAt, Instant expiresAt)`. `id` is passed in by the caller so the encryption context can use it. Methods: `accept(String userId, Instant now)`, `renew(Instant expiresAt)`, `isExpired(Instant now)`, `isAccepted()`. Getters for every column.
+  - `OrgInvite extends BaseEntity`. Constructor `OrgInvite(String id, String orgId, String email, Role role, String tokenHash, String tokenEnc, String invitedBy, Instant createdAt, Instant expiresAt)`. `id` is passed in by the caller so the encryption context can use it. Methods: `accept(String userId, Instant now)` (also sets `tokenEnc` to null), `renew(Instant expiresAt)`, `isExpired(Instant now)`, `isAccepted()`. `getTokenEnc()` is `@Nullable`. Getters for every column.
   - `OrgInviteRepository` with the methods in Produces. `findByIdForUpdate` uses `@Lock(LockModeType.PESSIMISTIC_WRITE)` and `@Query`, the same shape as `OrganizationRepository.findByIdForUpdate`.
 
 - [ ] **Step 4: Run it — expect PASS**
@@ -111,11 +116,12 @@ CREATE INDEX org_invites_org_id_idx ON org_invites (org_id, created_at DESC);
 ```java
 // INV01InvitesIT (with GreenMail not needed here: INV-02 sends the email)
 @Test void create_storesHashAndEncryptedToken_notPlaintext() {
-  // response has no token; row.token_hash == sha256(rawToken) where rawToken comes from the outbox event;
-  // row.token_enc != rawToken; no column equals rawToken
+  // response has no token; rawToken = cipher.decrypt(row.token_enc, SecretContext("org_invites","token_enc",id));
+  // row.token_hash == sha256(rawToken); row.token_enc != rawToken; no column equals rawToken
 }
 @Test void create_publishesInviteCreatedInSameTransaction() {
-  // outbox_events row type 'InviteCreated' with payload.inviteId == response id; payload has no raw token
+  // outbox_events row type 'InviteCreated'; payload.data keys == {inviteId, email, role, invitedByUserId, expiresAt};
+  // data.inviteId == response id; the payload text contains neither rawToken nor row.token_enc
 }
 @Test void create_email_isLowercased() { }
 @Test void create_invalidEmail_returns400() { }
@@ -131,7 +137,8 @@ CREATE INDEX org_invites_org_id_idx ON org_invites (org_id, created_at DESC);
 @Test void cancel_deletesRow_returns204() { }
 @Test void cancel_accepted_returns409() { }
 @Test void accept_createsManualMember() {
-  // org_members row: role = invite role, role_source = 'MANUAL'; invite.accepted_at and accepted_by set
+  // org_members row: role = invite role, role_source = 'MANUAL'; invite.accepted_at and accepted_by set;
+  // invite.token_enc IS NULL
 }
 @Test void accept_response_has_orgId_and_role() { }
 @Test void accept_unknownToken_returns404() { }
@@ -146,7 +153,8 @@ CREATE INDEX org_invites_org_id_idx ON org_invites (org_id, created_at DESC);
   // two threads accept the same token; one 200, one 410 (row lock)
 }
 @Test void adminOnly_createAndCancel_returns403ForEditor() { }
-@Test void flagOff_returns404() { }
+@Test void flagOff_returns404() { }                       // every route, including resend, cancel and accept
+@Test void flagOnForAllowlistedOrgOnly_resendAndAccept_work() { }
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
@@ -155,15 +163,16 @@ CREATE INDEX org_invites_org_id_idx ON org_invites (org_id, created_at DESC);
 
 - [ ] **Step 3: Implement**
 
-  - `ErrorCode.GONE(410)` in `common`.
+  - `ErrorCode.GONE(410)` in `common`, and `"GONE"` in the frontend `ERROR_CODES`, `errorMessages.ts` and the pinned list in `client.test.ts` (run `cd frontend && pnpm vitest run src/lib/api` with Node 22).
+  - `EncryptedColumns.ALL`: add the `org_invites.token_enc` entry.
   - `InviteToken` (utility): `static String generate()` returns 32 random bytes from `SecureRandom`, base64url without padding (43 chars). `static String hash(String raw)` returns lowercase hex SHA-256.
   - `InviteService`:
-    - `@Transactional @Audited(action = "member.invite", target = "#result.id") InviteResponse create(String orgId, String invitedBy, CreateInviteRequest request)`. Normalise the email with `toLowerCase(Locale.ROOT)`. Delete any expired pending invite for the same email. If a pending invite still exists, throw `AppException(CONFLICT, "an invite for this email is already pending")`. Generate `id = Ids.newUlid()` and the raw token. Build the row with `tokenHash = InviteToken.hash(raw)` and `tokenEnc = cipher.encrypt(raw, new SecretContext("org_invites", "token_enc", id))`. Set `expiresAt = now + 7 days`. Publish `InviteCreated`.
-    - `resend(String inviteId)`: load with `findById` (404 when missing), then `orgAccess.require(orgId, MEMBER_ROLE_EDIT)`. Accepted → 410 GONE. Expired → `renew(now + 7 days)`. Publish `InviteCreated` with the stored `tokenEnc`, so the token does not change. Not audited.
-    - `cancel(String inviteId)`: admin check, then accepted → 409 CONFLICT, otherwise delete.
-    - `accept(String rawToken, String userId)`: `@Transactional`. Look up by `InviteToken.hash(rawToken)` (unknown → 404). Lock with `findByIdForUpdate`. Accepted → 410. Expired → 410. If `orgMembers.findById(new OrgMemberId(orgId, userId))` exists → 409 CONFLICT. Otherwise save `OrgMember(orgId, userId, role, RoleSource.MANUAL)` and call `invite.accept(userId, now)`. Return `AcceptInviteResponse`.
+    - `@Transactional @Audited(action = "member.invite", targetType = "invite", target = "#result.id", org = "#orgId", metadata = "{role: #request.role()}") InviteResponse create(String orgId, String invitedBy, CreateInviteRequest request)`. Normalise the email with `toLowerCase(Locale.ROOT)`. Delete any expired pending invite for the same email. If a pending invite still exists, throw `AppException(CONFLICT, "an invite for this email is already pending")`. Generate `id = Ids.newUlid()` and the raw token. Build the row with `tokenHash = InviteToken.hash(raw)` and `tokenEnc = cipher.encrypt(raw, new SecretContext("org_invites", "token_enc", id))`. Set `expiresAt = now + 7 days`. Publish `InviteCreated` (no token in it).
+    - `resend(String inviteId)`: `@Transactional`. Load with `findById` (404 when missing), check the flag for the invite's org (404 when off), then `orgAccess.require(orgId, MEMBER_ROLE_EDIT)`. Accepted → 410 GONE. Expired → `renew(now + 7 days)`. Publish a new `InviteCreated` (new event id) for the same invite. The stored `token_enc` is unchanged, so the link does not change. Not audited.
+    - `cancel(String inviteId)`: flag check for the invite's org, admin check, then accepted → 409 CONFLICT, otherwise delete.
+    - `accept(String rawToken, String userId)`: `@Transactional`. Look up by `InviteToken.hash(rawToken)` (unknown → 404), check the flag for the invite's org (404 when off). Lock with `findByIdForUpdate`. Accepted → 410. Expired → 410. If `orgMembers.findById(new OrgMemberId(orgId, userId))` exists → 409 CONFLICT. Otherwise save `OrgMember(orgId, userId, role, RoleSource.MANUAL)` and call `invite.accept(userId, now)`. Return `AcceptInviteResponse`.
     - `list(orgId)`: calls `findByOrgIdAndAcceptedAtIsNullOrderByCreatedAtDesc`. `expired` is computed from `expiresAt < now`. `invitedByLogin` comes from `UserRepository`.
-  - `InvitesController`, class-level `@RequiresFlag(FeatureFlag.INVITES)`, with the routes from the table. `accept` takes the session user through `OrgAccessService.currentUserId()` (the user is a session user, so no token branch applies). Make sure the raw token is never logged. Mask `{token}` in any access log.
+  - `InvitesController` with the routes from the table. `@RequiresFlag(FeatureFlag.INVITES)` on the two `/orgs/{orgId}/invites` methods only (see **Flag checks**). `accept` takes the session user through `OrgAccessService.currentUserId()`. The accept path is not in TOK-02's token allowlist, so an API token gets 401 there. Make sure the raw token is never logged: no log line in `InviteService` or `InvitesController` includes the path or the token. The app has no access log today, so there is nothing else to mask.
   - Note the `create` audit target: `#result.id` is the invite id.
 
 - [ ] **Step 4: Run it — expect PASS**
@@ -181,10 +190,11 @@ CREATE INDEX org_invites_org_id_idx ON org_invites (org_id, created_at DESC);
 @Test void removeSyncMember_stillInGitHubOrg_returnsWillReturnOnSyncTrue() { }
 @Test void removeSyncMember_notInGitHubOrg_returnsWillReturnOnSyncFalse() { }
 @Test void removeSyncMember_gitHubLookupFails_returnsWillReturnOnSyncTrue() {
-  // VcsException from listOrgs → 200 and willReturnOnSync true (documented fallback)
+  // listOrgs throws (VcsAuthException, VcsServerException, or any RuntimeException) → 200 and willReturnOnSync true
 }
 @Test void removeManualMember_returnsWillReturnOnSyncFalse() { }
-@Test void removeLastAdmin_returns409() { }
+@Test void removeLastAdmin_returns400_validationFailed() { }   // detail "An organization needs at least one admin"
+@Test void removeMember_flagOff_404_v1PatchStillWorks() { }
 @Test void removeAdmin_whenAnotherAdminExists_succeeds() { }
 @Test void removeMember_requiresAdmin_returns403() { }
 @Test void removeNonMember_returns404() { }
@@ -197,12 +207,11 @@ CREATE INDEX org_invites_org_id_idx ON org_invites (org_id, created_at DESC);
 
 - [ ] **Step 3: Implement**
 
-  - `MemberRemovalService.remove(String orgId, String actorUserId, String targetUserId)`. Order matters:
-    1. Read the target `OrgMember` (404 when absent) and the org access check (`orgAccess.require(orgId, MEMBER_ROLE_EDIT)`), without a lock.
-    2. If the target is `SYNC`, call GitHub **before** the transaction. Check `vcsProvider.forProject(targetUserId, RateLimitPolicy.INTERACTIVE).listOrgs()` for the org's `vcsOrgId`. A `VcsException` gives `willReturnOnSync = true` and logs WARN. Never hold a transaction across the network call. `OrgSyncService` does the same.
-    3. Inside `@Transactional @Audited(action = "member.remove", target = "#targetUserId")`: `organizations.findByIdForUpdate(orgId)`, re-read the member, and check the last-admin rule. If the target is `ADMIN` and `countByOrgIdAndRole(orgId, ADMIN) == 1`, throw `AppException(CONFLICT, "an organization needs at least one admin")`. Delete the row.
-    4. Return `RemoveMemberResponse(willReturnOnSync)`.
-  - `MembersController`: add `@DeleteMapping("/{userId}")` with `@ResponseStatus(OK)`, delegating to `MemberRemovalService`. Keep the existing `PATCH`. The class-level `@RequiresFlag(FeatureFlag.INVITES)` is not added here. Instead, put `@RequiresFlag` on this one method, so the v1 PATCH is unaffected.
+  - `MemberRemovalService` has two public methods, so the transactional one is called through the Spring proxy (a call from inside the same class would skip `@Transactional` and `@Audited`). The controller calls them in order:
+    1. `boolean willReturnOnSync(String orgId, String targetUserId)`, no transaction: `orgAccess.require(orgId, MEMBER_ROLE_EDIT)`, read the target `OrgMember` (404 when absent). `MANUAL` → `false`. `SYNC` → call `vcsProvider.forProject(targetUserId, RateLimitPolicy.INTERACTIVE).listOrgs()` and return whether any `VcsOrg.id()` equals the org's `vcsOrgId`. Any `RuntimeException` (the VCS errors extend `AppException` or `TransientException`; there is no `VcsException`) gives `true` and logs WARN with the org and user ids. Never hold a transaction across the network call. `OrgSyncService` does the same.
+    2. `@Transactional @Audited(action = "member.remove", targetType = "member", target = "#targetUserId", org = "#orgId", metadata = "{roleSource: #result}") String remove(String orgId, String targetUserId)`: `organizations.findByIdForUpdate(orgId)`, `orgAccess.require(orgId, MEMBER_ROLE_EDIT)` again, re-read the member (404 when gone), and check the last-admin rule. If the target is `ADMIN` and `countByOrgIdAndRole(orgId, ADMIN) == 1`, throw `AppException(ErrorCode.VALIDATION_FAILED, "An organization needs at least one admin")`, the same as `MembersController.updateMemberRole`. Delete the row and return its `roleSource` name.
+    3. The controller returns `RemoveMemberResponse(willReturnOnSync)`.
+  - `MembersController`: add `@DeleteMapping("/{userId}")` with `@ResponseStatus(OK)`, delegating to `MemberRemovalService`. Keep the existing `PATCH`. Do not put `@RequiresFlag` on the class. Put `@RequiresFlag(FeatureFlag.INVITES)` on this one method (the route has `{orgId}`), so the v1 PATCH is unaffected.
   - Self-removal is allowed when the caller is not the last admin.
 
 - [ ] **Step 4: Run it — expect PASS**

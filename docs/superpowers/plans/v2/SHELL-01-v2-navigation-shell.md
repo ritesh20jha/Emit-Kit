@@ -16,10 +16,11 @@
 
 - Modify: `frontend/src/routes/_app/orgs/$orgId/settings.tsx` (becomes a layout route: sub-nav plus `<Outlet />`, 12 lines today)
 - Create: `frontend/src/routes/_app/orgs/$orgId/settings/index.tsx` (General child: the current `OrgSettings` content)
-- Create: `frontend/src/features/orgs/SettingsLayout.tsx` (sub-nav built on `RouteTabs` from `@/ui`)
+- Create: `frontend/src/features/orgs/SettingsLayout.tsx` (page header plus sub-nav built on `RouteTabs` from `@/ui`)
+- Modify: `frontend/src/features/orgs/OrgSettings.tsx` (its `PageHeader` moves to `SettingsLayout`)
 - Modify: `frontend/src/features/orgs/index.ts` (export `SettingsLayout`)
 - Modify: `frontend/src/features/shell/Sidebar.tsx` (flag-gated entries, see Interfaces)
-- Modify: `frontend/src/features/shell/TopBar.tsx` (adds `actions` prop)
+- Modify: `frontend/src/features/shell/TopBar.tsx` (adds the `actions` prop: the `TopBarActions` slot the brief names is this prop, not a file; NTF-08 already consumes it this way)
 - Test: `frontend/src/features/orgs/SettingsLayout.test.tsx`
 - Test: `frontend/src/features/shell/SidebarFlags.test.tsx`
 - Test: `frontend/src/features/shell/TopBarActions.test.tsx`
@@ -30,9 +31,10 @@ Child routes for Tokens, Invites, Notifications and Credentials are not created 
 
 - **Consumes** (from FLAG-01, `frontend/src/lib/features/index.ts`):
   - `type FeatureFlag`
-  - `useFeature(flag: FeatureFlag, orgId?: string): boolean`
+  - `useFeature(flag: FeatureFlag, orgId?: string): boolean` and `<Feature flag orgId>` (false / hidden while loading, so flagged entries never flash in)
 - **Consumes** (existing):
-  - `RouteTabs` and `RouteTab` from `@/ui` (`src/ui/RouteTabs.tsx`; `tabs: RouteTab[]`, `label?: string`).
+  - `RouteTabs` and `RouteTab` from `@/ui` (`src/ui/RouteTabs.tsx`; `tabs: RouteTab[]`, `label?: string`; `RouteTab.to` is a plain `string`, so no typed-router cast is needed).
+  - `PageHeader` from `@/ui`; `OrgSettings` today renders `PageHeader title="Settings" description="Organization details and how they are kept in step with GitHub."`.
   - `OrgSettings` from `@/features/orgs`.
   - `Sidebar`, `TopBar` in `src/features/shell/`.
 - **Produces:**
@@ -47,6 +49,8 @@ Child routes for Tokens, Invites, Notifications and Credentials are not created 
     | Credentials | `/orgs/$orgId/settings/credentials` | `DIRECT_PUBLISH` |
 
     The General tab has no `alsoActiveAt`, and its route is `_app/orgs/$orgId/settings/index.tsx`.
+  - **Header ownership.** `SettingsLayout` renders the one `PageHeader` (title "Settings", the description above), then the tabs, then `children`, inside `flex flex-col gap-6`. `OrgSettings` loses its `PageHeader`. Child pages added by TOK-03, INV-03, NTF-07 and PUB-08 render **no** `PageHeader` of their own; they may start with a section heading.
+  - **v1 look.** `RouteTabs` renders only when two or more tabs are listed. With every flag off the page is the v1 Settings page (same header, no tab strip).
   - Sidebar entries. `SECTIONS` in `Sidebar.tsx` gains an optional `flag` per entry. Projects, Members and Settings keep no flag. Two entries follow, listed after Settings:
 
     | Label | Icon (lucide) | `to` | Flag |
@@ -54,7 +58,7 @@ Child routes for Tokens, Invites, Notifications and Credentials are not created 
     | Analytics | `BarChart3` | `/orgs/$orgId/analytics` | `ANALYTICS` |
     | Audit | `ScrollText` | `/orgs/$orgId/audit` | `AUDIT_LOG` |
 
-    The flag check runs in a child component `SidebarLink({ section, orgId, onNavigate })`, because a hook cannot run inside `SECTIONS.map`. `SidebarLink` returns `null` when `useFeature(section.flag, orgId)` is false. The typed-router cast `as "/"` is used as in the existing Sidebar.
+    The map body moves into `SidebarLink({ section, orgId })` (the existing `Link` markup, unchanged). A flagged section renders as `<Feature flag={section.flag} orgId={orgId}><SidebarLink …/></Feature>`; an unflagged one as `<SidebarLink …/>`. No hook is called conditionally. The typed-router cast `as "/"` stays, as in the existing Sidebar (these routes are not in the route tree yet).
   - `TopBarProps` gains `actions?: ReactNode`. The bar renders it in the right-hand group, before `ThemeMenu`, inside `<div data-slot="top-bar-actions">`. When `actions` is undefined nothing is rendered there. NTF-08 passes the notification bell through this prop.
 
 ## Tasks
@@ -63,19 +67,22 @@ Child routes for Tokens, Invites, Notifications and Credentials are not created 
 
 - [ ] **Step 1: Write the failing test**
 
-`frontend/src/features/orgs/SettingsLayout.test.tsx`:
+`frontend/src/features/orgs/SettingsLayout.test.tsx`. `RouteTabs` needs a router, so every render passes `route: "/orgs/org1/settings"`:
 
 ```tsx
-it("lists General and no flagged tab when every flag is off", () => { });
-// renderWithProviders(<SettingsLayout orgId="org1"><p>body</p></SettingsLayout>, { me: { ...defaultMe, features: [] } })
-// expect links: ["General"] only; the body renders.
+it("renders the Settings header and no tab strip when every flag is off", async () => { });
+// renderWithProviders(<SettingsLayout orgId="org1"><p>body</p></SettingsLayout>, { route: "/orgs/org1/settings", me: { ...defaultMe, features: [] } })
+// heading "Settings" present; no navigation named "Organization settings"; the body renders.
 
 it("shows Tokens when API_TOKENS is on for the org", () => { });
 // server.use(http.get("/api/v1/me", ({ request }) => HttpResponse.json({ ...defaultMe, features: new URL(request.url).searchParams.get("orgId") === "org1" ? ["API_TOKENS"] : [] })))
-// expect links: ["General", "Tokens"]
+// await: navigation "Organization settings" with links ["General", "Tokens"]; General href "/orgs/org1/settings"
 
 it("hides Invites for an org not on the allowlist", () => { });
-// features ["INVITES"] only for orgId "org2" -> SettingsLayout orgId="org1" lists only General
+// features ["INVITES"] only for orgId "org2" -> SettingsLayout orgId="org1" shows no tab strip
+
+it("OrgSettings renders no PageHeader of its own", async () => { });
+// renderWithProviders(<OrgSettings orgId="org1" />, { route: "/orgs/org1/settings" }) -> no heading level 1 "Settings"
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
@@ -85,7 +92,8 @@ Run (from `frontend/`, Node 22): `pnpm vitest run src/features/orgs/SettingsLayo
 - [ ] **Step 3: Implement**
 
 1. `SettingsLayout.tsx` (`export function SettingsLayout({ orgId, children }: { orgId: string; children: ReactNode })`):
-   - Calls `useFeature` once per flagged tab. Assembles the `RouteTab[]` (`to` is `` `/orgs/${orgId}/settings/tokens` `` and so on, as typed paths, with the `as "/"` cast the Sidebar uses). Renders `<RouteTabs tabs={tabs} label="Organization settings" />` above `children`.
+   - Calls `useFeature(flag, orgId)` once per flagged tab, unconditionally, in table order. Assembles the `RouteTab[]` (`to` is the plain string `` `/orgs/${orgId}/settings/tokens` `` and so on). Renders the `PageHeader` moved from `OrgSettings`, then `{tabs.length > 1 && <RouteTabs tabs={tabs} label="Organization settings" />}`, then `children`.
+   - Remove the `PageHeader` from `OrgSettings.tsx`; keep its body.
 2. `routes/_app/orgs/$orgId/settings.tsx` becomes:
    ```tsx
    export const Route = createFileRoute("/_app/orgs/$orgId/settings")({ component: SettingsRoute });
@@ -113,10 +121,12 @@ Run: `pnpm vitest run src/features/orgs/SettingsLayout.test.tsx`
 
 ```tsx
 it("hides Analytics and Audit when their flags are off", () => { });
-// <Sidebar orgs={[org1]} currentOrgId="org1" />, features [] -> no link named "Analytics" or "Audit"; "Settings" present
+// renderWithProviders(<Sidebar orgs={[org1]} currentOrgId="org1" />, { route: "/orgs/org1" }), features [] -> no link "Analytics" or "Audit"; "Settings" present
+
+it("keeps the v1 entries and their order", () => { });  // links in order: Projects, Members, Settings (flags off)
 
 it("shows Analytics only when ANALYTICS is on for the org", () => { });
-// features ["ANALYTICS"] for org1 -> link "Analytics" with href "/orgs/org1/analytics"; no "Audit"
+// /me?orgId=org1 returns features ["ANALYTICS"] -> await link "Analytics" href "/orgs/org1/analytics"; no "Audit"
 
 it("shows Audit only when AUDIT_LOG is on", () => { });
 // features ["AUDIT_LOG"] -> link "Audit" href "/orgs/org1/audit"
@@ -125,7 +135,7 @@ it("shows Audit only when AUDIT_LOG is on", () => { });
 `frontend/src/features/shell/TopBarActions.test.tsx`:
 
 ```tsx
-it("renders the actions slot content", () => { });   // <TopBar user={...} actions={<button>Bell</button>} /> -> button "Bell" inside [data-slot="top-bar-actions"]
+it("renders the actions slot content", () => { });   // renderWithProviders(<TopBar user={...} actions={<button>Bell</button>} />, { route: "/" }) -> button "Bell" inside [data-slot="top-bar-actions"], before the theme menu
 it("renders no slot when actions is undefined", () => { }); // container has no [data-slot="top-bar-actions"]
 ```
 
@@ -135,12 +145,12 @@ Run: `pnpm vitest run src/features/shell/SidebarFlags.test.tsx src/features/shel
 
 - [ ] **Step 3: Implement**
 
-1. `Sidebar.tsx`: add `flag?: FeatureFlag` to the section type. Add the two entries with `flag` set. Replace the `SECTIONS.map` link body with `<SidebarLink>` (see Interfaces). Keep the existing `aria-current` classes and the `activeOptions={{ exact: true }}`.
+1. `Sidebar.tsx`: type `SECTIONS` as `{ label: string; path: string; icon: LucideIcon; flag?: FeatureFlag }[]`. Add the two entries (`path: "/analytics"`, `"/audit"`) with `flag` set. Replace the `SECTIONS.map` link body with `<SidebarLink>`, wrapped in `<Feature>` for flagged sections (see Interfaces). Keep the existing classes, the `as "/"` cast and `activeOptions={{ exact: true }}`.
 2. `TopBar.tsx`: add `actions?: ReactNode` to `TopBarProps`. Render `{actions && <div data-slot="top-bar-actions" className="flex items-center gap-3">{actions}</div>}` before `<ThemeMenu />`.
 
 - [ ] **Step 4: Run it — expect PASS**
 
-Run: `pnpm vitest run src/features/shell`
+Run: `pnpm vitest run src/features/shell src/features/orgs` then `pnpm tsc --noEmit`
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(web): flag-gated Analytics and Audit sidebar entries, top-bar actions slot"`
 
@@ -152,4 +162,4 @@ Run: `pnpm vitest run src/features/shell`
 - [ ] CI is green, including `scripts/pr-size.sh` (≤ 1000 counted lines) and the v1 suite. Existing `shell.test.tsx` and `OrgSettings` tests still pass.
 - [ ] With every flag off the Settings sub-nav shows General only, the sidebar matches v1, and the top bar looks as before.
 - [ ] `routes/_app/orgs/$orgId/settings.tsx` and `settings/index.tsx` are each under 150 lines.
-- [ ] PR description lists what this ticket **Produces** so dependent tickets can start: the `SettingsLayout` tab table with flags, the sidebar entries, `TopBarProps.actions`.
+- [ ] PR description lists what this ticket **Produces** so dependent tickets can start: the `SettingsLayout` tab table with flags, the header-ownership rule for child pages, the sidebar entries, `TopBarProps.actions`.

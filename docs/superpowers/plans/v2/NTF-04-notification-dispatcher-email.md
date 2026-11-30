@@ -21,7 +21,9 @@
 - Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/messaging/RabbitTopologyConfig.java` (declare the dispatch, deliver and retry queues)
 - Create: `backend/worker-app/src/main/java/dev/emitkit/worker/notify/NotificationDispatcher.java` (listens on `notifications.dispatch`, decides channels)
 - Create: `backend/worker-app/src/main/java/dev/emitkit/worker/notify/NotificationDeliverer.java` (listens on `notifications.deliver`, claims, sends, retries, records errors)
-- Create: `backend/worker-app/src/main/java/dev/emitkit/worker/notify/NotificationSender.java` (SPI), `EmailSender.java`, `NotificationContent.java` (title, body, link per event), `NotificationMessage.java` (record), `RuleMatcher.java` (event to `NotificationEvent`, rules, mutes), `TransientSendException.java`, `PermanentSendException.java`
+- Create: `backend/worker-app/src/main/java/dev/emitkit/worker/notify/NotificationSender.java` (SPI), `DirectNotificationHandler.java` (SPI for events that bypass rules, used by INV-02), `EmailSender.java`, `NotificationContent.java` (title, body, link per event), `NotificationMessage.java` (record), `RuleMatcher.java` (event to `NotificationEvent`, rules, mutes), `TransientSendException.java`, `PermanentSendException.java`
+- Modify: `backend/domain/src/main/java/dev/emitkit/domain/NotificationRuleRepository.java` (matching-channel query) and `NotificationMuteRepository.java` (muted-email query), both created by NTF-03
+- Modify (only if FLAG-01 did not already register it in the worker): `backend/worker-app/src/main/java/dev/emitkit/worker/config/WorkerPersistenceConfig.java` (`@Import(FeatureFlags.class)`; the worker does not scan `dev.emitkit.domain`)
 - Create: `backend/worker-app/src/main/resources/templates/notifications/event-email.html`
 - Modify: `backend/worker-app/src/main/resources/application.yml` (`spring.mail.*`, `emitkit.worker.notifications.mail-from`, `emitkit.public-url`)
 - Modify: `backend/gradle/libs.versions.toml` (add `spring-boot-starter-mail`, `spring-boot-starter-thymeleaf`, `greenmail-junit5` at a release at least two weeks old)
@@ -31,7 +33,7 @@
 ## Interfaces
 
 - **Consumes:**
-  - From NTF-01: `DomainEventCodec.fromJson`, the event records, `Queues.EVENTS_EXCHANGE`, and the envelope.
+  - From NTF-01: `DomainEventCodec.fromJson`, the event records, `DomainEvent.projectId()` (null for `InviteCreated` and `TestNotification`), `Queues.EVENTS_EXCHANGE`, and the envelope. The AMQP body is the raw envelope JSON, not the Jackson converter's output.
   - From NTF-03: tables `notification_channels`, `notification_rules`, `notification_mutes`; the channel column `target_enc` (encrypted with `SecretContext("notification_channels", "target_enc", channelId)`); `last_error` and `last_error_at`; `NotificationEvent`; `NotificationMuteRepository`.
   - From FLAG-01: `FeatureFlags.isEnabled(FeatureFlag.NOTIFICATIONS, orgId)`.
   - From v1: `SecretCipher`, `StringRedisTemplate` (worker already uses Redis), `users.email`.
@@ -50,8 +52,21 @@ public static final List<String> NOTIFICATIONS_RETRY_QUEUES =
 **Message** (`common.messaging.NotificationDeliveryJob`, JSON via the worker's trusted converter):
 
 ```java
-public record NotificationDeliveryJob(String eventJson, String channelId, int failedAttempts) {}
+public record NotificationDeliveryJob(String eventJson, @Nullable String channelId, int failedAttempts) {}
 // failedAttempts = number of failed sends so far; 0 for the first send.
+// channelId == null marks a direct job: the event goes to its DirectNotificationHandler, not to a channel.
+```
+
+**Direct handlers** (SPI, `dev.emitkit.worker.notify`). Some events are sent to a fixed recipient and never through rules or channels. INV-02's invite email is the first:
+
+```java
+public interface DirectNotificationHandler {
+  /** True when this handler owns the event. At most one handler may support a given event. */
+  boolean supports(DomainEvent event);
+  /** Sends it. Checks its own feature flag. Throws TransientSendException (or any RuntimeException) to retry,
+   *  PermanentSendException to stop. Must never put a secret, link or address in an exception message. */
+  void send(DomainEvent event);
+}
 ```
 
 **Event to rule mapping** (`RuleMatcher`, fixed):
@@ -65,22 +80,30 @@ public record NotificationDeliveryJob(String eventJson, String channelId, int fa
 | `PrOpened` | | `PR_OPENED` |
 | `ReleaseTagged` | | `RELEASE_TAGGED` |
 | `PublishFinished` | `status == SUCCEEDED` / `FAILED` | `PUBLISH_SUCCEEDED` / `PUBLISH_FAILED` |
-| `InviteCreated` | | none. INV-02 sends invite mail directly. |
+| `InviteCreated` | | none. Goes to its `DirectNotificationHandler` (INV-02) before rule matching. |
 | `TestNotification` | | none. Sent only to `channelId`, ignoring rules. |
 
 **Dispatcher flow** (`notifications.dispatch`):
 1. Decode the envelope with `DomainEventCodec.fromJson`. A malformed envelope is logged at ERROR with the message id and acked. It is not requeued.
-2. If `NOTIFICATIONS` is off for `event.orgId()`, ack and stop.
-3. `TestNotification`: publish one job for `channelId` and stop.
-4. Map to a `NotificationEvent` (table above). No mapping: ack and stop.
-5. Matching rules: rows where `org_id = event.orgId()` and `event` matches and (`project_id IS NULL` or `project_id = event.projectId()`). Keep only enabled channels. For each distinct channel, publish `NotificationDeliveryJob(eventJson, channelId, 0)` to `notifications.deliver`.
+2. Direct events: if any injected `DirectNotificationHandler` (an empty list is fine) `supports(event)`, publish `NotificationDeliveryJob(eventJson, null, 0)` and stop. This runs before the `NOTIFICATIONS` check, because direct handlers have their own flag (`INVITES` for INV-02).
+3. If `NOTIFICATIONS` is off for `event.orgId()`, ack and stop.
+4. `TestNotification`: publish one job for `channelId` and stop.
+5. Map to a `NotificationEvent` (table above). No mapping: ack and stop.
+6. Matching rules: rows where `org_id = event.orgId()` and `event` matches and (`project_id IS NULL` or `project_id = event.projectId()`). Keep only enabled channels. For each distinct channel, publish `NotificationDeliveryJob(eventJson, channelId, 0)` to `notifications.deliver`.
 
-**Deliverer flow** (`notifications.deliver`):
+**Deliverer flow** (`notifications.deliver`). The listener catches every exception itself and always acks, so nothing falls into the broker's requeue loop.
+
+Direct jobs (`channelId == null`):
+- Claim as in step 1 below, with the key `emitkit:notif:claim:{eventId}:direct`.
+- Find the handler that `supports(event)`; none → WARN with event id and type, ack.
+- Call `send(event)`. On `PermanentSendException`, or when `failedAttempts + 1 > 3`, log WARN with the event id, type and exception class only, and ack. On any other exception, publish to the retry queue exactly as in step 7. There is no channel, so no `last_error` is written.
+
+Channel jobs:
 1. If `failedAttempts == 0`, claim with `StringRedisTemplate.opsForValue().setIfAbsent("emitkit:notif:claim:{eventId}:{channelId}", "1", Duration.ofDays(1))`. If the claim already exists, ack and stop. This makes a redelivered event send once. Jobs with `failedAttempts > 0` skip the claim, because the retry chain owns them.
 2. Load the channel. If it is missing or disabled now, ack and stop.
 3. Feature check (`NOTIFICATIONS` for the event's org). If off, ack and stop.
 4. Decrypt `target_enc`. Pick the sender for `kind`. If none is registered for that kind, log WARN with the channel id and ack. (NTF-05 adds Slack and Discord.)
-5. For `EMAIL`, drop recipients that are users who muted this project (`users.email` matches, case-insensitive, and `notification_mutes` has `(user_id, project_id)`). If no recipient remains, ack and stop.
+5. For `EMAIL`, drop recipients that are users who muted this project (`users.email` matches, case-insensitive, and `notification_mutes` has `(user_id, project_id)`). Use `NotificationMuteRepository.findMutedEmails(event.projectId(), lowercasedRecipients)`, a JPQL `@Query` that joins `NotificationMute` to `User` on the user id and returns `lower(u.email)` where `m.id.projectId = :projectId and lower(u.email) in :emails`. When `event.projectId()` is null (`TestNotification`), skip this step. If no recipient remains, ack and stop.
 6. Send. Success: if `last_error` is set, clear `last_error` and `last_error_at`. Ack.
 7. Failure:
    - `PermanentSendException`, or `failedAttempts + 1 > 3`: record the channel error (`recordError`) and ack. The error text is the exception's simple class name plus its message, with any `https?://\S+` replaced by `[redacted]`, and truncated to 1000 characters.
@@ -99,7 +122,16 @@ public interface NotificationSender {
 
 `recipients` is the already-filtered list for EMAIL. Other kinds receive an empty list.
 
-`EmailSender` (`kind = EMAIL`) builds an HTML message with `TemplateEngine` (template `notifications/event-email`, variables `title`, `body`, `link`) and sends it with `JavaMailSender`, one message to all recipients. From address: `emitkit.worker.notifications.mail-from`, default `EmitKit <no-reply@emitkit.local>`. Failure classification:
+Exceptions (both unchecked, extending `RuntimeException`): `TransientSendException(String message)`, `TransientSendException(String message, Throwable cause)`, and the same two constructors on `PermanentSendException`.
+
+`EmailSender` (`@Component`, `kind = EMAIL`) has one public method beyond the SPI, which INV-02 calls:
+
+```java
+/** One HTML message to all of `to`. Classifies failures as below. */
+public void sendHtml(List<String> to, String subject, String html);
+```
+
+`send(message, target, recipients)` renders `notifications/event-email` with `TemplateEngine` (variables `title`, `body`, `link`) and calls `sendHtml(recipients, message.title(), html)`. The subject is `message.title()`. It sends with `JavaMailSender`, one message to all recipients. From address: `emitkit.worker.notifications.mail-from`, default `EmitKit <no-reply@emitkit.local>`. Failure classification:
 - `PermanentSendException`: `MailAuthenticationException`, `MailParseException`, or a `MailSendException` where any failed-address status is 5xx.
 - `TransientSendException`: everything else, including connection errors and 4xx.
 
@@ -153,7 +185,10 @@ public interface NotificationSender {
 @Test void noMatchingRule_noDelivery() { }
 @Test void cancelledRun_noRuleEvent_noDelivery() { }
 @Test void disabledChannel_noDelivery() { }
-@Test void inviteCreated_ignoredByDispatcher() { }
+@Test void inviteCreated_noRuleMatching_noChannelDelivery() { }
+@Test void directEvent_publishesOneDirectJob_evenWhenNotificationsOff() { }
+// a @TestConfiguration DirectNotificationHandler bean supports InviteCreated;
+// NOTIFICATIONS off; one NotificationDeliveryJob with channelId == null is published.
 @Test void testNotification_deliversOnlyToNamedChannel_ignoringRules() { }
 @Test void malformedEnvelope_ackedAndLoggedAtError() { }
 @Test void flagOff_noDelivery() { }
@@ -165,9 +200,10 @@ public interface NotificationSender {
 
 - [ ] **Step 3: Implement**
 
-  - `RuleMatcher`: the mapping table, plus a query for matching enabled channel ids. Add a repository query on `NotificationRuleRepository` (from NTF-03) that joins to `notification_channels` and filters `enabled = true`. Use `@Query` with the org, event and project-or-null parameters.
+  - `RuleMatcher`: the mapping table (an exhaustive `switch` over the sealed `DomainEvent`), plus a query for matching enabled channel ids. Add a repository query on `NotificationRuleRepository` (from NTF-03) that joins to `notification_channels` and filters `enabled = true`. Use `@Query` with the org, event and project-or-null parameters.
   - `NotificationDispatcher`: `@Component`, `@RabbitListener(queues = Queues.NOTIFICATIONS_DISPATCH_QUEUE)`, with the signature `void onEvent(Message message)`. Decode `message.getBody()` (UTF-8). Follow the dispatcher flow in **Produces**. Publish with `RabbitTemplate.convertAndSend("", Queues.NOTIFICATIONS_DELIVER_QUEUE, job)`.
-  - Use `FeatureFlags.isEnabled(NOTIFICATIONS, orgId)`.
+  - Inject `List<DirectNotificationHandler>` (empty until INV-02) and apply step 2 of the flow before the flag check.
+  - Use `FeatureFlags.isEnabled(NOTIFICATIONS, orgId)`. `FeatureFlags` lives in `domain`, which the worker does not scan; if it is not a worker bean yet, add `@Import(FeatureFlags.class)` to `WorkerPersistenceConfig`.
 
 - [ ] **Step 4: Run it — expect PASS**
 
@@ -198,6 +234,9 @@ public interface NotificationSender {
 @Test void emailTemplate_rendersTitleBodyAndLink() { }
 // The GreenMail body contains the title, the body text and the link href from NotificationContent.
 @Test void smtpAuthFailure_permanent_noRetry() { }
+@Test void directJob_callsHandlerOnce_redeliveryClaimed() { }
+@Test void directJob_transientFailure_retriedThenSucceeds() { }
+@Test void directJob_allRetriesFail_fourAttempts_warnNoChannelWrite() { }
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
@@ -206,7 +245,7 @@ public interface NotificationSender {
 
 - [ ] **Step 3: Implement**
 
-  - `NotificationDeliverer` (`@Component`, `@RabbitListener(queues = Queues.NOTIFICATIONS_DELIVER_QUEUE)`), following the deliverer flow in **Produces**. Retry messages come back to the same listener through the dead-letter route, so only one listener is needed.
+  - `NotificationDeliverer` (`@Component`, `@RabbitListener(queues = Queues.NOTIFICATIONS_DELIVER_QUEUE)`), following the deliverer flow in **Produces**, for both channel and direct jobs. Retry messages come back to the same listener through the dead-letter route, so only one listener is needed.
   - Use `StringRedisTemplate` for the claim. Use `SecretCipher.decrypt(target_enc, new SecretContext("notification_channels", "target_enc", channelId))`.
   - Group senders into a `Map<NotificationChannelKind, NotificationSender>` from the injected list.
   - `EmailSender`: add `JavaMailSender` and `TemplateEngine`. Classify exceptions as listed in **Produces**.
@@ -243,4 +282,4 @@ public interface NotificationSender {
 - [ ] CI is green, including `scripts/pr-size.sh` (≤ 1000 counted lines) and the v1 suite.
 - [ ] `redeliveredEvent_sentOnce` passes (README review focus 4).
 - [ ] With `NOTIFICATIONS` off, nothing is sent and nothing is queued.
-- [ ] PR description lists what this ticket **Produces** (queue names, `NotificationDeliveryJob`, the `NotificationSender` SPI, the rule mapping) so NTF-05 and INV-02 can start.
+- [ ] PR description lists what this ticket **Produces** (queue names, `NotificationDeliveryJob`, the `NotificationSender` and `DirectNotificationHandler` SPIs, `EmailSender.sendHtml`, the exception constructors, the rule mapping) so NTF-05 and INV-02 can start.

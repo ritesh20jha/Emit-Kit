@@ -20,7 +20,8 @@
 - Modify: `frontend/src/features/members/api.ts` (add `useRemoveMember`)
 - Modify: `frontend/src/features/members/MembersTable.tsx` (Remove action for admins)
 - Modify: `frontend/src/lib/api/queryKeys.ts` (add `qk.orgs.invites(orgId)`)
-- Test: `frontend/src/features/invites/invites.test.tsx`, `frontend/src/features/members/members.test.tsx` (extend the existing file)
+- Modify: `frontend/src/lib/api/client.ts` (`redirectToLogin` must not navigate while the page is `/invite/…`; see Task 2)
+- Test: `frontend/src/features/invites/invites.test.tsx`, `frontend/src/features/members/members.test.tsx` (extend the existing file), `frontend/src/lib/api/client.test.ts` (one added case)
 
 ## Interfaces
 
@@ -30,10 +31,11 @@
   - `POST /api/v1/invites/{iid}/resend` → 200 `InviteResponse`. 410 when accepted.
   - `DELETE /api/v1/invites/{iid}` → 204. 409 when accepted.
   - `POST /api/v1/invites/{token}/accept` → 200 `{orgId, role}`. 401 with no session, 404 unknown, 410 expired or used, 409 already a member.
-  - `DELETE /api/v1/orgs/{orgId}/members/{userId}` → 200 `{willReturnOnSync}`. 409 for the last admin.
+  - `DELETE /api/v1/orgs/{orgId}/members/{userId}` → 200 `{willReturnOnSync}`. 400 `VALIDATION_FAILED` with detail "An organization needs at least one admin" for the last admin (the same error the v1 role change returns).
+  - `ErrorCode` `GONE` in `ERROR_CODES` and `errorMessages.ts` (added by INV-01).
   - From the existing frontend: `RoleSelect` (`features/members/RoleSelect.tsx`), `membersQuery`, `usePermission`, `meQuery` (`@/lib/auth/session`), `ConfirmDialog`, `Dialog`, `EmptyState`, `ErrorState`, `NoAccessState`, `Skeleton`, `toast`, `failureFeedback`, `toAppError`.
-  - [SHELL-01](SHELL-01-v2-navigation-shell.md): the settings sub-nav entry for Invites, `useFeature`.
-  - Sign-in: `/oauth2/authorization/github?next=<path>`. `SecurityConfig` stores `next` and returns the user there after login. Confirm the registration id used by `routes/login.tsx` and use the same one.
+  - [SHELL-01](SHELL-01-v2-navigation-shell.md): the settings sub-nav entry for Invites. [FLAG-01](FLAG-01-feature-flags.md): `useFeatureStatus(flag, orgId)` for the page gate and `useFeature(flag, orgId)` for controls. There is no `<Feature>` component.
+  - Sign-in: `/oauth2/authorization/github?next=<encoded path>`, the same URL `routes/login.tsx` builds. `SecurityConfig` stores `next` and `LoginSuccessHandler` returns the user there after validating it as a same-origin path.
 - **Produces:**
   - `/orgs/$orgId/settings/invites` page (`InvitesPage`). Pending list (email, role, expires, resend, cancel) and an invite dialog (email and role).
   - `/invite/$token` page (`AcceptInvitePage`) with these states:
@@ -63,6 +65,7 @@ test("invite dialog sends email and role and closes on success", async () => { }
 test("duplicate email shows the 409 message inline on the email field", async () => { });
 test("resend shows a toast; cancel asks for confirmation first", async () => { });
 test("resend of an accepted invite is hidden (list only has pending)", async () => { });
+test("flag off shows the not-available state and makes no invites request", async () => { });
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
@@ -72,7 +75,7 @@ test("resend of an accepted invite is hidden (list only has pending)", async () 
 - [ ] **Step 3: Implement**
 
   - `api.ts`: `invitesQuery(orgId)`, and mutations `useCreateInvite(orgId)`, `useResendInvite(orgId)`, `useCancelInvite(orgId)`. Each maps `toAppError` and invalidates `qk.orgs.invites(orgId)` on settle.
-  - `InvitesPage`: `usePermission("MEMBER_ROLE_EDIT", orgId)`. Non-admins get `NoAccessState`. Wrap in `<Feature flag="INVITES">`. Four states on the list.
+  - `InvitesPage`: page gate first with `useFeatureStatus("INVITES", orgId)`: `"pending"` → `Skeleton`; `"off"` → `EmptyState` "Invites are not available for this organization."; `"on"` → the page. Then `usePermission("MEMBER_ROLE_EDIT", orgId)`; non-admins get `NoAccessState` with `action="manage invites"` and `admins` from `membersQuery`. Four states on the list.
   - `InviteDialog`: react-hook-form with zod. Email is required, valid, max 255. Role uses `RoleSelect`. Lower-casing is done by the server, so do not transform it here.
   - Route `routes/_app/orgs/$orgId/settings/invites.tsx`: renders `<InvitesPage orgId={orgId} />`.
 
@@ -93,6 +96,9 @@ test("410 shows the expired or used state", async () => { });
 test("409 shows already-a-member with a link to the org", async () => { });
 test("404 shows the invalid link state", async () => { });
 test("accept button is disabled while the request is in flight", async () => { });
+test("signed out: the /me 401 does not redirect to /login", async () => { });
+// in client.test.ts: with window.location.pathname "/invite/abc", a 401 UNAUTHENTICATED rejects with
+// AppError but leaves window.location.href unchanged.
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
@@ -101,14 +107,16 @@ test("accept button is disabled while the request is in flight", async () => { }
 
 - [ ] **Step 3: Implement**
 
-  - `AcceptInvitePage({ token })`: reads `meQuery`. A 401 from `/me` means signed out, which is not an error for this page. Use the query's error status, as `_app.tsx` does with `AppError`.
+  - `lib/api/client.ts`: in `redirectToLogin`, also return early when `pathname.startsWith("/invite/")`. Without this, the `/me` request on the accept page sends a signed-out visitor to `/login` and the signed-out state never shows. The middleware still throws the `AppError`, so the page sees the 401.
+  - `AcceptInvitePage({ token })`: reads `meQuery`. A 401 from `/me` means signed out, which is not an error for this page. Use the query's error status, as `_app.tsx` does with `AppError`. The page does not check a feature flag (a signed-out visitor has no org context); a flag-off org gets 404 from accept, which shows the invalid-link state.
+  - The sign-in link is `/oauth2/authorization/github?next=${encodeURIComponent(`/invite/${token}`)}`.
   - `useAcceptInvite(token)` mutation: `POST /api/v1/invites/{token}/accept`. On success, `router.navigate({ to: "/orgs/$orgId", params: { orgId } })`.
   - Route file `routes/invite/$token.tsx`: outside `_app`, so it has no auth guard. It renders `<AcceptInvitePage token={token} />`.
   - Do not put the token in logs or in analytics. It appears only in the path.
 
 - [ ] **Step 4: Run it — expect PASS**
 
-  Run: `cd frontend && pnpm vitest run src/features/invites -t "signed out"`
+  Run: `cd frontend && pnpm vitest run src/features/invites src/lib/api/client.test.ts`
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(web): public accept-invite page with expired and used states"`
 
@@ -123,17 +131,18 @@ test("remove asks for confirmation; SYNC member gets the return-on-sync note", a
 test("MANUAL member gets the lose-access-now note", async () => { });
 test("willReturnOnSync true → toast says they return on next sync", async () => { });
 test("willReturnOnSync false → toast says they were removed", async () => { });
-test("409 last admin shows the message and keeps the row", async () => { });
+test("400 last admin shows the server message and keeps the row", async () => { });
+test("Remove is hidden when INVITES is off for the org", async () => { });
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
 
-  Run: `cd frontend && pnpm vitest run src/features/members -t "Remove"`
+  Run: `cd frontend && pnpm vitest run src/features/members` (the whole folder: `-t` is case-sensitive and the test names mix "Remove" and "remove")
 
 - [ ] **Step 3: Implement**
 
   - `useRemoveMember(orgId)` in `features/members/api.ts`: `DELETE /api/v1/orgs/{orgId}/members/{userId}`. Optimistic removal from the cached list, restored on error, invalidated on settle (the same shape as `useChangeRole`).
-  - `MembersTable`: add a Remove button, shown when `canEditRoles` is true (the existing `MEMBER_ROLE_EDIT` check). Open `ConfirmDialog` with the copy from Interfaces, chosen by `roleSource`.
+  - `MembersTable`: add a Remove button, shown when `canEditRoles` is true (the existing `MEMBER_ROLE_EDIT` check) and `useFeature("INVITES", orgId)` is true. The v1 role change stays as it is when the flag is off. Open `ConfirmDialog` with the copy from Interfaces, chosen by `roleSource`.
   - On success, toast by `willReturnOnSync`. Do not refetch the `me` query unless the removed user is the signed-in user (then invalidate `qk.me`, as `useChangeRole` does for self-demotion).
 
 - [ ] **Step 4: Run it — expect PASS**

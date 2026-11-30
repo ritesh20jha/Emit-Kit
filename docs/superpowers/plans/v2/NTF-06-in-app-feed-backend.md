@@ -129,7 +129,7 @@
     - `@Modifying @Query(nativeQuery = true, value = "INSERT INTO notifications (id, user_id, org_id, event, source_event_id, title, body, link, created_at) VALUES (…) ON CONFLICT (source_event_id, user_id) DO NOTHING") int insertIfAbsent(...)`. Use `ON CONFLICT`, not catch-the-exception: in Postgres a failed insert aborts the whole transaction.
     - keyset page: `WHERE n.userId = :userId AND (n.createdAt < :ts OR (n.createdAt = :ts AND n.id < :id)) ORDER BY n.createdAt DESC, n.id DESC`, plus the first-page variant; fetch `limit + 1` to know if a next page exists.
     - `countByUserIdAndReadAtIsNull`, `findFirstByUserIdOrderByCreatedAtDescIdDesc`, bulk `@Modifying` mark-read by ids and for all (both filtered by `userId` and `readAt IS NULL`), `@Modifying deleteByCreatedAtBefore(Instant)`.
-  - `NotificationFeedService`: `insertIfAbsent(...)` returns `true` when one row was written; `page(userId, cursor, limit)`; `markRead(userId, ids | all)` returns the new unread count; `purgeOlderThan(Instant)`. Created-at uses an injected `Clock`, truncated to `ChronoUnit.MILLIS`.
+  - `NotificationFeedService`: `insertIfAbsent(...)` returns `true` when one row was written; `page(userId, cursor, limit)`; `markRead(userId, ids | all)` returns the new unread count; `purgeOlderThan(Instant)`. Created-at is `Instant.now().truncatedTo(ChronoUnit.MILLIS)` (there is no `Clock` bean in api-app unless SCH-01 has merged; do not depend on one).
 
 - [ ] **Step 4: Run it — expect PASS**
 

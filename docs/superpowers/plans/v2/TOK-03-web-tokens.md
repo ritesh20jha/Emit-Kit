@@ -29,7 +29,8 @@
   - `DELETE /api/v1/tokens/{tid}` → 204.
   - Scope wire values: `runs:trigger`, `runs:read`, `specs:read`, `specs:write`, `versions:read`.
   - From the existing frontend: `api` client (`@/lib/api/client`), `failureFeedback` and `toAppError` (`@/lib/api/appError`), `usePermission("MEMBER_ROLE_EDIT", orgId)` (`@/lib/auth/permissions`), `qk` (`@/lib/api/queryKeys`), `toast` and the components `EmptyState`, `ErrorState`, `NoAccessState`, `PageHeader`, `Skeleton`, `Dialog`, `Button`, `Input`, `FormField`, `Checkbox`, `Select`, `CopyButton`, `ConfirmDialog`, `DataList`/`ResponsiveTable` (all from `@/ui`).
-  - [SHELL-01](SHELL-01-v2-navigation-shell.md): the settings layout, the sub-nav entry for Tokens, and `useFeature` (or `<Feature flag>`) from [FLAG-01](FLAG-01-feature-flags.md).
+  - [SHELL-01](SHELL-01-v2-navigation-shell.md): the settings layout and the sub-nav entry for Tokens. [FLAG-01](FLAG-01-feature-flags.md): `useFeatureStatus(flag, orgId)` for the page gate. There is no `<Feature>` component.
+  - `membersQuery(orgId)` (`features/members/api.ts`) for the `admins` list shown to non-admins.
 - **Produces:**
   - `features/tokens/index.ts` exports `TokensPage({ orgId })`. The route renders only that.
   - `ui/CopyOnceDialog` props: `{ open: boolean; value: string; title: string; description: string; onClose(): void }`. The value is shown in a read-only field with `CopyButton`. The close action is labelled "I've copied it". Closing clears `value` from component state and never writes to storage.
@@ -51,6 +52,7 @@ test("empty list shows the create button and an explanation", async () => { });
 test("list error shows ErrorState and retry refetches", async () => { });
 test("loading shows the skeleton with aria-busy", async () => { });
 test("token rows never show a full token value", async () => { });
+test("flag off shows the not-available state and makes no tokens request", async () => { });
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
@@ -60,7 +62,7 @@ test("token rows never show a full token value", async () => { });
 - [ ] **Step 3: Implement**
 
   - `api.ts`: `tokensQuery(orgId)` (`queryOptions`, `queryKey: qk.orgs.tokens(orgId)`). Follow the `membersQuery` pattern in `features/members/api.ts`: `api.GET`, then `if (!response.ok) throw toAppError(response, error)`.
-  - `TokensPage`: `usePermission("MEMBER_ROLE_EDIT", orgId)`. If false, render `<NoAccessState action="manage API tokens" admins={admins} />`. Wrap the body in `<Feature flag="API_TOKENS">`. Use the four states above.
+  - `TokensPage`: page gate first with `useFeatureStatus("API_TOKENS", orgId)`: `"pending"` → `Skeleton`; `"off"` → `EmptyState` "API tokens are not available for this organization." and no tokens request; `"on"` → the page. Then `usePermission("MEMBER_ROLE_EDIT", orgId)`. If false, render `<NoAccessState action="manage API tokens" admins={admins} />`, where `admins` is the logins of the `ADMIN` rows from `membersQuery(orgId)` (omit the prop while it loads or fails). Use the four states above.
   - `TokensTable`: columns name, prefix (shown as `ek_{prefix}_…`), scopes (badges), last used (`Never` when null), expires (`No expiry` when null), revoke action. Use `ResponsiveTable` so it fits a phone width.
   - Route file `routes/_app/orgs/$orgId/settings/tokens.tsx`: `createFileRoute` and a component that renders `<TokensPage orgId={orgId} />`. Nothing else.
 

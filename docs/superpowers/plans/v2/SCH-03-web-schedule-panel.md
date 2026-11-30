@@ -13,51 +13,52 @@
 ---
 
 ## Files
-- Create: `frontend/src/ui/CronBuilder.tsx` (presets, custom expression, timezone select)
-- Create: `frontend/src/ui/CronBuilder.stories.tsx`
-- Create: `frontend/src/ui/CronBuilder.test.tsx`
-- Create: `frontend/src/features/runs/schedule/cron.ts` (pure: preset → cron, expression check, timezone list)
-- Create: `frontend/src/features/runs/schedule/api.ts` (TanStack Query hooks for the four endpoints)
+- Create: `frontend/src/ui/CronBuilder.tsx` (presets, custom expression, timezone select), `CronBuilder.stories.tsx`, `CronBuilder.test.tsx`
+- Create: `frontend/src/features/runs/schedule/cron.ts` (pure: preset ↔ cron, timezone list)
+- Create: `frontend/src/features/runs/schedule/api.ts` (query options and mutations for the four endpoints)
 - Create: `frontend/src/features/runs/schedule/SchedulePanel.tsx`
-- Create: `frontend/src/features/runs/schedule/SchedulePanel.test.tsx` (MSW)
-- Create: `frontend/src/features/runs/schedule/cron.test.ts`
-- Modify: `frontend/src/features/runs/RunsPage.tsx` (mounts the panel above the runs table, inside `<Feature flag="SCHEDULES">`)
-- Modify: `frontend/src/features/runs/index.ts` (export nothing new unless a test needs it)
-- Modify: `frontend/src/ui/index.ts` (export `CronBuilder`)
+- Create: `frontend/src/features/runs/schedule/SchedulePanel.test.tsx` (MSW), `cron.test.ts`
+- Create: `frontend/src/lib/utils/useDebouncedValue.ts` (moved from `features/new-project/debounce.ts`, which keeps `CHECK_DELAY_MS` and re-imports the hook; a feature may not import another feature's internals, so the hook moves to `lib/utils`)
+- Modify: `frontend/src/features/new-project/debounce.ts` and its importers (import the moved hook)
+- Modify: `frontend/src/features/runs/RunsPage.tsx` (mounts the panel above the runs table)
+- Modify: `frontend/src/lib/api/queryKeys.ts` (adds `qk.schedules`)
+- Modify: `frontend/src/ui/index.ts` (export `CronBuilder` and its types)
 
 ## Interfaces
 - **Consumes:**
-  - From SCH-01 (REST, generated client in `frontend/src/lib/api/generated/`):
-    - `GET /api/v1/spec-sources/{sid}/schedule` → `ScheduleResponse`; 404 means "no schedule yet" and is not an error state.
-    - `PUT /api/v1/spec-sources/{sid}/schedule` with `ScheduleRequest` `{ cron, timezone, enabled, skipIfUnchanged }` → `ScheduleResponse`.
-    - `DELETE /api/v1/spec-sources/{sid}/schedule` → 204.
-    - `GET /api/v1/schedules/preview?cron=&timezone=` → `{ fireTimes: string[] }` (5 entries).
-  - From SRC-08: the selected source (its `id`, `slug` and `kind`), read from the `?source=` URL search param. Use the hook SRC-08 exports for this. If SRC-08 names it differently, use SRC-08's name and say so in the PR.
-  - From FLAG-01: `<Feature flag="SCHEDULES">` and `useFeature`.
-  - From the existing UI kit: `Select`, `Switch`, `Checkbox`, `Input`, `Button`, `FormField`, `Skeleton`, `ErrorState`, `EmptyState`, `ConfirmDialog`, `toast`.
-  - `debounce` helper in `frontend/src/features/new-project/debounce.ts`. Reuse it; do not copy it.
+  - From [SCH-01](SCH-01-schedules-api.md) (generated client; all 404 when `SCHEDULES` is off for the org):
+    - `GET /spec-sources/{sid}/schedule` → `ScheduleResponse {id, specSourceId, cron, timezone, enabled, skipIfUnchanged, lastFiredAt: string|null, nextFireAt, createdBy}`; **404 = "no schedule yet"**, not an error; 403 for a role without `CONFIG_EDIT`.
+    - `PUT /spec-sources/{sid}/schedule` with `ScheduleRequest {cron, timezone, enabled, skipIfUnchanged}` → 200 `ScheduleResponse`; 400 `VALIDATION_FAILED` with `detail` such as `"a schedule runs at most once an hour"`.
+    - `DELETE /spec-sources/{sid}/schedule` → 204.
+    - `GET /schedules/preview?cron=&timezone=` → `{fireTimes: string[]}` (5 UTC instants); 400 on an invalid or too-frequent expression.
+    - The server stores and returns `cron` in **6 fields** (`0 0 9 * * *` for the 5-field `0 9 * * *`). The client sends 5 fields.
+  - From [SRC-08](SRC-08-web-source-switcher.md) (`@/features/spec-sources`): `selectedSourceSlug(search)` and `specSourcesQuery(projectId)` (`SpecSourceResponse[]` with `id`, `slug`, `kind`). `RunsPage` already receives the route `search` with `source` after SRC-08. The panel needs the source **id**: `id = sources.find(s => s.slug === slug)?.id`.
+  - From FLAG-01: `useFeature("SCHEDULES", orgId)` (`@/lib/features`); always pass the project's `orgId`.
+  - From `@/ui`: `Select`, `Switch`, `Checkbox`, `Input`, `Button`, `FormField`, `Skeleton`, `ErrorState`, `EmptyState`, `ConfirmDialog`, `toast`; `@/features/projects`: `Panel`; `@/lib/utils/dates`: `formatDate`; `@/lib/api/appError`: `toAppError`, `failureFeedback`, `AppError` (its `status` and `code`).
 - **Produces:**
-  - `CronBuilder` (`frontend/src/ui/CronBuilder.tsx`), props:
+  - `CronBuilder` (`frontend/src/ui/CronBuilder.tsx`):
     ```ts
     export type CronPreset = "hourly" | "daily" | "weekly" | "custom";
     export interface CronBuilderValue { preset: CronPreset; cron: string; timezone: string; }
     export interface CronBuilderProps {
       value: CronBuilderValue;
       onChange: (next: CronBuilderValue) => void;
-      timezones?: string[];        // default: Intl.supportedValuesOf("timeZone") with a fallback to [browser zone]
-      error?: string;              // shown under the custom expression field
+      timezones: string[];
+      error?: string;              // shown under the expression field, linked with aria-describedby
       disabled?: boolean;
     }
     ```
-    `preset` decides the expression: `hourly` → `0 * * * *`; `daily` → `0 9 * * *`; `weekly` → `0 9 * * 1` (Monday 09:00). `custom` edits the free-text 5-field expression.
-  - `cron.ts`: `presetToCron(preset: Exclude<CronPreset,"custom">): string`, `browserTimezone(): string`, `timezoneOptions(): string[]`.
-  - `SchedulePanel` props: `{ sourceId: string; sourceSlug: string }`. Renders:
+    Presets: `hourly` → `0 * * * *`; `daily` → `0 9 * * *`; `weekly` → `0 9 * * 1` (Monday 09:00). Choosing a preset fills the expression; typing in the expression switches the preset to `custom`. `ui/` code may import only `lib/utils`, so the preset table lives in the component and `cron.ts` re-exports it.
+  - `cron.ts`: `presetToCron(preset)`, `fromServerCron(cron6: string): {preset, cron}` (drops a leading `0` seconds field, then matches a preset, else `custom` with the 5-field text; a seconds field other than `0` keeps all 6 fields as `custom`), `browserTimezone()`, `timezoneOptions()` (`Intl.supportedValuesOf("timeZone")` in try/catch, falling back to `[browserTimezone()]`; always contains `"UTC"` and the browser zone).
+  - `qk.schedules = { one: (sourceId) => ["spec-sources", sourceId, "schedule"], preview: (cron, timezone) => ["schedules", "preview", cron, timezone] }`.
+  - `SchedulePanel({ sourceId, sourceSlug }: { sourceId: string; sourceSlug: string })`, inside a `Panel` titled "Schedule":
     - Loading: `Skeleton`.
-    - Error (anything other than 404): `ErrorState` with retry.
-    - No schedule: `EmptyState` "No schedule for {sourceSlug}" and a "Set up schedule" button that opens the form with defaults (`daily`, browser timezone, enabled on save).
-    - Data: enable `Switch`, `CronBuilder`, skip-if-unchanged `Checkbox` (default checked), "Next runs" list of the 5 fire times in the browser's local zone (from the preview endpoint, debounced 300 ms after the last edit), "Save" button (PUT), "Remove schedule" button (`ConfirmDialog`, then DELETE).
-  - Query keys: `["schedule", sourceId]` for the GET; `["schedule-preview", cron, timezone]` for the preview. Mutations invalidate the GET key.
-  - Panel visibility: rendered only when `useFeature("SCHEDULES")` is true. The Runs tab itself is unchanged when the flag is off.
+    - 403: renders nothing (the Runs tab is visible to viewers; the schedule is a `CONFIG_EDIT` feature).
+    - Other error: `ErrorState` with retry.
+    - 404: `EmptyState` "No schedule for {sourceSlug}" with "Set up schedule", which opens the form with defaults (`daily`, browser timezone, enabled, skip-if-unchanged checked).
+    - Data/form: enable `Switch`, `CronBuilder`, "Skip if the spec has not changed" `Checkbox`, "Next runs" list of the 5 preview times shown with `formatDate` in the browser's zone (preview fetched 300 ms after the last edit via `useDebouncedValue`; a preview 400 shows its `detail` as the `CronBuilder` error and disables Save), "Save" (PUT, toast "Schedule saved"), "Remove schedule" (`ConfirmDialog`, then DELETE, toast "Schedule removed"). "Last run" shows `lastFiredAt` when set.
+    - A PUT 400 shows the server `detail` under the expression.
+  - `RunsPage`: inside the `QueryBody` render, a child component calls `useFeature("SCHEDULES", detail.orgId)` and, when on and the source id is resolved, renders `<SchedulePanel sourceId={id} sourceSlug={slug} />` above the filters. With the flag off the Runs tab is exactly as before (no request to the schedule endpoints).
 
 ## Tasks
 
@@ -70,8 +71,14 @@ it("maps presets to 5-field expressions", () => {
   expect(presetToCron("daily")).toBe("0 9 * * *");
   expect(presetToCron("weekly")).toBe("0 9 * * 1");
 });
-it("timezone options include the browser zone", () => {
-  expect(timezoneOptions()).toContain(browserTimezone());
+it("timezone options include the browser zone and UTC", () => {
+  expect(timezoneOptions()).toEqual(expect.arrayContaining([browserTimezone(), "UTC"]));
+});
+it("maps the server's 6-field cron back to a preset", () => {
+  expect(fromServerCron("0 0 9 * * *")).toEqual({ preset: "daily", cron: "0 9 * * *" });
+  expect(fromServerCron("0 0 * * * *")).toEqual({ preset: "hourly", cron: "0 * * * *" });
+  expect(fromServerCron("0 30 8 * * 1-5")).toEqual({ preset: "custom", cron: "30 8 * * 1-5" });
+  expect(fromServerCron("15 0 9 * * *")).toEqual({ preset: "custom", cron: "15 0 9 * * *" });
 });
 ```
 
@@ -79,11 +86,11 @@ it("timezone options include the browser zone", () => {
 
   Run (from `frontend/`, Node 22): `pnpm vitest run src/features/runs/schedule/cron.test.ts`
 
-- [ ] **Step 3: Implement** `cron.ts`. `timezoneOptions` uses `Intl.supportedValuesOf("timeZone")` inside try/catch and falls back to `[browserTimezone()]`. `browserTimezone` returns `Intl.DateTimeFormat().resolvedOptions().timeZone`.
+- [ ] **Step 3: Implement** `cron.ts` as in **Produces**. `browserTimezone` returns `Intl.DateTimeFormat().resolvedOptions().timeZone`. Also move `useDebouncedValue` to `lib/utils/useDebouncedValue.ts` and update `new-project` to import it (its tests must still pass).
 
 - [ ] **Step 4: Run it — expect PASS**
 
-  Run: `pnpm vitest run src/features/runs/schedule/cron.test.ts`
+  Run: `pnpm vitest run src/features/runs/schedule/cron.test.ts src/features/new-project`
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(web): cron presets and timezone helpers for schedules"`
 
@@ -93,7 +100,8 @@ it("timezone options include the browser zone", () => {
 ```tsx
 it("choosing daily sets the expression to 0 9 * * *", async () => { /* select preset "daily" -> onChange called with cron "0 9 * * *" */ });
 it("editing the custom expression calls onChange with preset custom", () => { /* type "0 8 * * 1-5" -> preset "custom" */ });
-it("shows the error text under the expression", () => { /* error="a schedule runs at most once an hour" visible */ });
+it("shows the error text under the expression, linked by aria-describedby", () => { /* error="a schedule runs at most once an hour" */ });
+it("disabled disables every control", () => { });
 it("timezone select lists the provided timezones", () => { });
 ```
 
@@ -114,6 +122,8 @@ it("timezone select lists the provided timezones", () => { });
 
 ```tsx
 it("404 on GET shows the empty state, not an error", () => { });
+it("403 on GET renders nothing", () => { });
+it("existing 6-field schedule loads as the daily preset", () => { }); // GET cron "0 0 9 * * *" -> preset "daily" selected
 it("a server error shows the error state with retry", () => { });
 it("Set up and save sends PUT with cron 0 9 * * * and skipIfUnchanged true", () => {
   // body: { cron: "0 9 * * *", timezone: <browserTimezone()>, enabled: true, skipIfUnchanged: true }
@@ -121,14 +131,17 @@ it("Set up and save sends PUT with cron 0 9 * * * and skipIfUnchanged true", () 
 it("editing the expression fetches the preview after the debounce and lists 5 times", () => { });
 it("a 400 from PUT shows the server message under the expression", () => { });
 it("Remove schedule asks for confirmation, then sends DELETE", () => { });
-it("with the SCHEDULES flag off the panel is not rendered", () => { });
+it("next runs are shown in the browser zone", () => { });
+it("a preview 400 shows its detail and disables Save", () => { });
+it("with the SCHEDULES flag off the panel is not rendered and no schedule request is sent", () => { });
+it("switching ?source= loads that source's schedule", () => { }); // GET /spec-sources/src2/schedule after selecting slug "billing"
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
 
   Run: `pnpm vitest run src/features/runs/schedule/SchedulePanel.test.tsx`
 
-- [ ] **Step 3: Implement** `api.ts` (hooks `useSchedule(sourceId)`, `useSaveSchedule(sourceId)`, `useRemoveSchedule(sourceId)`, `useSchedulePreview(cron, timezone)`), using `api` from `@/lib/api/client` and `failureFeedback` / `toAppError` as the existing `project-settings/api.ts` does. The GET maps 404 to `null` instead of throwing. `SchedulePanel.tsx` implements the states above. `RunsPage.tsx` mounts `<Feature flag="SCHEDULES"><SchedulePanel sourceId={…} sourceSlug={…} /></Feature>` above the table, using the source from SRC-08.
+- [ ] **Step 3: Implement** `api.ts`: `scheduleQuery(sourceId)` (maps a 404 to `null` instead of throwing; other errors `throw toAppError(response, error)`), `schedulePreviewQuery(cron, timezone)` (`enabled` only for a non-empty expression; no retry on 400), `useSaveSchedule(sourceId)` and `useRemoveSchedule(sourceId)` (both invalidate `qk.schedules.one(sourceId)`), using `api` from `@/lib/api/client` as `project-settings/api.ts` does. `SchedulePanel.tsx` implements the states in **Produces**. `RunsPage.tsx` mounts it as described there.
 
 - [ ] **Step 4: Run it — expect PASS**
 
@@ -142,5 +155,5 @@ it("with the SCHEDULES flag off the panel is not rendered", () => { });
 
 - [ ] All tasks above are committed on `ticket/sch-03`.
 - [ ] CI is green, including `scripts/pr-size.sh` (≤ 1000 counted lines) and the v1 suite. Run the frontend suite with Node 22 (`nvm use 22.23.2`), not Node 20.
-- [ ] The feature is off by default behind `SCHEDULES` and on when the flag is on (the panel is hidden when the flag is off).
+- [ ] The feature is off by default behind `SCHEDULES` and on when the flag is on for the org (the panel is hidden and no schedule request is made when it is off).
 - [ ] PR description lists what this ticket **Produces** so dependent tickets can start.

@@ -6,7 +6,7 @@
 
 **Lane:** GEN · **Depends on:** [CFG-01](CFG-01-config-v2-generators.md) · **Size budget:** ~750 changed lines (hard limit 1000) · **Branch:** `ticket/gen-26`
 
-**Spec:** v2 §6.2 (Generated tests row) · **Flag:** none on the generator side. The toggle is the `generate_tests` config field from CFG-01 (default true). The output appears only for projects that have it on; the flag-free default keeps v1 output byte-identical.
+**Spec:** v2 §6.2 (Generated tests row) · **Flag:** `SDK_TESTS`, resolved by CFG-01 in the worker: `ctx.options().generateTests()` is true only when the project's `generate_tests` (default true) is on **and** `SDK_TESTS` is on for the org. The generator reads only that boolean. With the flag off, output is byte-identical to v1.
 
 **Global constraints & review focus:** see [README](README.md). They apply to every task below.
 
@@ -27,26 +27,28 @@
 - Create: `backend/generators/python-sdk/src/main/resources/templates/python-sdk/conftest.py.mustache`, `.../test_resource.py.mustache`
 - Test: `backend/generators/typescript-sdk/src/test/java/dev/emitkit/gen/typescriptsdk/TypescriptSdkTestsTest.java`
 - Test: `backend/generators/python-sdk/src/test/java/dev/emitkit/gen/pythonsdk/PythonSdkTestsTest.java`
-- Test: golden sets `backend/generators/typescript-sdk/src/test/resources/golden-tests/{fixture}/` and `backend/generators/python-sdk/src/test/resources/golden-tests/{fixture}/` for `petstore`, `auth-schemes`, `pagination`, `multi-tag`
+- Test: golden sets `backend/generators/typescript-sdk/src/test/resources/golden/with-tests/{fixture}/` and `backend/generators/python-sdk/src/test/resources/golden/with-tests/{fixture}/` for `petstore`, `auth-schemes`, `pagination`, `multi-tag` (under `golden/`, so `scripts/pr-size.sh` does not count them)
+- Modify (only if [GEN-32](GEN-32-template-readmes-v1.md) is on main): `templates/typescript-sdk/README.md` and `templates/python-sdk/README.md` gain rows for every new tag name (`generateTests` and the test templates' variables), so GEN-32's README check stays green
 
 ## Interfaces
 
-- **Consumes:** `GeneratorContext`, `Templates`, `GeneratedFile`, `FileKind`, `GoldenFiles` (v1, core); `ApiModel` (spec-engine); `GeneratorOptions` on the context, `ctx.options().generateTests()` (CFG-01, which resolves the `generate_tests` config value and the `SDK_TESTS` flag in the worker).
+- **Consumes:** `GeneratorContext`, `Templates`, `GeneratedFile`, `FileKind`, `GoldenFiles` (v1, core); `ApiModel` (spec-engine); `TsClientView`, `TsNames`, `TsResources` (typescript-sdk), `PyClientView`, `PyResources` (python-sdk); from CFG-01: `GeneratorOptions` with `generateTests()`, `GeneratorOptions.DEFAULTS` (generateTests false) and `GeneratorContext.withOptions(GeneratorOptions)`. Tests build contexts as `new GeneratorContext(".emitkit/", "1.2.3", names, List.of("typescript"), Optional.empty()).withOptions(<options with generateTests on/off>)`.
 - **Context:** this ticket adds no `GeneratorContext` component and changes no constructor. It reads `ctx.options().generateTests()` only.
-- **Note on GEN-30:** this ticket does not depend on [GEN-30](GEN-30-template-resolver.md). The new test templates render through the existing `Templates.forGenerator("typescript-sdk")` and `("python-sdk")`, so overrides do not reach them.
+- **Note on GEN-30:** this ticket does not depend on [GEN-30](GEN-30-template-resolver.md). The new test templates render through the generator's existing `TEMPLATES` instance. If [GEN-31](GEN-31-template-overrides-pipeline.md) is already on main (it moves the v1 generators to `Templates.forGenerator(templateName(), ctx.templateOverrides())`), render the new templates through that same per-call instance instead.
 - **Produces:**
   - `TestPaths.isTestFile(String outputDirRelativePath)` (`dev.emitkit.gen.core`) returns true for generated test files. The patterns, relative to the output dir, are: `sdk/typescript/test/`, `sdk/python/tests/`, `sdk/java/src/test/`, `sdk/csharp/tests/`, `sdk/kotlin/src/test/` (prefix), and `sdk/go/` with a `_test.go` suffix. [GEN-27](GEN-27-sdk-tests-java.md), [GEN-28](GEN-28-sdk-tests-go-cs-kt.md) and [GEN-29](GEN-29-sandbox-runs-sdk-tests.md) use the same function.
   - Worker rule: `SyntaxCheckStep` drops every manifest entry with `TestPaths.isTestFile` true before it builds `in.tar`. Generated tests are therefore never compiled, linted or formatted by the existing check. [GEN-29](GEN-29-sandbox-runs-sdk-tests.md) removes this filter when it runs the tests.
   - TypeScript files, emitted only when `ctx.options().generateTests()` is true, under `{outputDir}sdk/typescript/`:
     - `test/fake-transport.ts`: `export function fakeFetch(respond?: (call: RecordedCall) => Response): { fetch: typeof fetch; calls: RecordedCall[] }`, where `RecordedCall = { method: string; url: URL; headers: Headers; body: string | null }`.
     - `test/{tag}.test.ts` per resource group, using `vitest` (`import { describe, it, expect } from "vitest"`). Each operation gets `it("{operationId} sends method, path, query, headers and body", ...)`.
-    - `package.json`: `"scripts": { "build": "tsc -p tsconfig.json", "test": "vitest run" }`, and `devDependencies` gains `"vitest": TestTooling.VITEST`.
+    - `package.json`: `"scripts"` gains `"test": "vitest run"` next to the existing scripts, and `devDependencies` gains `"vitest": "<TsTests.VITEST_VERSION>"`. Nothing else in `package.json` changes.
     - `tsconfig.json` is unchanged. Its `include` is `["src"]`, so `tsc` in the sandbox and `npm run build` never compile `test/`.
   - Python files, emitted only when `ctx.options().generateTests()` is true, under `{outputDir}sdk/python/`:
     - `tests/conftest.py`: `def fake_transport(respond=None)` returns `(httpx.MockTransport, calls)`, where `calls` is a list of `RecordedCall` dataclasses (`method: str`, `url: str`, `headers: dict[str, str]`, `body: bytes | None`).
     - `tests/test_{tag}.py` per tag. Each operation gets `def test_{operation_id}_sends_method_path_query_headers_body()`.
-    - `pyproject.toml`: `[project.optional-dependencies] test = ["pytest==" + TestTooling.PYTEST + ""]` and `[tool.pytest.ini_options] testpaths = ["tests"]`.
-  - `TestTooling` (a nested class in `TsTests.java` and `PyTests.java` each, or one shared class in the TS and Python packages) holds `VITEST` and `PYTEST`, the exact versions. [GEN-29](GEN-29-sandbox-runs-sdk-tests.md) installs the same versions in the toolchain image.
+    - `pyproject.toml`: `[project.optional-dependencies]` `test = ["pytest==<PyTests.PYTEST_VERSION>"]` and `[tool.pytest.ini_options]` `testpaths = ["tests"]`, `pythonpath = ["."]` (so `import {package}` works from `tests/`).
+  - Pinned runner versions, owned by this ticket: `public static final String VITEST_VERSION = "3.2.4";` in `TsTests` and `public static final String PYTEST_VERSION = "8.4.1";` in `PyTests`. [GEN-29](GEN-29-sandbox-runs-sdk-tests.md) installs exactly these versions in the toolchain image.
+  - Example values used by every generated test (GEN-28 reuses the same table so all six languages agree): string → `"x"`, integer → `1`, number → `1.5`, boolean → `true`, enum → its first value, `date` → `"2024-01-01"`, `date-time` → `"2024-01-01T00:00:00Z"`, `uuid` → `"00000000-0000-0000-0000-000000000001"`, array → one element, object → its required properties only. Path params use the same values (URL-encoded). This ticket does not use GEN-21's synthesizer (not a dependency).
   - With `generateTests` false, no test file is emitted and output is byte-identical to today's goldens.
 
 ## Tasks
@@ -89,28 +91,6 @@
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(gen): generated test paths are kept out of the syntax check"`
 
-### Task 1b: Read the generate_tests option
-
-- [ ] **Step 1: Write the failing test**
-
-```java
-@Test void testsOffByDefault_emitsNoTestFiles() {
-  var files = new TypeScriptSdkGenerator().generate(FixtureSpecs.load("petstore"), ctx(new GeneratorOptions(null, false)));
-  assertThat(files).noneMatch(f -> f.path().contains("/test/"));
-}
-// the same assertion for PythonSdkGenerator with tests/
-```
-
-- [ ] **Step 2: Run it — expect FAIL**
-
-  Run: `cd backend && ./gradlew :generators:typescript-sdk:test --tests '*TypescriptSdkTestsTest'`
-
-- [ ] **Step 3: Implement** nothing new in the context. The generators read `ctx.options().generateTests()`. Until CFG-01 is on main, the tests build the context with the `GeneratorOptions` from CFG-01; do not add a context component here.
-
-- [ ] **Step 4: Run it — expect PASS**
-
-- [ ] **Step 5: Commit**: `git commit -m "test(gen): generators emit no tests unless options.generateTests is set"`
-
 ### Task 2: TypeScript tests
 
 - [ ] **Step 1: Write the failing test**
@@ -118,7 +98,7 @@
 ```java
 @ParameterizedTest @ValueSource(strings = {"petstore", "auth-schemes", "pagination", "multi-tag"})
 void testsMatchGolden(String fixture) {
-  GoldenFiles.assertMatches(Path.of("src/test/resources/golden-tests/" + fixture),
+  GoldenFiles.assertMatches(Path.of("src/test/resources/golden/with-tests/" + fixture),
       testFiles(fixture));   // only files whose path contains "/test/" or ends in "package.json"
 }
 @Test void everyOperationHasOneTest() {
@@ -131,9 +111,19 @@ void testsMatchGolden(String fixture) {
   // tsconfig.json content equals the v1 golden tsconfig.json (unchanged)
 }
 @Test void packageJsonGetsTestScriptAndVitest() {
-  // file package.json contains "\"test\": \"vitest run\"" and "\"vitest\": \"" + TestTooling.VITEST + "\""
+  // file package.json contains "\"test\": \"vitest run\"" and "\"vitest\": \"" + TsTests.VITEST_VERSION + "\""
 }
-@Test void fakeFetchRecordsCallsWithoutNetwork() { /* generated by the test-fake-transport template; covered by the TS golden plus GEN-29's sandbox run */ }
+@Test void testsOff_emitsNoTestFilesAndV1PackageJson() {
+  var files = new TypeScriptSdkGenerator().generate(FixtureSpecs.load("petstore"), ctx(false));
+  assertThat(files).noneMatch(f -> f.path().contains("/test/"));
+  GoldenFiles.assertMatches("petstore", files);            // the unchanged v1 golden
+}
+@Test void defaultOptions_emitNoTests() {
+  // the 5-argument GeneratorContext (GeneratorOptions.DEFAULTS) → no file path contains "/test/"
+}
+@Test void testFilesAreRecognisedByTestPaths() {
+  // every emitted file under sdk/typescript/test/ has TestPaths.isTestFile(relative path) == true
+}
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
@@ -141,7 +131,7 @@ void testsMatchGolden(String fixture) {
   Run: `cd backend && ./gradlew :generators:typescript-sdk:test --tests '*TypescriptSdkTestsTest'`
 
 - [ ] **Step 3: Implement**
-  - `TestTooling` (a nested class in `TsTests.java`): `static final String VITEST = "<exact version>"`. Use the version GEN-29 pins for the toolchain image. Put a comment next to the constant that names GEN-29.
+  - `TsTests.VITEST_VERSION = "3.2.4"`, with a comment that GEN-29's toolchain image installs the same version.
   - `TsTests.files(ApiModel, TsClientView, TsNames, Templates)` returns `GeneratedFile`s for `test/fake-transport.ts` and one `test/{group.file()}.test.ts` per resource group.
     - Each test renders one `it(...)` per operation. It builds the request with the client, through the `fetch` option, and checks `calls.get(0)`:
       - `method` equals the spec method.
@@ -149,10 +139,11 @@ void testsMatchGolden(String fixture) {
       - `url.searchParams` contains each query parameter.
       - `headers` contains each header parameter and the auth header when the operation has a security requirement.
       - `body` parses to the example body (JSON) when the operation has a request body.
-    - Example values come from `ExampleSynthesizer` (GEN-21) when it exists. Until GEN-21 merges, use the fixed values in the `_example` helper of the template.
+    - Example values come from the fixed table in **Produces**, computed in `TsTests` (Java) and passed to the template; the templates hold no example logic.
+    - The fake response is `new Response("{}", {status: 200, headers: {"content-type": "application/json"}})` (`204` with no body for operations without a success body), so the client's response parsing succeeds without network.
   - `TypeScriptSdkGenerator.generate`: when `ctx.options().generateTests()` is true, append `TsTests.files(...)`. Otherwise add nothing.
   - `package.json.mustache`: add the `test` script and the `vitest` devDependency inside `{{#generateTests}}` sections. Keep the other keys unchanged.
-  - Create the golden-tests goldens with `-Dgolden.update=true`. Read every generated test file in the diff before committing.
+  - Create the `golden/with-tests/` goldens with `-Dgolden.update=true`. Read every generated test file in the diff before committing.
 
 - [ ] **Step 4: Run it — expect PASS**
 
@@ -166,14 +157,16 @@ void testsMatchGolden(String fixture) {
 
 ```java
 @ParameterizedTest @ValueSource(strings = {"petstore", "auth-schemes", "pagination", "multi-tag"})
-void testsMatchGolden(String fixture) { /* GoldenFiles.assertMatches(Path.of("src/test/resources/golden-tests/" + fixture), testFiles(fixture)) */ }
+void testsMatchGolden(String fixture) { /* GoldenFiles.assertMatches(Path.of("src/test/resources/golden/with-tests/" + fixture), testFiles(fixture)) */ }
 @Test void conftestDefinesFakeTransportWithoutNetwork() {
   // conftest.py contains "httpx.MockTransport(" and does not contain "httpx.Client()" without transport
 }
 @Test void pyprojectGetsPytestExtraAndTestpaths() {
-  // pyproject.toml contains "test = [\"pytest==" + TestTooling.PYTEST + "\"]" and "testpaths = [\"tests\"]"
+  // pyproject.toml contains "test = [\"pytest==" + PyTests.PYTEST_VERSION + "\"]", "testpaths = [\"tests\"]" and "pythonpath = [\".\"]"
 }
-@Test void testsOffLeavesPyprojectUnchanged() { /* byte-equal to the v1 golden pyproject.toml */ }
+@Test void testsOff_emitsNoTestFilesAndV1Pyproject() {
+  // ctx(false) → no path contains "/tests/"; GoldenFiles.assertMatches("petstore", files) (v1 golden unchanged)
+}
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
@@ -181,7 +174,7 @@ void testsMatchGolden(String fixture) { /* GoldenFiles.assertMatches(Path.of("sr
   Run: `cd backend && ./gradlew :generators:python-sdk:test --tests '*PythonSdkTestsTest'`
 
 - [ ] **Step 3: Implement**
-  - `PyTests.java`: `TestTooling.PYTEST` constant, same rule as TypeScript (GEN-29 pins it).
+  - `PyTests.PYTEST_VERSION = "8.4.1"`, same rule as TypeScript. Example values from the same table.
   - `PyTests.files(...)` returns `tests/conftest.py` and `tests/test_{tag}.py` per tag. Each test function calls the client with `http_client=httpx.Client(transport=transport)` and asserts on the recorded `RecordedCall`.
   - Wire into `PythonSdkGenerator.generate` behind `ctx.options().generateTests()`.
   - `pyproject.toml.mustache`: add the `test` extra and `testpaths` only under `{{#generateTests}}`.
@@ -198,6 +191,6 @@ void testsMatchGolden(String fixture) { /* GoldenFiles.assertMatches(Path.of("sr
 
 - [ ] All tasks above are committed on `ticket/gen-26`.
 - [ ] CI is green, including `scripts/pr-size.sh` (≤ 1000 counted lines) and the v1 suite. With `generateTests` off, every v1 golden is unchanged.
-- [ ] `generate_tests` is off for the generator unless `ctx.options().generateTests()` is true (CFG-01 resolves config and the `SDK_TESTS` flag). No toolchain file is changed.
+- [ ] No test file is emitted unless `ctx.options().generateTests()` is true (CFG-01 resolves `generate_tests` and the `SDK_TESTS` flag). No toolchain file is changed.
 - [ ] Generated test files never reach the sandbox syntax check (`TestPaths` filter in `SyntaxCheckStep`).
-- [ ] PR description lists what this ticket **Produces** (`TestPaths`, the test file layout, `TestTooling.VITEST` / `PYTEST`) so [GEN-28](GEN-28-sdk-tests-go-cs-kt.md) and [GEN-29](GEN-29-sandbox-runs-sdk-tests.md) can start.
+- [ ] PR description lists what this ticket **Produces** (`TestPaths`, the test file layout, `TsTests.VITEST_VERSION` / `PyTests.PYTEST_VERSION`, the example-value table) so [GEN-28](GEN-28-sdk-tests-go-cs-kt.md) and [GEN-29](GEN-29-sandbox-runs-sdk-tests.md) can start.

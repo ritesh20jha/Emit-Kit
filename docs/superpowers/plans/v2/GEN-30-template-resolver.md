@@ -67,13 +67,20 @@ public record TemplateOverrides(List<TemplateOverride> entries) {
 }
 
 // GeneratorContext.java (record gains one component: templateOverrides)
-public record GeneratorContext(
-    String outputDir, String version, PackageNames names, List<String> sdkLanguages,
-    Optional<DocsAiAssistant> ai, TemplateOverrides templateOverrides) {}
-// Existing 5-argument constructor kept; it passes TemplateOverrides.NONE.
-// Ordering with CFG-01: CFG-01 adds one component, `GeneratorOptions options` (docsSiteBasePath,
-// generateTests). Whichever ticket merges second appends its component last and keeps every
-// constructor that already exists on main, delegating with the default for the new component.
+// Final v2 shape after both GEN-30 and CFG-01 have merged (canonical constructor order):
+//   GeneratorContext(String outputDir, String version, PackageNames names, List<String> sdkLanguages,
+//                    Optional<DocsAiAssistant> ai, GeneratorOptions options, TemplateOverrides templateOverrides)
+// This ticket adds only `templateOverrides` (after `ai`); CFG-01 adds `options` (GeneratorOptions:
+// docsSiteBasePath, generateTests; PUB-02 later adds directPublishGenerators). If CFG-01 merges first,
+// insert templateOverrides after options; if this ticket merges first, CFG-01 inserts options before
+// templateOverrides. Callers never depend on the order because they use only these two forms:
+public GeneratorContext(String outputDir, String version, PackageNames names,
+    List<String> sdkLanguages, Optional<DocsAiAssistant> ai);          // kept; defaults for new parts
+public GeneratorContext withTemplateOverrides(TemplateOverrides overrides); // NEW, returns a copy
+// (CFG-01 adds the matching withOptions(GeneratorOptions).) Every new call site in v2 tickets
+// (RunGeneratorsStep in GEN-31, generator tests) writes
+//   new GeneratorContext(out, version, names, langs, ai).withTemplateOverrides(o)
+// and never calls the canonical constructor directly.
 // Generators read generate_tests from ctx.options().generateTests(); this ticket does not touch it.
 
 // common: dev.emitkit.common.error.ErrorCode
@@ -244,11 +251,12 @@ class TemplatesOverrideTest {
   Run: `cd backend && ./gradlew :generators:core:test --tests 'dev.emitkit.gen.core.TemplatesOverrideTest'`
 
 - [ ] **Step 3: Implement** in `Templates.java`.
-  - Keep `forGenerator(name)` as `forGenerator(name, TemplateOverrides.NONE)`.
+  - Keep `forGenerator(name)` as `forGenerator(name, TemplateOverrides.NONE)`. `forGenerator(name, null)` throws `NullPointerException`.
+  - A `Templates` with no overrides for its generator must render byte-for-byte what v1 rendered (GEN-31 relies on this to keep every golden unchanged). Run that path through the same limits.
   - Add a constructor field for the overrides. Keep the existing `cache`, and add a second cache for override sources, keyed by template name.
   - `render`: look up `overrides.sourceOf(generator, template)`. If present, compile that source with the same `COMPILER`. Otherwise load `templates/{generator}/{template}.mustache` as today.
   - Run the render on a virtual thread with `Future.get(timeout)`. On `TimeoutException`, cancel the future and throw `TEMPLATE_LIMIT`. Unwrap `ExecutionException` and rethrow a `RuntimeException` cause as is. `MustacheException` must reach the caller unwrapped.
-  - Check the output size with `getBytes(UTF_8).length` against `maxOutputBytes`.
+  - Render into a bounded writer: `template.execute(context, writer)` where the writer counts UTF-8 bytes as chars arrive and throws `AppException(TEMPLATE_LIMIT, "... output exceeds 10 MB")` as soon as the count passes `maxOutputBytes`. The render stops there instead of building a huge string first, and a timed-out render cannot grow memory without bound after `cancel(true)`.
   - Constants: `RENDER_TIMEOUT = Duration.ofSeconds(5)`, `MAX_OUTPUT_BYTES = 10 * 1024 * 1024`. `forGenerator` uses these; `limited` takes them as arguments.
 
 - [ ] **Step 4: Run it — expect PASS**
@@ -268,14 +276,23 @@ class TemplatesOverrideTest {
   // templateContractVersion() is 1 for each (the default)
 }
 @Test void defaultTemplateNameDerivesFromId() {
-  // a test double with id() == GeneratorId.CSHARP_SDK and no override → "csharp-sdk"
+  // a test double with id() == GeneratorId.JAVA_SDK and no override → "java-sdk"
+  // (CSHARP_SDK etc. do not exist until CFG-01, so the double uses a v1 id)
 }
 class GeneratorContextTest {
   @Test void fiveArgConstructorUsesNoOverrides() {
     var ctx = new GeneratorContext(".emitkit/", "1.0.0", names(), List.of(), Optional.empty());
     assertThat(ctx.templateOverrides()).isEqualTo(TemplateOverrides.NONE);
   }
-  @Test void nullOverridesRejected() { /* new GeneratorContext(..., Optional.empty(), null) → NullPointerException */ }
+  @Test void withTemplateOverrides_returnsCopyWithOverrides() {
+    var base = new GeneratorContext(".emitkit/", "1.0.0", names(), List.of(), Optional.empty());
+    var o = TemplateOverrides.fromRepoFiles(Map.of(".emitkit/templates/dummy/hello.mustache", "x"));
+    var ctx = base.withTemplateOverrides(o);
+    assertThat(ctx.templateOverrides()).isSameAs(o);
+    assertThat(ctx.outputDir()).isEqualTo(".emitkit/");
+    assertThat(base.templateOverrides()).isEqualTo(TemplateOverrides.NONE);
+  }
+  @Test void nullOverridesRejected() { /* base.withTemplateOverrides(null) → NullPointerException */ }
 }
 // worker-app RunGeneratorsStepTest
 //   templateLimit_failsRunWithTemplateLimitCode: a generator that throws AppException(TEMPLATE_LIMIT)
@@ -285,11 +302,11 @@ class GeneratorContextTest {
 
 - [ ] **Step 2: Run it — expect FAIL**
 
-  Run: `cd backend && ./gradlew :generators:core:test --tests 'dev.emitkit.gen.core.GeneratorContextTest' :worker-app:test --tests 'dev.emitkit.worker.steps.RunGeneratorsStepTest'`
+  Run: `cd backend && ./gradlew :generators:core:test --tests 'dev.emitkit.gen.core.GeneratorContextTest' :worker-app:test --tests 'dev.emitkit.worker.steps.RunGeneratorsStepTest' --tests 'dev.emitkit.worker.steps.GeneratorSpiTest'`
 
 - [ ] **Step 3: Implement**
   - `Generator`: add the two default methods. Override `templateName()` in `TypeScriptSdkGenerator` and `PythonSdkGenerator` only.
-  - `GeneratorContext`: add `TemplateOverrides templateOverrides` as the last component. Null-check it in the compact constructor. Add the 5-argument constructor that delegates with `TemplateOverrides.NONE`.
+  - `GeneratorContext`: add `TemplateOverrides templateOverrides` after `ai` (after `options` if CFG-01 is already on main). Null-check it in the compact constructor. Add the 5-argument constructor that delegates with `TemplateOverrides.NONE` (and `GeneratorOptions.DEFAULTS` if CFG-01 is on main), and `withTemplateOverrides(o)` that copies every other component. Existing v1 test call sites keep using the 5-argument constructor and do not change.
   - `ErrorCode`: add `TEMPLATE_LIMIT(422)` after `CHECK_FAILED`.
   - `RunGeneratorsStep.resultOf`: before the existing wrap, `if (cause instanceof AppException app && app.code() == ErrorCode.TEMPLATE_LIMIT) throw app;`.
 

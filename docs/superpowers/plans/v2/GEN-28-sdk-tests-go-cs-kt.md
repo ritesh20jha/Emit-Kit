@@ -6,7 +6,7 @@
 
 **Lane:** GEN · **Depends on:** [GEN-14](GEN-14-go-sdk-models.md), [GEN-16](GEN-16-csharp-sdk-models.md), [GEN-18](GEN-18-kotlin-sdk-models.md), [GEN-26](GEN-26-sdk-tests-ts-py.md) · **Size budget:** ~850 changed lines (hard limit 1000) · **Branch:** `ticket/gen-28`
 
-**Spec:** v2 §6.2 (Generated tests row) · **Flag:** none on the generator side. The toggle is `generate_tests` (CFG-01, default true). Output without it is unchanged.
+**Spec:** v2 §6.2 (Generated tests row) · **Flag:** `SDK_TESTS` (with `SDK_GO` / `SDK_CSHARP` / `SDK_KOTLIN` gating the SDKs themselves), resolved by CFG-01 into `ctx.options().generateTests()`. Output with it false is unchanged.
 
 **Global constraints & review focus:** see [README](README.md). They apply to every task below.
 
@@ -15,26 +15,30 @@
 ## Files
 - Create: `backend/generators/go-sdk/src/main/java/dev/emitkit/gen/gosdk/GoTests.java`
 - Modify: `backend/generators/go-sdk/src/main/java/dev/emitkit/gen/gosdk/GoSdkGenerator.java`
-- Create: `backend/generators/go-sdk/src/main/resources/templates/go-sdk/service_test.go.mustache`, `.../fake_transport_test.go.mustache`
+- Create: `backend/generators/go-sdk/src/main/resources/templates/go-sdk/service_test.go.mustache` (rendered once per tag as `{tag}_service_test.go`), `.../fake_transport_test.go.mustache`
 - Create: `backend/generators/csharp-sdk/src/main/java/dev/emitkit/gen/csharpsdk/CSharpTests.java`
 - Modify: `backend/generators/csharp-sdk/src/main/java/dev/emitkit/gen/csharpsdk/CSharpSdkGenerator.java`
 - Create: `backend/generators/csharp-sdk/src/main/resources/templates/csharp-sdk/Tests.csproj.mustache`, `.../FakeHandler.cs.mustache`, `.../ResourceTests.cs.mustache`
+- Modify: `backend/generators/csharp-sdk/src/main/resources/templates/csharp-sdk/project.csproj.mustache` (`<Compile Remove="tests/**" />` only when tests are on)
 - Create: `backend/generators/kotlin-sdk/src/main/java/dev/emitkit/gen/kotlinsdk/KotlinTests.java`
 - Modify: `backend/generators/kotlin-sdk/src/main/java/dev/emitkit/gen/kotlinsdk/KotlinSdkGenerator.java`
 - Create: `backend/generators/kotlin-sdk/src/main/resources/templates/kotlin-sdk/ResourceTest.kt.mustache`
 - Modify: `backend/generators/kotlin-sdk/src/main/resources/templates/kotlin-sdk/build.gradle.kts.mustache` (test deps only when tests are on)
 - Test: `backend/generators/go-sdk/src/test/java/dev/emitkit/gen/gosdk/GoSdkTestsTest.java`, `backend/generators/csharp-sdk/src/test/java/dev/emitkit/gen/csharpsdk/CSharpSdkTestsTest.java`, `backend/generators/kotlin-sdk/src/test/java/dev/emitkit/gen/kotlinsdk/KotlinSdkTestsTest.java`
-- Test: golden sets `src/test/resources/golden-tests/{fixture}/` in each of the three modules, for `petstore`, `auth-schemes`, `pagination`, `multi-tag`
+- Test: golden sets `src/test/resources/golden/with-tests/{fixture}/` in each of the three modules, for `petstore`, `auth-schemes`, `pagination`, `multi-tag` (under `golden/`, not counted)
+- Modify: `templates/{go-sdk,csharp-sdk,kotlin-sdk}/README.md` (GEN-13/15/17 created them in the GEN-30 format): add rows for `generateTests` and the new templates' tag names
 
 ## Interfaces
 
 - **Rule shared with GEN-26:** `TestPaths.isTestFile` covers the Go `_test.go` files, `sdk/csharp/tests/` and `sdk/kotlin/src/test/`. Add no new layout without updating `TestPaths`.
 
-- **Consumes:** `ctx.options().generateTests()` (`GeneratorOptions`, CFG-01); `TestPaths` ([GEN-26](GEN-26-sdk-tests-ts-py.md)); the file layout, `RecordedCall`-style request record and `fakeFetch`-style helper names from GEN-26 (`TestTooling` constants pattern); `GoldenFiles`, `GeneratedFile`, `FileKind` (v1, core); `Templates` (v1), and [GEN-30](GEN-30-template-resolver.md) for `Templates.forGenerator(name, ctx.templateOverrides())` if it is on main when this ticket starts. If it is not, use the static `Templates.forGenerator(name)` as GEN-26 does.
+- **Consumes:** `ctx.options().generateTests()`, `GeneratorOptions.DEFAULTS`, `GeneratorContext.withOptions(...)` (CFG-01); `TestPaths` and the example-value table ([GEN-26](GEN-26-sdk-tests-ts-py.md)); `GoldenFiles`, `GeneratedFile`, `FileKind` (v1, core); the `Templates` instance each generator already renders with (GEN-13/15/17; [GEN-30](GEN-30-template-resolver.md) is on main through GEN-14 → GEN-13). The new templates render through it, so overrides reach them too.
+- **Consumes from [GEN-29](GEN-29-sandbox-runs-sdk-tests.md)** (wave 3, merged before this wave-4 ticket): the `TestPaths` filter is gone, so these test files are compiled by the check phase (`go vet`, `dotnet build`, `kotlinc`) and run by the test phase. Use exactly the test package versions GEN-29 vendors: xUnit `2.9.3`, `xunit.runner.visualstudio` `2.8.2`, `Microsoft.NET.Test.Sdk` `17.14.1`; `kotlin-test-junit5` `2.1.0` and `ktor-client-mock` `3.0.3` (GEN-17's Kotlin and Ktor pins).
 - **Produces:**
-  - Go, when tests are on, under `{outputDir}sdk/go/`: `service_test.go` per tag (`package {pkg}`, `func Test{Op}SendsMethodPathQueryHeadersBody(t *testing.T)`) and `fake_transport_test.go` with `type recordingTransport struct { calls []*http.Request; respond func(*http.Request) *http.Response }` implementing `http.RoundTripper`. Tests use `go test ./...`, no network.
-  - C#, when tests are on, under `{outputDir}sdk/csharp/tests/{PackageId}.Tests/`: `{PackageId}.Tests.csproj` (xUnit, `Microsoft.NET.Test.Sdk`, project reference to `../../{PackageId}.csproj`), `FakeHandler.cs` (`class FakeHandler : HttpMessageHandler` recording `HttpRequestMessage`s), and `{Tag}ResourceTests.cs` with `[Fact] public async Task {Op}_SendsMethodPathQueryHeadersBody()`. The SDK's `{PackageId}.csproj` is unchanged, so `dotnet build` in `sdk/csharp/` still builds only the SDK.
-  - Kotlin, when tests are on, under `{outputDir}sdk/kotlin/src/test/kotlin/{package path}/`: `{Tag}ResourceTest.kt` with `class {Tag}ResourceTest` and `@Test fun {op}SendsMethodPathQueryHeadersBody()` (`kotlin.test`), using Ktor `MockEngine`. `build.gradle.kts` gains `testImplementation("io.ktor:ktor-client-mock:{KTOR}")` and `testImplementation(kotlin("test"))`, with `{KTOR}` the Ktor version the SDK already pins.
+  - Go, when tests are on, under `{outputDir}sdk/go/`: `{tag}_service_test.go` per tag (`package {pkg}`, `func Test{Op}SendsMethodPathQueryHeadersBody(t *testing.T)`) and `fake_transport_test.go` with `type recordingTransport struct { calls []*http.Request; respond func(*http.Request) *http.Response }` implementing `http.RoundTripper`. Tests use `go test ./...`, no network.
+  - C#, when tests are on, under `{outputDir}sdk/csharp/tests/{PackageId}.Tests/`: `{PackageId}.Tests.csproj` (`net8.0`, `IsPackable` false, `PackageReference`s `xunit` 2.9.3, `xunit.runner.visualstudio` 2.8.2, `Microsoft.NET.Test.Sdk` 17.14.1 as exact versions, project reference to `../../{PackageId}.csproj`), `FakeHandler.cs` (`class FakeHandler : HttpMessageHandler` recording `HttpRequestMessage`s and their body strings, read inside `SendAsync` before the content is disposed), and `{Tag}ResourceTests.cs` with `[Fact] public async Task {Op}_SendsMethodPathQueryHeadersBody()`.
+  - The SDK's `{PackageId}.csproj` sits in `sdk/csharp/`, and SDK-style projects compile every `**/*.cs` below them, which would pull the tests into the SDK build. When tests are on it gains exactly `<ItemGroup><Compile Remove="tests/**" /></ItemGroup>`; with tests off it is byte-identical to the GEN-15 golden.
+  - Kotlin, when tests are on, under `{outputDir}sdk/kotlin/src/test/kotlin/{package path}/`: `{Tag}ResourceTest.kt` with `class {Tag}ResourceTest` and `@Test fun {op}SendsMethodPathQueryHeadersBody()` (`kotlin.test`), using Ktor `MockEngine`. `build.gradle.kts` gains `testImplementation("io.ktor:ktor-client-mock:3.0.3")`, `testImplementation(kotlin("test"))` and `tasks.test { useJUnitPlatform() }`. Suspend calls run inside `runBlocking` (`kotlinx-coroutines-core`, already on the classpath through Ktor), so no `kotlinx-coroutines-test` dependency is needed.
   - Every test name states the check, as in GEN-26.
 
 ## Tasks
@@ -46,7 +50,7 @@
 ```java
 @ParameterizedTest @ValueSource(strings = {"petstore", "auth-schemes", "pagination", "multi-tag"})
 void goTestsMatchGolden(String fixture) {
-  GoldenFiles.assertMatches(Path.of("src/test/resources/golden-tests/" + fixture), goTestFiles(fixture));
+  GoldenFiles.assertMatches(Path.of("src/test/resources/golden/with-tests/" + fixture), goTestFiles(fixture));
 }
 @Test void everyOperationHasOneTest() { /* petstore: count "func Test" in *_test.go equals the operation count */ }
 @Test void noTestFilesWhenOff() { /* ctx(false) → no path ends in _test.go */ }
@@ -70,9 +74,10 @@ void goTestsMatchGolden(String fixture) {
 
 ```java
 @ParameterizedTest @ValueSource(strings = {"petstore", "auth-schemes", "pagination", "multi-tag"})
-void csharpTestsMatchGolden(String fixture) { /* GoldenFiles.assertMatches(... golden-tests/{fixture}, csharpTestFiles(fixture)) */ }
+void csharpTestsMatchGolden(String fixture) { /* GoldenFiles.assertMatches(... golden/with-tests/{fixture}, csharpTestFiles(fixture)) */ }
 @Test void testProjectReferencesSdkProject() { /* Tests.csproj contains <ProjectReference Include="..\..\{PackageId}.csproj" /> */ }
-@Test void sdkProjectUnchangedWhenTestsOn() { /* {PackageId}.csproj byte-equal to the v1 golden */ }
+@Test void sdkProjectExcludesTestsWhenOn() { /* {PackageId}.csproj contains <Compile Remove="tests/**" /> when on; byte-equal to the GEN-15/16 golden when off */ }
+@Test void testProjectPinsVendoredVersions() { /* Tests.csproj contains Version="2.9.3", "2.8.2", "17.14.1" */ }
 @Test void everyOperationHasOneFact() { /* count "[Fact]" in *ResourceTests.cs equals the operation count */ }
 ```
 
@@ -94,7 +99,7 @@ void csharpTestsMatchGolden(String fixture) { /* GoldenFiles.assertMatches(... g
 
 ```java
 @ParameterizedTest @ValueSource(strings = {"petstore", "auth-schemes", "pagination", "multi-tag"})
-void kotlinTestsMatchGolden(String fixture) { /* GoldenFiles.assertMatches(... golden-tests/{fixture}, kotlinTestFiles(fixture)) */ }
+void kotlinTestsMatchGolden(String fixture) { /* GoldenFiles.assertMatches(... golden/with-tests/{fixture}, kotlinTestFiles(fixture)) */ }
 @Test void buildFileAddsKtorMockOnlyWhenOn() { /* build.gradle.kts contains "ktor-client-mock" when on; byte-equal to v1 golden when off */ }
 @Test void everyOperationHasOneTestFunction() { /* count "@Test" in src/test/kotlin equals the operation count */ }
 ```
@@ -117,6 +122,6 @@ void kotlinTestsMatchGolden(String fixture) { /* GoldenFiles.assertMatches(... g
 
 - [ ] All tasks above are committed on `ticket/gen-28`.
 - [ ] CI is green, including `scripts/pr-size.sh` (≤ 1000 counted lines) and the v1 suite.
-- [ ] The feature is off by default behind `generate_tests` (CFG-01). With the flag off, no test file is emitted for any of the three languages.
-- [ ] Generated test files are excluded from the sandbox syntax check by `TestPaths` (GEN-26). No file under `deploy/docker/toolchain/` changes; test-runner deps belong to [GEN-29](GEN-29-sandbox-runs-sdk-tests.md).
+- [ ] With `ctx.options().generateTests()` false, no test file is emitted for any of the three languages and every GEN-13…18 golden is unchanged.
+- [ ] No file under `deploy/docker/toolchain/` changes; test-runner deps belong to [GEN-29](GEN-29-sandbox-runs-sdk-tests.md). `GeneratedTestsRunIT` (GEN-29) passes for Go, C# and Kotlin with the toolchain image built (`-Pcompile-tests.required=true`), because GEN-29 already runs every generated test it finds.
 - [ ] PR description lists what this ticket **Produces** (file paths per language, test naming rule) so [GEN-29](GEN-29-sandbox-runs-sdk-tests.md) and [E2E-01](E2E-01-e2e-sources-runs-publishing.md) can run them.

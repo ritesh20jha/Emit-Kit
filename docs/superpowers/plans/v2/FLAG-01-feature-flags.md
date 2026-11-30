@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Give every v2 feature a table-backed on/off switch that the API, the worker and the SPA all read the same way.
+**Goal:** Give every v2 feature a table-backed on/off switch, global or per org, that controllers, worker steps, schedulers, consumers and the SPA all read the same way.
 
 **Lane:** PLAT · **Depends on:** — · **Size budget:** ~650 changed lines (hard limit 1000) · **Branch:** `ticket/flag-01`
 
@@ -16,51 +16,76 @@
 
 - Create: `backend/common/src/main/java/dev/emitkit/common/flags/FeatureFlag.java`
 - Create: `backend/domain/src/main/resources/db/migration/V9__feature_flags.sql`
-- Create: `backend/domain/src/main/java/dev/emitkit/domain/FeatureFlagEntity.java`
-- Create: `backend/domain/src/main/java/dev/emitkit/domain/FeatureFlagRepository.java`
-- Create: `backend/domain/src/main/java/dev/emitkit/domain/FeatureFlags.java`
+- Create: `backend/domain/src/main/java/dev/emitkit/domain/FeatureFlags.java` (plain class, JDBC, no entity)
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/flags/RequiresFlag.java`
+- Create: `backend/api-app/src/main/java/dev/emitkit/api/flags/FlagOrgResolver.java`
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/flags/RequiresFlagInterceptor.java`
-- Create: `backend/api-app/src/main/java/dev/emitkit/api/flags/FeatureFlagWebConfig.java`
+- Create: `backend/api-app/src/main/java/dev/emitkit/api/flags/RequiresFlagRouteCheck.java`
+- Create: `backend/api-app/src/main/java/dev/emitkit/api/flags/FeatureFlagWebConfig.java` (registers the interceptor and the `FeatureFlags` bean)
+- Create: `backend/worker-app/src/main/java/dev/emitkit/worker/config/WorkerFlagsConfig.java` (the `FeatureFlags` bean for the worker)
 - Create: `docs/runbooks/feature-flags.md`
-- Create: `frontend/src/lib/features/flags.ts`, `frontend/src/lib/features/useFeature.ts`, `frontend/src/lib/features/Feature.tsx`, `frontend/src/lib/features/index.ts`
+- Create: `frontend/src/lib/features/flags.ts`, `useFeature.ts`, `Feature.tsx`, `index.ts`
 - Modify: `backend/api-app/src/main/java/dev/emitkit/api/me/MeResponse.java` (adds `features`)
 - Modify: `backend/api-app/src/main/java/dev/emitkit/api/me/MeController.java` (reads `orgId`, fills `features`)
 - Modify: `backend/api-app/src/main/resources/application.yml` (`spring.flyway.out-of-order: true`)
 - Modify: `frontend/src/lib/api/queryKeys.ts` (adds `qk.features`)
 - Modify: `frontend/src/test/msw/handlers/me.ts` (`defaultMe.features: []`)
-- Modify: every `MeResponse` literal in frontend tests (`frontend/src/test/render.test.tsx`, `frontend/src/features/members/members.test.tsx`, `frontend/src/lib/auth/permissions.test.tsx`): add `features: []`
+- Modify: every `MeResponse` literal in frontend tests (`frontend/src/test/render.test.tsx`, `frontend/src/features/members/members.test.tsx`, `frontend/src/lib/auth/permissions.test.tsx`, `frontend/src/test/msw/handlers/org.ts` if it builds one): add `features: []`
 - Regenerate: `frontend/openapi.json`, `frontend/src/lib/api/generated/schema.d.ts` (via `scripts/export-openapi.sh`)
-- Test: `backend/domain/src/test/java/dev/emitkit/domain/FeatureFlagsIT.java`
-- Test: `backend/api-app/src/test/java/dev/emitkit/api/flags/RequiresFlagIT.java`
-- Test: `backend/api-app/src/test/java/dev/emitkit/api/me/MeFeaturesIT.java`
+- Test: `backend/domain/src/test/java/dev/emitkit/domain/FeatureFlagsIT.java` (extends `PostgresIT`)
+- Test: `backend/api-app/src/test/java/dev/emitkit/api/flags/FLAG01FlagsIT.java` and `FlagTestController.java` (test tree)
+- Test: `backend/api-app/src/test/java/dev/emitkit/api/flags/RequiresFlagRouteCheckTest.java`
+- Test: `backend/worker-app/src/test/java/dev/emitkit/worker/WRK12WiringIT.java` (extend: one assertion)
 - Test: `frontend/src/lib/features/useFeature.test.tsx`
 
 ## Interfaces
 
+- **Consumes:** `AppException`, `ErrorCode.NOT_FOUND`, `ProblemDetailsAdvice` (renders the 404); Spring's auto-configured `JdbcClient` (as `RetentionJob` uses it); `useMe` / `Me` / `meQuery` from `frontend/src/lib/auth/session.ts`; `api` and `toAppError` from `frontend/src/lib/api`.
+
 - **Produces (backend):**
-  - `dev.emitkit.common.flags.FeatureFlag` (enum, `common` module). Values, in this order:
+  - `dev.emitkit.common.flags.FeatureFlag` (enum, `common`). Values, in this order:
     `MULTI_SPEC, SPEC_URL, API_TOKENS, INVITES, AUDIT_LOG, NOTIFICATIONS, IN_APP_FEED, SCHEDULES, PR_PREVIEWS, SDK_GO, SDK_CSHARP, SDK_KOTLIN, OUTPUT_POSTMAN, OUTPUT_MOCK, OUTPUT_REACT_QUERY, OUTPUT_DOCS_SITE, SDK_TESTS, TEMPLATE_OVERRIDES, DIRECT_PUBLISH, ANALYTICS, OPS_HEALTH`. The enum name is the flag key. No other key exists.
-  - Table `feature_flags(key varchar(64) PK CHECK key IN (<the 21 names>), enabled boolean NOT NULL DEFAULT false, org_allowlist jsonb NULL, updated_at timestamptz NOT NULL DEFAULT now())`. Migration seeds one row per enum value with `enabled = false`, `org_allowlist = NULL`.
-  - `dev.emitkit.domain.FeatureFlags` (`@Service`, usable from api-app and worker-app):
+  - Table `feature_flags` (see Task 1 SQL): `key varchar(64) PK` with a CHECK listing the 21 names, `enabled boolean NOT NULL DEFAULT false`, `org_allowlist jsonb NULL` (a JSON array of org ids; a CHECK rejects anything that is not an array), `updated_at timestamptz NOT NULL DEFAULT now()`. One row per enum value, all `enabled = false`, `org_allowlist = NULL`.
+  - `dev.emitkit.domain.FeatureFlags`. A plain class, **not** `@Service`: neither app component-scans `dev.emitkit.domain`, so each app declares it as a `@Bean` (api-app in `FeatureFlagWebConfig`, worker in `WorkerFlagsConfig`), built as `new FeatureFlags(jdbcClient, Clock.systemUTC())`. Inject it by type.
     ```java
+    public FeatureFlags(JdbcClient jdbc, Clock clock);
     public boolean isEnabled(FeatureFlag flag, @Nullable String orgId);
-    public Set<FeatureFlag> enabledFor(@Nullable String orgId);   // EnumSet; orgId null = global only
+    public Set<FeatureFlag> enabledFor(@Nullable String orgId);   // EnumSet; null org = global switch only
     ```
-    Rule: `isEnabled = row.enabled || (orgId != null && row.orgAllowlist contains orgId)`. A flag with no row returns false. The rows are cached in memory for 30 s; the cache reloads from the table after that. Clock is injected (`java.time.Clock` bean) so tests can move time.
-  - `@RequiresFlag(FeatureFlag value)` (`dev.emitkit.api.flags`, runtime retention, target `TYPE` and `METHOD`). It is enforced by `RequiresFlagInterceptor` on Spring MVC handler methods only. A method annotation wins over a class annotation. The org is the value of the `{orgId}` path variable when the route has one. Otherwise the check is global only, so a route without `{orgId}` checks just the global switch. Off → `AppException(ErrorCode.NOT_FOUND)`, rendered as 404 Problem Details with `"code":"NOT_FOUND"` and detail `Not found.`.
-  - Worker code and service code call `FeatureFlags.isEnabled(flag, orgId)` directly. `@RequiresFlag` is not supported on service methods.
-  - `GET /api/v1/me?orgId={orgId}` (`orgId` optional). Response adds one field to `MeResponse`:
-    `"features": ["ANALYTICS", ...]` (JSON array of `FeatureFlag` names, sorted by enum ordinal, `[]` when none are on).
-    - Without `orgId`, or when `orgId` is not one of the caller's memberships: `features` is the global set, `enabledFor(null)`. A non-member never learns about an org's allowlist.
+    Rule: `isEnabled = enabled || (orgId != null && org_allowlist contains orgId)`. A missing row is off. A row whose key is not an enum value is skipped (an older app running against a newer migration must not fail). The table is read with one query into an immutable snapshot, kept for **30 s**; the first call after that reloads it. If a reload throws, the exception propagates and the next call tries again.
+  - **The org rule (applies everywhere).** The org passed to `isEnabled` is the org that **owns the resource** being acted on, which is the same org the code already resolves for its access check: `orgId` itself, or `project.getOrgId()` for anything under a project (spec source, run, version, schedule, publish job…). Code that has no org (platform admin pages, a user's own cross-org feed) passes `null`, which checks only the global switch.
+  - **Non-controller code** (worker steps, `@Scheduled` jobs, `@RabbitListener` consumers, services called from them) calls `FeatureFlags.isEnabled(flag, orgId)` directly with the org of the project the message or row belongs to (load the project when the message carries only a `projectId` or `runId`). `@RequiresFlag` does not work there, and putting it on a non-controller method has no effect.
+  - `@RequiresFlag(FeatureFlag value, boolean global = false)` (`dev.emitkit.api.flags`, runtime retention, target `TYPE` and `METHOD`; a method annotation replaces a class annotation). Enforced by `RequiresFlagInterceptor` on Spring MVC handlers under `/api/v1/**`. Off → `AppException(ErrorCode.NOT_FOUND, "Not found.")`, rendered as 404 Problem Details with `"code":"NOT_FOUND"`. The org comes from the route's path variables through `FlagOrgResolver`:
+    1. `global = true` → org is `null` (global switch only). For routes with no org: `/admin/**`, `/me/notifications/**`.
+    2. Else, a `{orgId}` variable wins: its value is the org.
+    3. Else, the route must have exactly one variable that `FlagOrgResolver` knows. FLAG-01 knows these:
+
+       | Path variable | Resource | Org query |
+       |---|---|---|
+       | `{id}` | project (in v1 and v2, `{id}` is only ever a project id) | `SELECT org_id FROM projects WHERE id = ?` |
+       | `{projectId}` | project | same |
+       | `{runId}` | run | `generation_runs` join `projects` |
+       | `{vid}` | SDK version | `sdk_versions` join `projects` |
+       | `{sid}` | spec source | `spec_sources` join `projects` (table from SRC-01; no route uses `{sid}` before SRC-01 merges, so the query never runs earlier) |
+
+       A ticket that adds a flagged route keyed by another variable adds one line to `FlagOrgResolver.ORG_QUERIES` (for example `tid` → `api_tokens`, `iid` → `org_invites`, `jid` → `publish_jobs`). A known variable whose row is missing gives 404, the same as the flag being off.
+    4. `RequiresFlagRouteCheck` runs at startup and **fails the context** (`IllegalStateException` listing every bad route) when a `global = false` route has neither `{orgId}` nor exactly one known variable. A forgotten resolver entry therefore fails that ticket's own ITs, never production.
+  - `GET /api/v1/me?orgId={orgId}` (`orgId` optional). `MeResponse` gains one last field:
+    `"features": ["ANALYTICS", ...]` (array of `FeatureFlag` names, sorted by enum ordinal, `[]` when none are on).
+    - Without `orgId`, or when `orgId` is not one of the caller's memberships: `enabledFor(null)`. A non-member never learns an org's allowlist.
     - With a membership `orgId`: `enabledFor(orgId)`.
-    - The OpenAPI component `FeatureFlag` is an enum of the 21 names.
+    - The OpenAPI component `FeatureFlag` is an enum of the 21 names (`ModelResolver.enumsAsRef` is already on in `OpenApiConfig`).
+
 - **Produces (frontend)** in `frontend/src/lib/features/`:
-  - `export type FeatureFlag = components["schemas"]["FeatureFlag"];` (`flags.ts`, generated type, so no hand list).
-  - `export function useFeature(flag: FeatureFlag, orgId?: string): boolean` (`useFeature.ts`). `orgId` undefined → reads `useMe().data?.features` (the `meQuery` that already exists in `lib/auth/session.ts`). `orgId` given → `useQuery` on `qk.features(orgId)` which calls `GET /me?orgId=`. Returns `false` while loading or on error.
-  - `export function Feature({ flag, orgId, fallback = null, children }: { flag: FeatureFlag; orgId?: string; fallback?: ReactNode; children: ReactNode }): ReactNode` (`Feature.tsx`). Renders `children` when on, otherwise `fallback`.
-  - `index.ts` re-exports `FeatureFlag`, `useFeature`, `Feature`.
-  - `qk.features(orgId: string) = ["me", "features", orgId]` in `queryKeys.ts`. It sits under `["me"]`, so invalidating `qk.me` also refreshes it.
+  - `export type FeatureFlag = components["schemas"]["FeatureFlag"];` (`flags.ts`).
+  - `export type FeatureStatus = "pending" | "on" | "off";`
+  - `export function useFeatureStatus(flag: FeatureFlag, orgId?: string): FeatureStatus` (`useFeature.ts`). `orgId` undefined → reads `useMe().data?.features`. `orgId` given → `useQuery` on `qk.features(orgId)`, which calls `GET /me?orgId=` and returns `features`. `"pending"` while loading, `"off"` on error.
+  - `export function useFeature(flag: FeatureFlag, orgId?: string): boolean` → `useFeatureStatus(...) === "on"`. Use it to hide links and controls.
+  - `export function Feature({ flag, orgId, fallback = null, children }: { flag: FeatureFlag; orgId?: string; fallback?: ReactNode; children: ReactNode }): ReactNode` (`Feature.tsx`). Children when on, `fallback` otherwise (also while pending).
+  - **Page gates** (a whole route behind a flag) use `useFeatureStatus`: `"pending"` → the page's loading skeleton; `"off"` → the not-available behaviour the page's ticket names; `"on"` → the page. Never redirect on `useFeature(...) === false`, because that is also true while loading.
+  - **Which org to pass:** on any page under `/orgs/$orgId` pass that `orgId`; under `/projects/$id` and `/runs/$runId` pass the project's `orgId` (`ProjectDetail.orgId`). Omit it only for flags that have no org (`OPS_HEALTH`, `IN_APP_FEED`).
+  - `index.ts` re-exports `FeatureFlag`, `FeatureStatus`, `useFeatureStatus`, `useFeature`, `Feature`.
+  - `qk.features(orgId: string) = ["me", "features", orgId]`. It sits under `qk.me` (`["me"]`), so invalidating `qk.me` refreshes it too.
 
 ## Tasks
 
@@ -68,15 +93,17 @@
 
 - [ ] **Step 1: Write the failing test**
 
-`backend/domain/src/test/java/dev/emitkit/domain/FeatureFlagsIT.java` (Testcontainers Postgres, same base as the other domain ITs):
+`backend/domain/src/test/java/dev/emitkit/domain/FeatureFlagsIT.java` extends `PostgresIT` (real Flyway migrations). Build the service by hand: `new FeatureFlags(jdbcClient, clock)` with `@Autowired JdbcClient` and a mutable test clock (a small `Clock` subclass with `advance(Duration)`). Flip rows with `jdbcClient.sql("UPDATE feature_flags SET ...")`.
 
 ```java
-@Test void seededFlags_startOff() { }            // every FeatureFlag value has a row, enabled=false, org_allowlist null
-@Test void globalOn_enabledForAnyOrgAndForNull() { }
-@Test void orgAllowlisted_enabledOnlyForThatOrg() { }   // enabled=false, allowlist ["01ORG_A"]: isEnabled(F,"01ORG_A") true, isEnabled(F,"01ORG_B") false, isEnabled(F,null) false
-@Test void enabledFor_nullOrg_returnsGlobalOnly() { }
-@Test void noRow_returnsFalse() { }             // delete the row, isEnabled is false
-@Test void cacheRefreshesAfter30Seconds() { }   // flip row via repository, read at t+29s still old value, at t+31s new value (injected Clock)
+@Test void seededFlags_oneRowPerEnumValue_allOff() { }    // SELECT key, enabled, org_allowlist: 21 rows, keys == FeatureFlag names, all false/null
+@Test void globalOn_enabledForAnyOrgAndForNull() { }      // enabled=true on ANALYTICS: isEnabled(ANALYTICS,"01ORG_A") and (ANALYTICS,null) true
+@Test void orgAllowlisted_enabledOnlyForThatOrg() { }     // allowlist ["01ORG_A"]: ("01ORG_A") true, ("01ORG_B") false, (null) false
+@Test void enabledFor_nullOrg_returnsGlobalOnly() { }     // ANALYTICS on, AUDIT_LOG allowlisted: enabledFor(null) == {ANALYTICS}; enabledFor("01ORG_A") == {AUDIT_LOG, ANALYTICS}
+@Test void noRow_isOff() { }                               // DELETE the SCHEDULES row: isEnabled(SCHEDULES, null) false
+@Test void unknownKeyRow_isSkipped() { }                   // ALTER TABLE ... DROP CONSTRAINT feature_flags_key_check; INSERT key 'FUTURE_FLAG' enabled=true; enabledFor(null) loads without error
+@Test void allowlistNotAnArray_rejectedByCheck() { }       // UPDATE ... SET org_allowlist = '{"a":1}' -> DataIntegrityViolationException
+@Test void cacheRefreshesAfter30Seconds() { }              // read, flip row, t+29s still old value, t+30s new value
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
@@ -85,23 +112,28 @@ Run: `cd backend && ./gradlew :domain:test --tests 'dev.emitkit.domain.FeatureFl
 
 - [ ] **Step 3: Implement**
 
-1. `common/.../flags/FeatureFlag.java`: `public enum FeatureFlag { ...21 values... }` with a Javadoc saying the name is the flag key stored in `feature_flags.key`.
+1. `FeatureFlag.java`: `public enum FeatureFlag { ...21 values... }`, Javadoc: the name is the key in `feature_flags.key`; a new flag needs a new migration that widens the CHECK and inserts its row.
 2. `V9__feature_flags.sql`:
    ```sql
    CREATE TABLE feature_flags (
        key           varchar(64) PRIMARY KEY CONSTRAINT feature_flags_key_check
-                       CHECK (key IN ('MULTI_SPEC', 'SPEC_URL', ... 'OPS_HEALTH')),
-       enabled       boolean NOT NULL DEFAULT false,
-       org_allowlist jsonb,
+                       CHECK (key IN ('MULTI_SPEC', 'SPEC_URL', ... , 'OPS_HEALTH')),
+       enabled       boolean     NOT NULL DEFAULT false,
+       org_allowlist jsonb       CONSTRAINT feature_flags_allowlist_check
+                       CHECK (org_allowlist IS NULL OR jsonb_typeof(org_allowlist) = 'array'),
        updated_at    timestamptz NOT NULL DEFAULT now()
    );
-   INSERT INTO feature_flags (key) VALUES ('MULTI_SPEC'), ('SPEC_URL'), ... ('OPS_HEALTH');
+   INSERT INTO feature_flags (key) VALUES ('MULTI_SPEC'), ('SPEC_URL'), ... , ('OPS_HEALTH');
    ```
-   The CHECK list is the 21 names, the same order as the enum. A new flag needs a new migration that widens the CHECK.
-3. `FeatureFlagEntity` (`@Entity @Table(name = "feature_flags")`, not a `BaseEntity` because the key is not a ULID): `@Id @Enumerated(EnumType.STRING) @Column(name = "key", length = 64) FeatureFlag key;`, `boolean enabled`, `@JdbcTypeCode(SqlTypes.JSON) @Column(name = "org_allowlist") List<String> orgAllowlist` (nullable), `Instant updatedAt` (`@Column(name = "updated_at")`). JPA no-arg constructor is `protected`. Getters only, plus `setEnabled` and `setOrgAllowlist` for the SQL-driven runbook (not used by app code).
-4. `FeatureFlagRepository extends JpaRepository<FeatureFlagEntity, FeatureFlag>`.
-5. `FeatureFlags` (`@Service`, constructor takes `FeatureFlagRepository` and `Clock`). Holds an immutable `Snapshot(Map<FeatureFlag, FeatureFlagEntity> rows, Instant loadedAt)` in a `volatile` field. `isEnabled` and `enabledFor` reload when `now - loadedAt >= 30 s`, under `synchronized` reload only. A missing row is off. `enabledFor` returns `EnumSet.noneOf(FeatureFlag.class)` filled by the rule in Interfaces.
-6. `docs/runbooks/feature-flags.md`: how to turn a flag on (`UPDATE feature_flags SET enabled = true WHERE key = 'X';`), how to allow one org (`UPDATE feature_flags SET org_allowlist = '["<orgId>"]'::jsonb WHERE key = 'X';`), the 30 s delay, and that a new flag needs a migration.
+   Both lists hold the 21 names in enum order.
+3. `FeatureFlags` (domain, no Spring stereotype). One query loads the snapshot:
+   ```sql
+   SELECT f.key, f.enabled, a.org_id
+   FROM feature_flags f
+   LEFT JOIN LATERAL jsonb_array_elements_text(f.org_allowlist) AS a(org_id) ON true
+   ```
+   Build `record Snapshot(Set<FeatureFlag> global, Map<FeatureFlag, Set<String>> allowlists, Instant loadedAt)`; skip keys that `FeatureFlag.valueOf` rejects. Keep it in a `volatile` field; reload when `snapshot == null || !clock.instant().isBefore(loadedAt.plus(TTL))`, inside a `synchronized` method that re-checks first. `static final Duration TTL = Duration.ofSeconds(30)`.
+4. `docs/runbooks/feature-flags.md`: turn a flag on (`UPDATE feature_flags SET enabled = true, updated_at = now() WHERE key = 'X';`), allow one org (`UPDATE feature_flags SET org_allowlist = '["<orgId>"]'::jsonb, updated_at = now() WHERE key = 'X';`), turn off, the 30 s delay, the org rule from Interfaces, and that a new flag needs a migration.
 
 - [ ] **Step 4: Run it — expect PASS**
 
@@ -109,84 +141,120 @@ Run: `cd backend && ./gradlew :domain:test --tests 'dev.emitkit.domain.FeatureFl
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(domain): feature flag table and FeatureFlags service"`
 
-### Task 2: @RequiresFlag guard
+### Task 2: @RequiresFlag guard, org resolution and the startup route check
 
 - [ ] **Step 1: Write the failing test**
 
-`backend/api-app/src/test/java/dev/emitkit/api/flags/RequiresFlagIT.java` (MockMvc with a test controller in the test tree):
+`backend/api-app/src/test/java/dev/emitkit/api/flags/FlagTestController.java` (test tree, `@Hidden @RestController`, like `dev.emitkit.api.TestController`, so it stays out of the OpenAPI document). It is scanned into every api-app test context, so every route on it must pass the startup check:
 
 ```java
-@Test void flagOff_returns404NotFoundProblem() { }   // status 404, $.code == "NOT_FOUND", $.detail == "Not found."
-@Test void flagOn_passesThrough() { }                // status 200
-@Test void orgScopedRoute_usesPathOrgId() { }        // GET /test/orgs/01ORG_A/x: 200 when org allowlisted, 404 for 01ORG_B
-@Test void routeWithoutOrgId_checksGlobalOnly() { }  // allowlisted org does not open a route with no {orgId}
-@Test void methodAnnotationWinsOverClassAnnotation() { }
+@RestController @Hidden @RequiresFlag(FeatureFlag.ANALYTICS)
+class FlagTestController {
+  @GetMapping("/api/v1/test/flags/orgs/{orgId}") String org(@PathVariable String orgId) { return "ok"; }
+  @GetMapping("/api/v1/test/flags/projects/{id}") String project(@PathVariable String id) { return "ok"; }
+  @GetMapping("/api/v1/test/flags/runs/{runId}") String run(@PathVariable String runId) { return "ok"; }
+  @RequiresFlag(value = FeatureFlag.OPS_HEALTH, global = true)
+  @GetMapping("/api/v1/test/flags/global") String global() { return "ok"; }   // method wins over class
+}
+```
+
+`FLAG01FlagsIT.java`: `@SpringBootTest` + `@AutoConfigureMockMvc`, with the same properties, `@Import({RedisTestConfig.class, PostgresTestConfig.class})` and nested `MockMvcBuilderCustomizer` (`springSecurity()`) as `MembersControllerIT`; sign in with the same `signedInAs(user)` helper (an `authentication(OAuth2AuthenticationToken)` post-processor). Seed orgs `A`, `B` and `C`, a project in `A`, and a run of that project; the caller is a member of `A` and `B` only. Flip flags with `JdbcClient`. The 30 s cache would hide each flip, so a nested `@TestConfiguration` declares a `@Primary FeatureFlags` built with the mutable test clock; each test advances it 31 s after flipping.
+
+```java
+@Test void flagOff_returns404NotFoundProblem() { }        // GET /api/v1/test/flags/orgs/{A}: 404, $.code "NOT_FOUND", $.detail "Not found."
+@Test void flagOn_passesThrough() { }                     // ANALYTICS enabled: 200
+@Test void orgRoute_allowlistUsesPathOrgId() { }          // allowlist [A]: /orgs/{A} 200, /orgs/{B} 404
+@Test void projectRoute_resolvesOrgFromProject() { }      // allowlist [A]: /projects/{projectInA} 200; allowlist [B]: 404
+@Test void runRoute_resolvesOrgFromRunsProject() { }      // allowlist [A]: /runs/{runInA} 200
+@Test void unknownResourceId_returns404() { }             // ANALYTICS enabled globally: /projects/01NOPE -> 404 (missing row), not 200
+@Test void globalRoute_ignoresAllowlist() { }             // OPS_HEALTH allowlist [A], not enabled: /global 404; enabled: 200
+@Test void me_withoutOrgId_returnsGlobalFlagsOnly() { }   // ANALYTICS on, AUDIT_LOG allowlisted [A]: GET /api/v1/me -> $.features == ["ANALYTICS"]
+@Test void me_withMemberOrgId_includesAllowlisted() { }   // GET /api/v1/me?orgId={A} -> ["AUDIT_LOG","ANALYTICS"] (ordinal order)
+@Test void me_withNonMemberOrgId_returnsGlobalOnly() { }  // org C (caller not a member) allowlisted for AUDIT_LOG: ?orgId={C} -> ["ANALYTICS"]
+@Test void me_allFlagsOff_featuresIsEmptyArray() { }      // $.features == []
+```
+
+`RequiresFlagRouteCheckTest.java` (plain unit test of the static check; patterns as strings):
+
+```java
+@Test void orgIdRoute_ok() { }                 // problems(flag(false), Set.of("/api/v1/orgs/{orgId}/x/{cid}")) is empty
+@Test void singleKnownVariable_ok() { }        // "/api/v1/spec-sources/{sid}/schedule" empty
+@Test void unknownVariable_reported() { }      // "/api/v1/tokens/{tid}" -> one problem naming the pattern and "tid"
+@Test void noVariable_reported() { }           // "/api/v1/schedules/preview" -> one problem
+@Test void twoKnownVariablesWithoutOrgId_reported() { }  // "/api/v1/projects/{id}/runs/{runId}" -> one problem
+@Test void globalRoute_neverReported() { }     // flag(true) + "/api/v1/admin/dlq/{queue}" -> empty
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
 
-Run: `cd backend && ./gradlew :api-app:test --tests 'dev.emitkit.api.flags.RequiresFlagIT'`
+Run: `cd backend && ./gradlew :api-app:test --tests 'dev.emitkit.api.flags.*'`
 
 - [ ] **Step 3: Implement**
 
-1. `RequiresFlag`: `@Retention(RUNTIME) @Target({TYPE, METHOD}) @Documented public @interface RequiresFlag { FeatureFlag value(); }`.
-2. `RequiresFlagInterceptor implements HandlerInterceptor`, `@Component`, constructor takes `FeatureFlags`. In `preHandle`:
-   - Skip when `handler` is not a `HandlerMethod`.
-   - Read the annotation from the method, else from `getBeanType()`. Skip when none.
-   - Read `orgId` from `request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE)` as a `Map<String, String>`. Null when the route has no `orgId`.
-   - When `!flags.isEnabled(value, orgId)` throw `new AppException(ErrorCode.NOT_FOUND, "Not found.")`. `ProblemDetailsAdvice` renders it.
-3. `FeatureFlagWebConfig implements WebMvcConfigurer`, `@Configuration`: `registry.addInterceptor(interceptor).addPathPatterns("/api/v1/**")`.
+1. `RequiresFlag`: `@Retention(RUNTIME) @Target({TYPE, METHOD}) @Documented public @interface RequiresFlag { FeatureFlag value(); boolean global() default false; }`.
+2. `FlagOrgResolver` (`@Component`, takes `JdbcClient`):
+   ```java
+   /** Path variable -> SQL that returns the owning org id. Tickets add their own variables here. */
+   static final Map<String, String> ORG_QUERIES = Map.of(
+       "id", "SELECT org_id FROM projects WHERE id = ?",
+       "projectId", "SELECT org_id FROM projects WHERE id = ?",
+       "runId", "SELECT p.org_id FROM generation_runs r JOIN projects p ON p.id = r.project_id WHERE r.id = ?",
+       "vid", "SELECT p.org_id FROM sdk_versions v JOIN projects p ON p.id = v.project_id WHERE v.id = ?",
+       "sid", "SELECT p.org_id FROM spec_sources s JOIN projects p ON p.id = s.project_id WHERE s.id = ?");
+   static boolean knows(String variable) { return "orgId".equals(variable) || ORG_QUERIES.containsKey(variable); }
+   /** The org that owns the route's resource; empty when that row does not exist. */
+   Optional<String> orgOf(Map<String, String> pathVariables)
+   ```
+   `orgOf`: `orgId` present → `Optional.of(value)` (no query). Else the single known variable → `jdbc.sql(sql).param(value).query(String.class).optional()`.
+3. `RequiresFlagInterceptor implements HandlerInterceptor` (`@Component`, takes `FeatureFlags`, `FlagOrgResolver`). `preHandle`: skip unless `handler instanceof HandlerMethod`; annotation = `AnnotatedElementUtils.findMergedAnnotation(method)` else on `getBeanType()`; none → `true`. `global` → `orgId = null`. Else read `HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE` (`Map<String, String>`), `orgId = resolver.orgOf(vars).orElseThrow(notFound)`. `!flags.isEnabled(value, orgId)` → throw `new AppException(ErrorCode.NOT_FOUND, "Not found.")`. Exceptions from `preHandle` reach `ProblemDetailsAdvice`, so the body is Problem Details.
+4. `RequiresFlagRouteCheck` (`@Component implements SmartInitializingSingleton`, takes `ApplicationContext`). In `afterSingletonsInstantiated`, for every `RequestMappingHandlerMapping` bean and every handler method with an effective `@RequiresFlag`, collect `info.getPatternValues()`; call `static List<String> problems(RequiresFlag flag, Set<String> patterns)`; throw `IllegalStateException` with all problems joined when any exist. `problems`: for `global = false`, a pattern is fine when its variables (regex `\{\*?(\w+)[^}]*\}`) contain `orgId`, or contain exactly one name `FlagOrgResolver.knows`. Message: `"@RequiresFlag route <pattern> has no org: add {orgId}, add its variable to FlagOrgResolver.ORG_QUERIES, or set global = true"`.
+5. `FeatureFlagWebConfig implements WebMvcConfigurer` (`@Configuration(proxyBeanMethods = false)`): `@Bean FeatureFlags featureFlags(JdbcClient jdbc)`; `addInterceptors`: `registry.addInterceptor(interceptor).addPathPatterns("/api/v1/**")`. Take the interceptor through an `ObjectProvider` (or a `@Lazy` parameter) so the bean it needs is not built inside the MVC config cycle.
+6. `WorkerFlagsConfig` (`@Configuration(proxyBeanMethods = false)`, worker `config` package): `@Bean FeatureFlags featureFlags(JdbcClient jdbc) { return new FeatureFlags(jdbc, Clock.systemUTC()); }`. In `WRK12WiringIT` add `@Test void featureFlags_wiredAndAllOff()`: `context.getBean(FeatureFlags.class).enabledFor(null)` is empty.
 
 - [ ] **Step 4: Run it — expect PASS**
 
-Run: `cd backend && ./gradlew :api-app:test --tests 'dev.emitkit.api.flags.RequiresFlagIT'`
+Run: `cd backend && ./gradlew :api-app:test --tests 'dev.emitkit.api.flags.*' :worker-app:test --tests 'dev.emitkit.worker.WRK12WiringIT'`
 
-- [ ] **Step 5: Commit**: `git commit -m "feat(api): @RequiresFlag guard for controller routes"`
+- [ ] **Step 5: Commit**: `git commit -m "feat(api): @RequiresFlag guard with org resolution and startup route check"`
 
 ### Task 3: Flags on /me, Flyway out-of-order, OpenAPI
 
-- [ ] **Step 1: Write the failing test**
+The `me_*` tests in `FLAG01FlagsIT` cover this task; they fail until it lands.
 
-`backend/api-app/src/test/java/dev/emitkit/api/me/MeFeaturesIT.java`:
-
-```java
-@Test void me_withoutOrgId_returnsGlobalFlagsOnly() { }          // a flag with enabled=true and one with an allowlist: only the enabled one appears
-@Test void me_withOrgIdOfMembership_includesAllowlistedFlags() { }  // GET /api/v1/me?orgId=<member org>: allowlisted flag present
-@Test void me_withOrgIdOfNonMember_returnsGlobalOnly() { }          // allowlisted flag absent for a non-member org id
-@Test void me_allFlagsOff_featuresIsEmptyArray() { }                 // "features": []
-```
-
-Update `OpenApiSnapshotTest` expectations if it compares a committed snapshot (`MeResponse.features` and the `FeatureFlag` schema are new).
+- [ ] **Step 1: Write the failing test**: the four `me_*` tests above, plus the `OpenApiSnapshotTest` mismatch once `features` exists.
 
 - [ ] **Step 2: Run it — expect FAIL**
 
-Run: `cd backend && ./gradlew :api-app:test --tests 'dev.emitkit.api.me.MeFeaturesIT'`
+Run: `cd backend && ./gradlew :api-app:test --tests 'dev.emitkit.api.flags.FLAG01FlagsIT'`
 
 - [ ] **Step 3: Implement**
 
 1. `MeResponse`: add the last component `@Schema(requiredMode = REQUIRED) List<FeatureFlag> features`.
-2. `MeController`: inject `FeatureFlags` (constructor). `me(@CurrentUser EmitKitUser principal, @RequestParam(name = "orgId", required = false) @Nullable String orgId)`. Compute `memberOrgIds` from `memberships`. Scope = `orgId` when it is in `memberOrgIds`, else `null`. Pass `flags.enabledFor(scope).stream().sorted().toList()` to the `MeResponse` constructor. Add `@Parameter(description = "...")` if the other params in the file use it.
-3. `api-app/src/main/resources/application.yml`: under `spring:` add `flyway: out-of-order: true`, with a comment that reserved migration versions may merge in any order (README › Migration numbers).
-4. Run `scripts/export-openapi.sh` and commit the regenerated `frontend/openapi.json` and `frontend/src/lib/api/generated/schema.d.ts`.
+2. `MeController`: inject `FeatureFlags`. `me(@CurrentUser EmitKitUser principal, @RequestParam(name = "orgId", required = false) @Nullable String orgId)`. `scope = orgId` when some membership has that org id, else `null`. Pass `flags.enabledFor(scope).stream().sorted().toList()`.
+3. `api-app/src/main/resources/application.yml`: under `spring:` add `flyway: out-of-order: true`, commented: reserved v2 migration versions may merge in any order (README › Migration numbers). The worker never migrates, so it needs nothing.
+4. Run `scripts/export-openapi.sh`; commit `frontend/openapi.json` and `frontend/src/lib/api/generated/schema.d.ts`.
 
 - [ ] **Step 4: Run it — expect PASS**
 
-Run: `cd backend && ./gradlew :api-app:test --tests 'dev.emitkit.api.me.MeFeaturesIT' --tests 'dev.emitkit.api.OpenApiSnapshotTest'`
+Run: `cd backend && ./gradlew :api-app:test --tests 'dev.emitkit.api.flags.FLAG01FlagsIT' --tests 'dev.emitkit.api.OpenApiSnapshotTest'`
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(api): expose enabled flags on /me and enable out-of-order migrations"`
 
-### Task 4: Frontend useFeature and Feature gate
+### Task 4: Frontend useFeature, useFeatureStatus and Feature gate
 
 - [ ] **Step 1: Write the failing test**
 
-`frontend/src/lib/features/useFeature.test.tsx` (Vitest + Testing Library + MSW; `renderWithProviders` seeds `me`; use `server.use(...)` for the org-scoped case):
+`frontend/src/lib/features/useFeature.test.tsx` (Vitest + Testing Library + MSW; `renderWithProviders` from `@/test/render` seeds `me`; `server.use(...)` for the org-scoped case). A `Probe` renders `useFeatureStatus(flag, orgId)` as text.
 
 ```ts
-it("global: true when the flag is in me.features", () => { });           // renderWithProviders(<Probe flag="ANALYTICS" />, { me: { ...defaultMe, features: ["ANALYTICS"] } }) -> "true"
-it("global: false while /me is loading", () => { });                     // no me seeded -> "false" first render
-it("global: false when the flag is absent", () => { });
-it("orgScoped: reads GET /me?orgId= and ignores global list", () => { }); // MSW returns features ["ANALYTICS"] for orgId=org1 only -> useFeature("ANALYTICS","org1") true, ("ANALYTICS","org2") false
-it("Feature renders fallback when off", () => { });                       // <Feature flag="AUDIT_LOG" fallback={<p>off</p>}>on</Feature> -> "off"
+it("global: on when the flag is in me.features", () => { });     // me: { ...defaultMe, features: ["ANALYTICS"] } -> "on"
+it("global: pending while /me is loading", () => { });           // no me seeded, /me handler never resolves -> "pending"
+it("global: off when the flag is absent", () => { });
+it("orgScoped: reads GET /me?orgId= and ignores the global list", async () => { });
+// MSW /api/v1/me returns features ["ANALYTICS"] only when searchParams.get("orgId") === "org1"; global me has [].
+// ("ANALYTICS","org1") -> "on"; ("ANALYTICS","org2") -> "off"
+it("orgScoped: off when the request fails", async () => { });   // 500 -> "off"
+it("Feature renders fallback when off and while pending", () => { }); // <Feature flag="AUDIT_LOG" fallback={<p>off</p>}>on</Feature> -> "off"
 it("Feature renders children when on", () => { });
 ```
 
@@ -196,13 +264,13 @@ Run (from `frontend/`, Node 22): `pnpm vitest run src/lib/features/useFeature.te
 
 - [ ] **Step 3: Implement**
 
-1. `flags.ts`: `import type { components } from "@/lib/api/generated/schema"; export type FeatureFlag = components["schemas"]["FeatureFlag"];`
-2. `queryKeys.ts`: add `features: (orgId: string) => ["me", "features", orgId],` next to `me`.
+1. `flags.ts`: the `FeatureFlag` and `FeatureStatus` types.
+2. `queryKeys.ts`: `features: (orgId: string) => ["me", "features", orgId],` next to `me`.
 3. `useFeature.ts`:
    ```ts
-   export function useFeature(flag: FeatureFlag, orgId?: string): boolean {
+   export function useFeatureStatus(flag: FeatureFlag, orgId?: string): FeatureStatus {
      const global = useMe();
-     const org = useQuery({
+     const scoped = useQuery({
        queryKey: qk.features(orgId ?? ""),
        enabled: orgId !== undefined,
        queryFn: async (): Promise<FeatureFlag[]> => {
@@ -211,20 +279,23 @@ Run (from `frontend/`, Node 22): `pnpm vitest run src/lib/features/useFeature.te
          return (data as Me).features;
        },
      });
-     if (orgId === undefined) return global.data?.features.includes(flag) ?? false;
-     return org.data?.includes(flag) ?? false;
+     const q = orgId === undefined ? global : scoped;
+     if (q.isPending) return "pending";
+     if (q.isError) return "off";
+     const list = orgId === undefined ? global.data?.features : scoped.data;
+     return list?.includes(flag) ? "on" : "off";
    }
+   export const useFeature = (flag: FeatureFlag, orgId?: string) => useFeatureStatus(flag, orgId) === "on";
    ```
-   `useMe` and `Me` come from `@/lib/auth/session`. Follow the `meQuery` pattern there.
-4. `Feature.tsx`: `export function Feature({ flag, orgId, fallback = null, children }: FeatureProps) { return useFeature(flag, orgId) ? children : fallback; }`
-5. `index.ts`: re-export `FeatureFlag`, `useFeature`, `Feature`.
-6. Add `features: []` to `defaultMe` in `frontend/src/test/msw/handlers/me.ts` and to each `MeResponse` literal in `render.test.tsx`, `members.test.tsx`, `permissions.test.tsx`. Run `pnpm tsc --noEmit` to find any missed literal.
+4. `Feature.tsx`: `return useFeature(flag, orgId) ? children : fallback;`
+5. `index.ts`: re-export.
+6. Add `features: []` to `defaultMe` in `frontend/src/test/msw/handlers/me.ts` and to each `MeResponse` literal in the test files listed under Files. Run `pnpm tsc --noEmit` to find any missed literal.
 
 - [ ] **Step 4: Run it — expect PASS**
 
 Run (from `frontend/`): `pnpm vitest run src/lib/features src/lib/auth src/features/members src/test` then `pnpm tsc --noEmit`
 
-- [ ] **Step 5: Commit**: `git commit -m "feat(web): useFeature hook and Feature gate"`
+- [ ] **Step 5: Commit**: `git commit -m "feat(web): useFeature, useFeatureStatus and Feature gate"`
 
 ---
 
@@ -233,4 +304,4 @@ Run (from `frontend/`): `pnpm vitest run src/lib/features src/lib/auth src/featu
 - [ ] All tasks above are committed on `ticket/flag-01`.
 - [ ] CI is green, including `scripts/pr-size.sh` (≤ 1000 counted lines) and the v1 suite.
 - [ ] Every seeded flag is off, so `GET /api/v1/me` returns `"features": []` for every user and every flagged route answers 404.
-- [ ] PR description lists what this ticket **Produces** so dependent tickets can start: the `FeatureFlag` values, `FeatureFlags.isEnabled` / `enabledFor`, `@RequiresFlag`, `/me?orgId=` with `features`, `useFeature(flag, orgId?)` and `<Feature flag orgId? fallback?>`.
+- [ ] PR description lists what this ticket **Produces** so dependent tickets can start: the `FeatureFlag` values, `FeatureFlags.isEnabled` / `enabledFor` and the org rule, `@RequiresFlag(value, global)`, the `FlagOrgResolver` variable table and how to extend it, `/me?orgId=` with `features`, `useFeatureStatus` / `useFeature(flag, orgId?)` and `<Feature flag orgId? fallback?>`.

@@ -18,9 +18,9 @@
 - Create: `backend/domain/src/main/java/dev/emitkit/domain/RunScheduleRepository.java`
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/schedules/CronSchedule.java` (pure helper: normalize, validate, next fire times)
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/schedules/ScheduleService.java`
-- Create: `backend/api-app/src/main/java/dev/emitkit/api/schedules/ScheduleController.java` (`@RequiresFlag(FeatureFlag.SCHEDULES)`)
+- Create: `backend/api-app/src/main/java/dev/emitkit/api/schedules/ScheduleController.java`
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/schedules/ScheduleRequest.java`, `ScheduleResponse.java`, `SchedulePreviewResponse.java`
-- Create: `backend/api-app/src/main/java/dev/emitkit/api/schedules/ScheduleConfig.java` (`@Bean InstantSource clock()` when no bean exists; SCH-02 reuses it)
+- Create (only if `main` has no `java.time.Clock` bean yet; none exists today, and FLAG-01 builds `FeatureFlags` with `Clock.systemUTC()` itself): `backend/api-app/src/main/java/dev/emitkit/api/schedules/ScheduleConfig.java` with `@Bean Clock clock() { return Clock.systemUTC(); }`. Do not add a second `InstantSource` bean: `Clock` already is an `InstantSource`, and two candidates make injection ambiguous.
 - Test: `backend/domain/src/test/java/dev/emitkit/domain/SCH01RunScheduleIT.java` (extends `PostgresIT`)
 - Test: `backend/api-app/src/test/java/dev/emitkit/api/schedules/CronScheduleTest.java`
 - Test: `backend/api-app/src/test/java/dev/emitkit/api/schedules/SCH01SchedulesIT.java` (`@Import({RedisTestConfig.class, PostgresTestConfig.class, RabbitTestConfig.class})`, as `HOOK02PushMergeIT`)
@@ -29,8 +29,9 @@
 ## Interfaces
 - **Consumes:**
   - From SRC-01: entity `SpecSource` (`getId()`, `getProjectId()`), `SpecSourceRepository.findById`.
-  - From FLAG-01: `@RequiresFlag(FeatureFlag.SCHEDULES)` from `dev.emitkit.common.flags`, `FeatureFlags.isEnabled(flag, orgId)`.
-  - Existing: `ProjectAccess.require(projectId, Permission.CONFIG_EDIT)` (returns the `Project`), `ErrorCode.NOT_FOUND`, `ErrorCode.VALIDATION_FAILED`, `Permission.CONFIG_EDIT`.
+  - From FLAG-01: `FeatureFlag.SCHEDULES` (`dev.emitkit.common.flags`) and `FeatureFlags.isEnabled(flag, orgId)` (`dev.emitkit.domain`). `@RequiresFlag` is **not** used: these routes have no `{orgId}` path variable, so it would check only the global switch and an org on the allowlist would get 404. The service checks the flag for the source's org instead.
+  - The `java.time.Clock` bean (declared by this ticket; see Files). SCH-02 reuses it.
+  - Existing: `ProjectRepository.findById`, `ProjectAccess.require(projectId, Permission.CONFIG_EDIT)` (returns the `Project`), `OrgMemberRepository.findByUserId`, `@CurrentUser EmitKitUser` (as `RunController`), `ErrorCode.NOT_FOUND`, `ErrorCode.VALIDATION_FAILED`, `Permission.CONFIG_EDIT`.
   - Spring `org.springframework.scheduling.support.CronExpression` (6-field: `sec min hour dom mon dow`).
 - **Produces:**
 
@@ -38,7 +39,7 @@
   ```sql
   CREATE TABLE run_schedules (
     id                varchar(26)  PRIMARY KEY,
-    spec_source_id    varchar(26)  NOT NULL UNIQUE REFERENCES spec_sources (id),
+    spec_source_id    varchar(26)  NOT NULL UNIQUE REFERENCES spec_sources (id) ON DELETE CASCADE,  -- SRC-02 can delete a source
     cron              varchar(128) NOT NULL,            -- always stored as 6 fields
     timezone          varchar(64)  NOT NULL,            -- IANA zone id, e.g. Europe/Berlin
     enabled           boolean      NOT NULL DEFAULT false,
@@ -56,14 +57,14 @@
 
   `RunScheduleRepository extends JpaRepository<RunSchedule, String>`: `Optional<RunSchedule> findBySpecSourceId(String specSourceId)`, `void deleteBySpecSourceId(String specSourceId)`.
 
-  Endpoints (all behind `SCHEDULES`; 404 `NOT_FOUND` when the flag is off, for the caller's org):
+  Endpoints (all behind `SCHEDULES`; 404 `NOT_FOUND` when the flag is off). For the three `/spec-sources/{sid}/schedule` routes the flag is checked for the org of the source's project, right after the source and project are loaded and before the permission check: `FeatureFlags.isEnabled(SCHEDULES, project.getOrgId())`. For `/schedules/preview` (no source) the flag passes when it is on globally or for at least one org in `OrgMemberRepository.findByUserId(callerId)`.
 
   | Method & path | Permission | Success | Errors |
   |---|---|---|---|
   | `GET /api/v1/spec-sources/{sid}/schedule` | `CONFIG_EDIT` on the source's project | 200 `ScheduleResponse` | 404 when the source has no schedule |
   | `PUT /api/v1/spec-sources/{sid}/schedule` | `CONFIG_EDIT` | 200 `ScheduleResponse` (creates or replaces) | 400 `VALIDATION_FAILED` |
   | `DELETE /api/v1/spec-sources/{sid}/schedule` | `CONFIG_EDIT` | 204 | 404 when none |
-  | `GET /api/v1/schedules/preview?cron=&timezone=` | any authenticated user | 200 `SchedulePreviewResponse` | 400 `VALIDATION_FAILED` |
+  | `GET /api/v1/schedules/preview?cron=&timezone=` | any authenticated user | 200 `SchedulePreviewResponse` | 400 `VALIDATION_FAILED` (same validation as PUT, including the 1 h minimum) |
 
   An unknown source id, or a source of another org, answers 404 `NOT_FOUND` (same as v1 `ProjectAccess`).
 
@@ -76,10 +77,10 @@
   `CronSchedule` (package-private helper, `dev.emitkit.api.schedules`):
   - `static String normalize(String cron)`: 5 fields get `0 ` prepended (seconds = 0); 6 fields pass as is; other field counts, or a string Spring rejects, throw `AppException(VALIDATION_FAILED, ...)`.
   - `static ZoneId zone(String timezone)`: `ZoneId.of`; a `DateTimeException` becomes `VALIDATION_FAILED`.
-  - `static List<Instant> nextFires(String cron6, ZoneId zone, Instant after, int count)`.
-  - `static void checkMinimumInterval(String cron6, ZoneId zone, Instant after)`: the next 25 fire times; every gap between neighbours is at least 1 hour; otherwise `VALIDATION_FAILED` with message `"a schedule runs at most once an hour"`.
+  - `static List<Instant> nextFires(String cron6, ZoneId zone, Instant after, int count)`: strictly after `after`. If `CronExpression.next` returns `null` before `count` times (an expression that never fires, such as `0 0 0 30 2 *`), throw `VALIDATION_FAILED` with message `"the schedule never fires"`.
+  - `static void checkMinimumInterval(String cron6, ZoneId zone, Instant after)`: the next 25 fire times; every gap between neighbours, measured as `Duration` between the `Instant`s (so DST shifts in the zone do not count), is at least 1 hour; otherwise `VALIDATION_FAILED` with message `"a schedule runs at most once an hour"`.
 
-  Validation order in PUT: normalize cron, zone, minimum interval, then write. `nextFireAt` is the first fire time after the request's `now` (from the injected `InstantSource`), recomputed on every PUT, whether enabled or not.
+  Validation order in PUT: normalize cron, zone, minimum interval, then write. `nextFireAt` is the first fire time after the request's `now` (from the injected `Clock`), recomputed on every PUT, whether enabled or not. All timestamps are `Instant` (UTC) in the API; the zone only drives the cron.
 
 ## Tasks
 
@@ -134,6 +135,15 @@
 @Test void unknownZone_rejected() {
   // zone("Mars/Olympus") -> VALIDATION_FAILED
 }
+@Test void hourly_acrossDstChangeInEuropeBerlin_isAccepted() {
+  // "0 0 * * * *", zone Europe/Berlin, after 2026-10-24T22:00:00Z (the night clocks go back) -> does not throw
+}
+@Test void neverFiringExpression_rejected() {
+  // nextFires("0 0 0 30 2 *", UTC, now, 5) -> VALIDATION_FAILED "the schedule never fires"
+}
+@Test void dailyAtNineBerlin_firesAt0800Utc_inWinter() {
+  // nextFires("0 0 9 * * *", Europe/Berlin, 2026-11-29T00:00:00Z, 1) -> 2026-11-29T08:00:00Z
+}
 @Test void nextFires_dailyAtNine_fiveDatesFromAfter() {
   // cron6 "0 0 9 * * *", zone UTC, after 2026-11-29T00:00:00Z, count 5
   // -> 2026-11-29T09:00Z, 2026-11-30T09:00Z, 2026-12-01T09:00Z, 2026-12-02T09:00Z, 2026-12-03T09:00Z
@@ -167,7 +177,9 @@
 @Test void putEveryFiveMinutes_returns400() { }
 @Test void getWithoutSchedule_returns404() { }
 @Test void deleteSchedule_returns204_thenGetReturns404() { }
-@Test void schedulesFlagOff_returns404() { }
+@Test void schedulesFlagOff_returns404() { }                // GET, PUT, DELETE and preview, code NOT_FOUND
+@Test void schedulesFlagAllowlistedForOrg_returns200() { } // enabled=false, org_allowlist [orgId] -> PUT 200
+@Test void deleteSpecSource_cascadesSchedule() { }          // delete the spec_sources row -> run_schedules row gone
 @Test void unknownSource_returns404() { }
 @Test void sourceOfOtherOrg_returns404() { }
 @Test void viewerRole_returns403() { }   // VIEWER lacks CONFIG_EDIT
@@ -182,12 +194,13 @@
   Run: `cd backend && ./gradlew :api-app:test --tests '*SCH01SchedulesIT'`
 
 - [ ] **Step 3: Implement**
-  - `ScheduleConfig`: `@Configuration`, `@Bean @ConditionalOnMissingBean InstantSource clock() { return InstantSource.system(); }`.
-  - `ScheduleService` (`@Service`), constructor-injected: `RunScheduleRepository`, `SpecSourceRepository`, `ProjectAccess`, `InstantSource`.
-    - `ScheduleResponse put(String sourceId, ScheduleRequest req, String userId)`: load source (404 if absent), `projectAccess.require(source.getProjectId(), CONFIG_EDIT)`, `@Transactional`. Normalize, zone, minimum interval, `now = clock.instant()`, `next = CronSchedule.nextFires(cron6, zone, now, 1).getFirst()`. Find existing by `findBySpecSourceId`; create with `createdBy = userId` when absent. Set `cron`, `timezone`, `enabled`, `skipIfUnchanged` (null → true), `nextFireAt`.
+  - `ScheduleConfig` only if needed (see Files).
+  - `ScheduleService` (`@Service`), constructor-injected: `RunScheduleRepository`, `SpecSourceRepository`, `ProjectRepository`, `ProjectAccess`, `FeatureFlags`, `OrgMemberRepository`, `Clock`.
+    - Private `SpecSource requireSource(String sourceId)`: source missing → 404; project → `FeatureFlags.isEnabled(SCHEDULES, project.getOrgId())` false → 404; then `projectAccess.require(source.getProjectId(), CONFIG_EDIT)` (404 for a non-member, 403 for a VIEWER).
+    - `ScheduleResponse put(String sourceId, ScheduleRequest req, String userId)`: `requireSource`, `@Transactional`. Normalize, zone, minimum interval, `now = clock.instant()`, `next = CronSchedule.nextFires(cron6, zone, now, 1).getFirst()`. Find existing by `findBySpecSourceId`; create with `createdBy = userId` when absent. Set `cron`, `timezone`, `enabled`, `skipIfUnchanged` (null → true), `nextFireAt`.
     - `Optional<ScheduleResponse> get(sourceId)`, `void delete(sourceId)` (404 when none) with the same permission check.
-    - `SchedulePreviewResponse preview(String cron, String timezone)`: normalize, zone, minimum interval, then 5 fire times after `clock.instant()`.
-  - `ScheduleController` (`@RestController`, `@RequestMapping("/api/v1")`, `@RequiresFlag(FeatureFlag.SCHEDULES)` on the class). Methods per the table. The user id comes from the same current-user argument v1 controllers use (see `RunController`). Annotate with OpenAPI `@Operation`/`@Tag` like the other v1 controllers.
+    - `SchedulePreviewResponse preview(String cron, String timezone, String userId)`: flag check for the caller (see Endpoints), normalize, zone, minimum interval, then 5 fire times after `clock.instant()`.
+  - `ScheduleController` (`@RestController`, `@RequestMapping("/api/v1")`, no `@RequiresFlag`). Methods per the table. The user id comes from `@CurrentUser EmitKitUser`, as in `RunController`. Annotate with OpenAPI `@Operation`/`@Tag` like the other v1 controllers.
   - Map `ScheduleResponse` from the entity in a private static method in `ScheduleService`; no separate mapper class.
 - [ ] **Step 4: Run it — expect PASS**
 
@@ -216,5 +229,5 @@
 
 - [ ] All tasks above are committed on `ticket/sch-01`.
 - [ ] CI is green, including `scripts/pr-size.sh` (≤ 1000 counted lines) and the v1 suite.
-- [ ] The feature is off by default behind `SCHEDULES` and on when the flag is on.
+- [ ] The feature is off by default behind `SCHEDULES` and on when the flag is on, globally or for the org (allowlist).
 - [ ] PR description lists what this ticket **Produces** so dependent tickets can start.

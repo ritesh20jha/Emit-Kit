@@ -6,7 +6,7 @@
 
 **Lane:** API · **Depends on:** [SCH-01](SCH-01-schedules-api.md), [SRC-03](SRC-03-scope-endpoints-by-source.md), [RUN-06](RUN-06-run-model-v2.md) · **Size budget:** ~500 changed lines (hard limit 1000) · **Branch:** `ticket/sch-02`
 
-**Spec:** v2 §5.1 · **Flag:** `SCHEDULES` (checked per org inside the job; no route)
+**Spec:** v2 §5.1 · **Flag:** `SCHEDULES` (checked per org inside the job with `FeatureFlags.isEnabled`; no route, so no `@RequiresFlag`)
 
 **Global constraints & review focus:** see [README](README.md). They apply to every task below.
 
@@ -14,131 +14,159 @@
 
 ## Files
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/schedules/ScheduleRunner.java` (the `@Scheduled` + `@SchedulerLock` job)
-- Create: `backend/api-app/src/main/java/dev/emitkit/api/schedules/ScheduleFiring.java` (claims rows and fires one row per transaction)
-- Modify: `backend/common/src/main/java/dev/emitkit/common/messaging/GenerationJob.java` (adds `skipIfUnchanged`)
-- Modify: `backend/api-app/src/main/java/dev/emitkit/api/runs/JobPublisher.java` (overload that takes the flag)
-- Modify: `backend/api-app/src/main/java/dev/emitkit/api/runs/RunService.java` (new `createScheduled`, shares the run-building code with `create`)
-- Modify: `backend/domain/src/main/java/dev/emitkit/domain/RunScheduleRepository.java` (claim query, see Interfaces)
+- Create: `backend/api-app/src/main/java/dev/emitkit/api/schedules/ScheduleFiring.java` (claims and fires one row per transaction)
+- Modify: `backend/common/src/main/java/dev/emitkit/common/messaging/GenerationJob.java` (adds `skipIfUnchanged` and `withAttempt`; **skip the component change if SRC-07 already added it**, see Interfaces)
+- Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/messaging/RetryRouter.java` (retry copies the job with `job.withAttempt(next)`, so the flag survives a retry)
+- Modify: `backend/api-app/src/main/java/dev/emitkit/api/runs/JobPublisher.java` (overload with the flag)
+- Modify: `backend/api-app/src/main/java/dev/emitkit/api/runs/RunService.java` (one `create` overload with the flag)
+- Modify: `backend/domain/src/main/java/dev/emitkit/domain/RunScheduleRepository.java` (claim query)
 - Test: `backend/api-app/src/test/java/dev/emitkit/api/schedules/SCH02SchedulerIT.java` (`@Import({RedisTestConfig.class, PostgresTestConfig.class, RabbitTestConfig.class})`)
 - Test: `backend/common/src/test/java/dev/emitkit/common/messaging/GenerationJobTest.java`
+- Test: extend `backend/api-app/src/test/java/dev/emitkit/api/runs/JobPublisherTest.java` and the worker's existing `RetryRouter` test with one case each
 
 ## Interfaces
 - **Consumes:**
-  - From SCH-01: entity `RunSchedule` and table `run_schedules`; `CronSchedule.normalize`, `CronSchedule.zone`, `CronSchedule.nextFires(cron6, zone, after, count)`; the `InstantSource` bean from `ScheduleConfig`.
-  - From SRC-03: `RunService` create path takes the `SpecSource` (`SpecSourceRepository.findById`).
+  - From SCH-01: entity `RunSchedule` (`getSpecSourceId`, `getCron` (6 fields), `getTimezone`, `isEnabled`, `isSkipIfUnchanged`, `getCreatedBy`, setters for `enabled`, `lastFiredAt`, `nextFireAt`) and `RunScheduleRepository`; `CronSchedule.zone(String)` and `CronSchedule.nextFires(cron6, zone, after, count)`; the `java.time.Clock` bean.
+  - From SRC-03: `RunService.create(SpecSource source, RunTrigger trigger, boolean dryRun, @Nullable String userId, @Nullable String parentRunId)`; `GenerationJob(String runId, int attempt, @Nullable String specSourceId)` with a 2-argument constructor; `JobPublisher.publishAfterCommit(String runId, @Nullable String specSourceId)`; `SpecSourceRepository.findById`.
   - From RUN-06: `RunTrigger.SCHEDULE`.
   - From FLAG-01: `FeatureFlags.isEnabled(FeatureFlag.SCHEDULES, orgId)`.
-  - Existing: `ShedLock` (`@SchedulerLock`, as `RetentionJob`), `JobPublisher.publishAfterCommit`.
+  - Existing: ShedLock (`@SchedulerLock`, as `jobs/RetentionJob`), `ProjectRepository.findById` (soft-deleted projects are hidden by `@SQLRestriction`).
 - **Produces:**
-  - `GenerationJob` (common): `public record GenerationJob(String runId, int attempt, boolean skipIfUnchanged)`, plus a constructor `GenerationJob(String runId, int attempt)` that sets `skipIfUnchanged = false`, so existing callers and in-flight messages keep working. JSON field name `skipIfUnchanged`.
-  - `JobPublisher.publishAfterCommit(String runId, boolean skipIfUnchanged)`. The existing `publishAfterCommit(String runId)` delegates with `false`.
-  - `RunService.createScheduled(SpecSource source, String createdBy, boolean skipIfUnchanged)` returns the new `GenerationRun`. It is `@Transactional`, creates a run with `trigger = SCHEDULE`, `dryRun = false`, `triggeredByUserId = createdBy`, `parentRunId = null`, and publishes the job with the flag after commit.
-  - `RunScheduleRepository.claimDue(Instant now, int limit)`: `List<RunSchedule>` via `@Query(nativeQuery = true)`:
+  - `GenerationJob` (common), final shape shared with [SRC-07](SRC-07-spec-from-url-pipeline.md). Whichever of SCH-02 and SRC-07 merges first adds `skipIfUnchanged`; the second keeps it as is:
+    ```java
+    public record GenerationJob(String runId, int attempt, @Nullable String specSourceId, boolean skipIfUnchanged) {
+      public GenerationJob(String runId, int attempt) { this(runId, attempt, null, false); }
+      public GenerationJob(String runId, int attempt, @Nullable String specSourceId) { this(runId, attempt, specSourceId, false); }
+      public GenerationJob withAttempt(int next) { return new GenerationJob(runId, next, specSourceId, skipIfUnchanged); }
+    }
+    ```
+    JSON field `skipIfUnchanged`; a message without it (v1, in flight) reads as `false`.
+  - `RetryRouter.retry` publishes `job.withAttempt(next)` instead of `new GenerationJob(runId, next)`.
+  - `JobPublisher.publishAfterCommit(String runId, @Nullable String specSourceId, boolean skipIfUnchanged)`; the 2-argument form delegates with `false`.
+  - `RunService.create(SpecSource source, RunTrigger trigger, boolean dryRun, @Nullable String userId, @Nullable String parentRunId, boolean skipIfUnchanged)`; SRC-03's 5-argument `create` delegates with `false`. No other change to `RunService` (PRV-01 and SRC-05 also touch it; keep the diff small).
+  - `RunScheduleRepository.claimNextDue(Instant now)`: `Optional<RunSchedule>`, `@Query(nativeQuery = true)`, called inside a transaction:
     ```sql
     SELECT * FROM run_schedules
      WHERE enabled AND next_fire_at <= :now
-     ORDER BY next_fire_at
-     LIMIT :limit
+     ORDER BY next_fire_at, id
+     LIMIT 1
      FOR UPDATE SKIP LOCKED
     ```
-    Must run inside a transaction.
-  - Schedule job: `ScheduleRunner.tick()`, `@Scheduled(fixedDelay = 30_000)` and `@SchedulerLock(name = "schedules", lockAtMostFor = "PT5M")`. Batch size 50.
-  - Per row, in one transaction: a run is created with `createScheduled`, `last_fired_at = now`, and `next_fire_at = CronSchedule.nextFires(cron, zone, now, 1).getFirst()`. Missed fires collapse into the one run: the next fire is computed from `now`, never from the old `next_fire_at`.
-  - Org gate: when `FeatureFlags.isEnabled(SCHEDULES, project.getOrgId())` is false, the row is left untouched (no run, no `next_fire_at` change). The row stays due and is picked up again once the flag turns on.
-  - A row whose source or project no longer exists (deleted, or hidden by `@SQLRestriction`) is set to `enabled = false` and logged at WARN.
+  - `ScheduleRunner.tick()`: `@Scheduled(fixedDelay = 30_000)`, `@SchedulerLock(name = "schedules", lockAtMostFor = "PT5M", lockAtLeastFor = "PT20S")`; calls `ScheduleFiring.fireDue(50)`.
+  - `ScheduleFiring.fireDue(int limit)`: `now = clock.instant()` once per tick; up to `limit` times, in a **new transaction per row** (`TransactionTemplate`): claim one row; none → stop. Then:
+
+    | Row state | Action |
+    |---|---|
+    | project missing or soft-deleted | `enabled = false`, WARN log with schedule id; no run |
+    | `SCHEDULES` off for `project.getOrgId()` | no run; `next_fire_at = nextFires(cron, zone, now, 1)[0]`; `last_fired_at` unchanged |
+    | otherwise | `runService.create(source, SCHEDULE, false, row.getCreatedBy(), null, row.isSkipIfUnchanged())`; `last_fired_at = now`; `next_fire_at = nextFires(cron, zone, now, 1)[0]` |
+
+    - The next fire is computed from `now`, never from the old `next_fire_at`, so missed fires collapse into one run.
+    - A flag-off row is moved forward rather than left due: a left-due row would sort first every tick and, with 50 of them, starve every other org's schedules.
+    - The run and the row update commit together; the job is published after commit (`JobPublisher`), so a crash never leaves a run without a moved schedule or vice versa.
+    - If a row throws (for example the source was deleted between claim and create), roll that transaction back, log ERROR with the schedule id, and in a separate transaction set its `next_fire_at` from `now` so it does not block the queue. Continue with the next row.
+    - Deleting a spec source deletes its schedule (SCH-01's `ON DELETE CASCADE`).
 
 ## Tasks
 
-### Task 1: Job message carries skipIfUnchanged
+### Task 1: Job message carries skipIfUnchanged through publish and retry
 - [ ] **Step 1: Write the failing test**
 
 ```java
-@Test void legacyConstructor_defaultsSkipIfUnchangedToFalse() {
-  assertThat(new GenerationJob("01RUN", 1).skipIfUnchanged()).isFalse();
+// GenerationJobTest
+@Test void twoArgConstructor_defaultsSourceNullAndSkipFalse() {
+  assertThat(new GenerationJob("01RUN", 1)).isEqualTo(new GenerationJob("01RUN", 1, null, false));
 }
-@Test void jsonRoundTrip_keepsSkipIfUnchanged() {
-  // JsonMapper: write GenerationJob("01RUN", 1, true) -> read back -> skipIfUnchanged true
+@Test void jsonRoundTrip_keepsSkipIfUnchanged() { }     // JsonMapper write (r,1,"src",true) then read -> equal
+@Test void jsonWithoutField_readsAsFalse() { }          // {"runId":"01RUN","attempt":1} -> skipIfUnchanged false
+@Test void withAttempt_keepsSourceAndSkip() {
+  assertThat(new GenerationJob("01RUN", 0, "src", true).withAttempt(2)).isEqualTo(new GenerationJob("01RUN", 2, "src", true));
 }
-@Test void jsonWithoutField_readsAsFalse() {
-  // {"runId":"01RUN","attempt":1} -> skipIfUnchanged false
-}
+// JobPublisherTest
+@Test void publishAfterCommit_withSkip_sendsSkipTrue() { }
+// worker RetryRouter test
+@Test void retry_keepsSkipIfUnchanged() { }             // a transient failure on a skip=true job -> retry message has skip=true, attempt+1
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
 
-  Run: `cd backend && ./gradlew :common:test --tests '*GenerationJobTest'`
+  Run (from `backend/`): `./gradlew :common:test --tests 'GenerationJobTest' :api-app:test --tests 'JobPublisherTest' :worker-app:test --tests '*RetryRouter*'`
 
-- [ ] **Step 3: Implement** the record change and the secondary constructor (a canonical record with an extra constructor that calls `this(runId, attempt, false)`). Add `publishAfterCommit(String runId, boolean skipIfUnchanged)` in `JobPublisher`; change `publishAfterCommit(String runId)` to delegate.
+- [ ] **Step 3: Implement** the record in **Produces** (or only `withAttempt` if SRC-07 already added the component), the `JobPublisher` overload, and the `RetryRouter` change.
 
-- [ ] **Step 4: Run it — expect PASS**
+- [ ] **Step 4: Run it — expect PASS** (same command)
 
-  Run: `cd backend && ./gradlew :common:test --tests '*GenerationJobTest' :api-app:test --tests '*JobPublisher*'`
+- [ ] **Step 5: Commit**: `git commit -m "feat(common): job message carries skipIfUnchanged through retries"`
 
-- [ ] **Step 5: Commit**: `git commit -m "feat(common): job message carries skipIfUnchanged"`
-
-### Task 2: Claim query and createScheduled
+### Task 2: Claim query and the create overload
 - [ ] **Step 1: Write the failing test** (`SCH02SchedulerIT`, first half)
 
 ```java
-@Test void claimDue_returnsOnlyEnabledRowsWhoseNextFireIsNotLater() {
-  // rows: enabled due, enabled future, disabled due -> claimDue(now, 50) == [enabled due]
+@Test void claimNextDue_returnsOnlyEnabledRowsWhoseNextFireIsNotLater() {
+  // rows: enabled due (09:00), enabled future (11:00), disabled due (08:00); now 10:00 -> enabled due
 }
-@Test void concurrentClaim_skipsRowsLockedByAnotherTransaction() {
-  // tx A claims the row and holds it open; tx B claimDue(now, 50) returns empty (SKIP LOCKED)
+@Test void claimNextDue_skipsRowLockedByAnotherTransaction() {
+  // tx A claims the only due row and holds it open; tx B claimNextDue(now) is empty
 }
-@Test void createScheduled_setsTriggerScheduleAndDryRunFalse() {
-  // run.getTrigger() == SCHEDULE, isDryRun() false, triggeredByUserId == createdBy
+@Test void createWithSkip_setsTriggerScheduleDryRunFalseUserAndSource() {
+  // run.getTrigger() == SCHEDULE, isDryRun() false, triggeredByUserId == createdBy, specSourceId == source id
 }
-@Test void createScheduled_publishesJobWithFlag_afterCommit() {
-  // captured JobPublisher call: runId, skipIfUnchanged == schedule value
-}
+@Test void createWithSkip_publishesJobAfterCommit_withFlag() { }   // queue receives GenerationJob(runId, 0, sourceId, true)
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
 
-  Run: `cd backend && ./gradlew :api-app:test --tests '*SCH02SchedulerIT'`
+  Run: `./gradlew :api-app:test --tests 'SCH02SchedulerIT'`
 
-- [ ] **Step 3: Implement**: add `claimDue` to `RunScheduleRepository`. In `RunService`, move the body of `create(...)` into a private `newRun(projectId, trigger, dryRun, userId, parentRunId, specSource)` and add `createScheduled`, which calls `newRun` and `jobs.publishAfterCommit(run.getId(), skipIfUnchanged)`. Keep `create`'s behaviour identical so v1 is untouched.
+- [ ] **Step 3: Implement** `claimNextDue` and the `RunService.create` overload from **Produces** (the 5-argument form calls it with `false`; behaviour of v1 callers is unchanged).
 
 - [ ] **Step 4: Run it — expect PASS**
 
-  Run: `cd backend && ./gradlew :api-app:test --tests '*SCH02SchedulerIT' --tests '*RunServiceTest'`
+  Run: `./gradlew :api-app:test --tests 'SCH02SchedulerIT' --tests 'RUN01RunsIT'`
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(api): claim due schedules and create scheduled runs"`
 
 ### Task 3: ScheduleRunner job and ScheduleFiring
-- [ ] **Step 1: Write the failing test** (`SCH02SchedulerIT`, second half; the clock is a mutable `InstantSource` bean in a `@TestConfiguration`)
+- [ ] **Step 1: Write the failing test** (`SCH02SchedulerIT`, second half; a `@TestConfiguration` provides a mutable `Clock` marked `@Primary`; tests call `ScheduleFiring.fireDue(50)` directly)
 
 ```java
 @Test void dueSchedule_firesOneScheduleRun() {
-  // next_fire_at = 10:00, clock = 10:00:30 -> one run trigger SCHEDULE; last_fired_at = 10:00:30
-  // next_fire_at = 11:00 for an hourly cron
+  // hourly "0 0 * * * *" UTC, next_fire_at 10:00, clock 10:00:30 -> one SCHEDULE run;
+  // last_fired_at 10:00:30; next_fire_at 11:00
 }
 @Test void missedFires_collapseIntoOneRun() {
-  // hourly, next_fire_at = 07:00, clock = 10:00:10 -> exactly one run; next_fire_at = 11:00
+  // hourly, next_fire_at 07:00, clock 10:00:10 -> exactly one run; next_fire_at 11:00
+}
+@Test void secondTickSameMinute_noSecondRun() { }      // fireDue twice at 10:00:30 -> still one run
+@Test void timezone_dailyNineBerlin_nextFireIs0800Utc() {
+  // "0 0 9 * * *" Europe/Berlin, fired at 2026-11-29T08:00:05Z -> next_fire_at 2026-11-30T08:00:00Z
 }
 @Test void notDue_notFired() { }
 @Test void disabledSchedule_notFired() { }
-@Test void flagOff_forOrg_rowUntouched() {
-  // SCHEDULES off for the org -> no run, next_fire_at unchanged
+@Test void flagOffForOrg_noRun_nextFireMovedForward() {
+  // SCHEDULES off for the org, next_fire_at 09:00, clock 10:00 -> no run; next_fire_at 11:00; last_fired_at null
 }
-@Test void jobMessage_carriesSkipIfUnchanged() {
-  // schedule skip_if_unchanged = true -> published GenerationJob.skipIfUnchanged() true
+@Test void flagOffRows_doNotStarveOtherOrgs() {
+  // 60 due rows in a flag-off org (older next_fire_at) + 1 due row in a flag-on org -> after two ticks the flag-on row has fired
 }
-@Test void sourceDeleted_disablesRow() { }
+@Test void flagAllowlistedOrg_fires() { }
+@Test void softDeletedProject_disablesRow() { }
+@Test void failingRow_isMovedForward_otherRowsStillFire() { }
+@Test void jobMessage_carriesSkipIfUnchanged() { }     // skip_if_unchanged true -> published job skipIfUnchanged true
+@Test void runnerTick_hasSchedulerLock() { }           // reflection: @SchedulerLock(name = "schedules") on ScheduleRunner.tick
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
 
-  Run: `cd backend && ./gradlew :api-app:test --tests '*SCH02SchedulerIT'`
+  Run: `./gradlew :api-app:test --tests 'SCH02SchedulerIT'`
 
 - [ ] **Step 3: Implement**
-  - `ScheduleFiring` (`@Component`): `fireDue(int limit)` runs `TransactionTemplate.execute` around the claim, then for each row calls `fire(row, now)`. `fire` loads the source (`SpecSourceRepository.findById`) and the project (`ProjectRepository.findById`). Missing: set `enabled = false`, WARN log, continue. Flag off for `project.getOrgId()`: continue without touching the row. Otherwise `runs.createScheduled(source, row.getCreatedBy(), row.isSkipIfUnchanged())`, then set `lastFiredAt`, `nextFireAt` from `CronSchedule`. `zone` comes from `row.getTimezone()`.
-  - `ScheduleRunner` (`@Component`): `@Scheduled(fixedDelay = 30_000)` and `@SchedulerLock(name = "schedules", lockAtMostFor = "PT5M")` on `tick()`, which calls `firing.fireDue(50)`. Nothing else in the class. Put the lock config in the same style as `RetentionJob`.
-  - Clock: `InstantSource` bean from SCH-01's `ScheduleConfig`. Tests replace it.
+  - `ScheduleFiring` (`@Component`), constructor-injected: `RunScheduleRepository`, `SpecSourceRepository`, `ProjectRepository`, `RunService`, `FeatureFlags`, `PlatformTransactionManager` (build a `TransactionTemplate`), `Clock`. Logic as the table in **Produces**. `zone` = `CronSchedule.zone(row.getTimezone())`.
+  - `ScheduleRunner` (`@Component`): only `tick()` with the annotations in **Produces**, in the style of `RetentionJob`.
+
 - [ ] **Step 4: Run it — expect PASS**
 
-  Run: `cd backend && ./gradlew :api-app:test --tests '*SCH02SchedulerIT'`
+  Run: `./gradlew :api-app:test --tests 'SCH02SchedulerIT'`
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(api): fire due schedules from a ShedLock job every 30 s"`
 
@@ -148,5 +176,5 @@
 
 - [ ] All tasks above are committed on `ticket/sch-02`.
 - [ ] CI is green, including `scripts/pr-size.sh` (≤ 1000 counted lines) and the v1 suite.
-- [ ] The feature is off by default behind `SCHEDULES` and on when the flag is on (the job does nothing for orgs where the flag is off).
-- [ ] PR description lists what this ticket **Produces** so dependent tickets can start.
+- [ ] The feature is off by default behind `SCHEDULES`: the job creates no run for an org where the flag is off, and fires when it is on (globally or allowlisted).
+- [ ] PR description lists what this ticket **Produces** (the `GenerationJob` shape, the `create` overload) so dependent tickets can start.

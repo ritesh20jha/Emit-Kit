@@ -17,15 +17,17 @@
 ## Files
 
 - Create: `backend/domain/src/main/resources/db/migration/V16__notification_channels.sql`
-- Create: `backend/domain/src/main/java/dev/emitkit/domain/NotificationChannel.java`, `NotificationChannelKind.java`, `NotificationChannelRepository.java`, `NotificationRule.java`, `NotificationEvent.java`, `NotificationRuleRepository.java`, `NotificationMute.java`, `NotificationMuteId.java`, `NotificationMuteRepository.java`
+- Create: `backend/domain/src/main/java/dev/emitkit/domain/NotificationChannel.java`, `NotificationChannelKind.java`, `NotificationChannelRepository.java`, `NotificationRule.java`, `NotificationRuleRepository.java`, `NotificationMute.java`, `NotificationMuteId.java`, `NotificationMuteRepository.java`
+- Create **only if it is not on `main` yet**: `backend/domain/src/main/java/dev/emitkit/domain/NotificationEvent.java` (NTF-06 creates the same file; whichever lands second keeps the existing one; the content must be identical: the seven values in the order of v2 §7)
+- Modify: `backend/api-app/src/main/java/dev/emitkit/api/jobs/EncryptedColumns.java` (register `notification_channels.target_enc` so the rewrap job covers it)
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/notifications/NotificationChannelController.java`, `NotificationRuleController.java`, `NotificationMuteController.java`, `NotificationChannelService.java`, `NotificationTargets.java` (validation and masking), `ChannelRequest.java`, `ChannelPatchRequest.java`, `ChannelResponse.java`, `RuleDto.java`
-- Modify: `backend/api-app/src/main/java/dev/emitkit/api/projects/ProjectDetail.java` (add `emailMuted`), `ProjectService.java` (fill it)
+- Modify: `backend/api-app/src/main/java/dev/emitkit/api/projects/ProjectDetail.java` (add `emailMuted`), `ProjectController.java` (`toDetail` builds `ProjectDetail`, so it fills the field; `ProjectService` does not build it). PRV-01 and SRC-10 also touch these two files; rebase carefully
 - Test: `backend/api-app/src/test/java/dev/emitkit/api/notifications/NTF03ChannelsIT.java`, `NTF03RulesMutesIT.java`
 - Regenerate: `scripts/export-openapi.sh` output and `frontend/src/lib/api/generated/**` (the contract, in this same PR)
 
 ## Interfaces
 
-- **Consumes:** `DomainEventPublisher` and `TestNotification` (NTF-01); `@Audited` (AUD-01); `@RequiresFlag(FeatureFlag.NOTIFICATIONS)` (FLAG-01); `SecretCipher` with `SecretContext` (common `secret`); `OrgAccessService.require(orgId, Permission)`; `Permission.MEMBER_ROLE_EDIT` (used as "admin", as TOK-01 does); `Permission.RUN_VIEW`; `AppException(ErrorCode, detail)`.
+- **Consumes:** `DomainEventPublisher` and `TestNotification(id, orgId, occurredAt, channelId, requestedByUserId)` (NTF-01); `@Audited(action, targetType, target, org, metadata)` (AUD-01; `org` is required); `@RequiresFlag(FeatureFlag.NOTIFICATIONS)` (FLAG-01); `SecretCipher` with `SecretContext` (common `secret`); `OrgAccessService.require(orgId, Permission)`; `Permission.MEMBER_ROLE_EDIT` (used as "admin", as TOK-01 does); `Permission.RUN_VIEW`; `AppException(ErrorCode, detail)`.
 - **Produces:**
 
 **Tables** (`V16__notification_channels.sql`):
@@ -73,7 +75,9 @@ CREATE TABLE notification_mutes (
 
 **Entities:** `NotificationChannel extends BaseEntity` with methods `rename(String)`, `setEnabled(boolean)`, `replaceTarget(String targetEnc)`, `recordError(String message, Instant now)`, `clearError()`. `NotificationRule extends BaseEntity` (`orgId`, `projectId` nullable, `event`, `channelId`). `NotificationMute` uses a composite key `NotificationMuteId(String userId, String projectId)`, in the same style as `OrgMember` / `OrgMemberId`.
 
-**Target encryption.** `target_enc = secretCipher.encrypt(targetPlaintext, new SecretContext("notification_channels", "target_enc", channel.getId()))`. The id exists before the row is written (`BaseEntity`), so this works on create.
+**Target encryption.** `target_enc = secretCipher.encrypt(targetPlaintext, new SecretContext("notification_channels", "target_enc", channel.getId()))`. The id exists before the row is written (`BaseEntity`), so this works on create. Add `new EncryptedColumn("notification_channels", "target_enc", "id")` to `EncryptedColumns.ALL` so key rotation rewraps it.
+
+**OpenAPI schema names.** The generated names are the record names: `ChannelRequest`, `ChannelPatchRequest`, `ChannelResponse`, `RuleDto` (NTF-07 consumes these exact names). Do not add `@Schema(name = …)` overrides. The rules endpoints take and return a bare JSON array of `RuleDto`, with no wrapper object.
 
 **Target formats** (validated in `NotificationTargets`; stored plaintext is the normalised form):
 - `EMAIL`: comma-separated list, trimmed. 1 to 10 addresses. Each matches `^[^\s@]+@[^\s@]+\.[^\s@]+$`. Stored as `a@x.com,b@y.org`.
@@ -112,11 +116,16 @@ Request and response JSON:
 
 Rules validation (PUT): `channelId` must be a channel of this org, `projectId` (when not null) must be a non-deleted project of this org, the same `(event, channelId, projectId)` may appear once, and the list may hold at most 500 items. Any failure → `400 VALIDATION_FAILED`, and nothing is saved.
 
-`ProjectDetail` gains `"emailMuted": boolean` (true when the current user has a mute row for this project; `false` when the flag is off). The field is always present.
+`ProjectDetail` gains `"emailMuted": boolean` (true when the current user has a mute row for this project; `false` when the flag is off). The field is always present and REQUIRED in the schema. It is also `false` when the principal is not an `EmitKitUser` (an API token from TOK-02): check `authentication.getPrincipal() instanceof EmitKitUser u` rather than calling `OrgAccessService.currentUserId()`, which throws for other principals.
 
-**Audit.** POST, PATCH and DELETE on a channel carry `@Audited(action = "notification.channel_update", target = "#cid")`. Audit metadata holds changed field names only, never a target value.
+**Audit.** POST, PATCH and DELETE on a channel are audited with action `notification.channel_update`, `targetType = "notification_channel"` and `org = "#orgId"`:
+- POST: `target = "#result.id"`, `metadata = "{op: 'create', kind: #request.kind().name()}"`.
+- PATCH: `target = "#cid"`, `metadata = "{op: 'update', changedFields: #request.changedFields()}"`. `ChannelPatchRequest.changedFields()` returns the sorted names of the non-null fields (`enabled`, `name`, `target`).
+- DELETE: `target = "#cid"`, `metadata = "{op: 'delete'}"`.
 
-**Outbox.** `POST …/test` calls `DomainEventPublisher.publish(new TestNotification(Ids.newUlid(), orgId, clock.instant(), cid, currentUserId))` inside the request transaction.
+Metadata holds field names only, never a target value. If AUD-01's SpEL cannot reach `#result` for the POST, call `AuditRecorder.record(...)` from the service after the save instead, with the same values.
+
+**Outbox.** `POST …/test` calls `DomainEventPublisher.publish(new TestNotification(Ids.newUlid(), orgId, Instant.now(), cid, OrgAccessService.currentUserId()))` inside one `@Transactional` service method. There is no `Clock` bean in api-app.
 
 ## Tasks
 
@@ -144,6 +153,7 @@ Rules validation (PUT): `channelId` must be a channel of this org, `projectId` (
 
   - `V16__notification_channels.sql` as in **Produces**.
   - Entities, enums and repositories. `NotificationChannelRepository.findByOrgIdOrderByCreatedAtAsc(String)` and `findByIdAndOrgId(String, String)`. `NotificationRuleRepository.findByOrgId(String)` and `deleteByOrgId(String)`. `NotificationMuteRepository` with `findByUserIdAndProjectId` and `deleteByUserIdAndProjectId`.
+  - `NotificationMuteRepository` also declares `boolean existsByUserIdAndProjectId(String, String)`.
   - `NotificationTargets` with `static String normalise(NotificationChannelKind kind, String raw)` (throws `AppException(VALIDATION_FAILED, …)`) and `static String mask(NotificationChannelKind kind, String plaintext)`.
 
 - [ ] **Step 4: Run it — expect PASS**
@@ -167,7 +177,12 @@ Rules validation (PUT): `channelId` must be a channel of this org, `projectId` (
 @Test void nonAdmin_403() { }
 @Test void flagOff_404() { }
 @Test void channelUpdate_auditMetadataHasNoTargetValue() { }
-// audit_events row action "notification.channel_update"; metadata contains no "hooks.slack.com" text.
+// create, patch(target) and delete each write one audit_events row: action "notification.channel_update",
+// target_type "notification_channel", org_id == orgId, target_id == cid; metadata.op is create/update/delete;
+// patch metadata.changedFields == ["target"]; no row's metadata contains "hooks.slack.com" or "/services/".
+@Test void schemaNames_matchRecordNames() { }
+// the exported OpenAPI document has components ChannelRequest, ChannelPatchRequest, ChannelResponse, RuleDto,
+// and the rules GET/PUT schemas are arrays of RuleDto.
 @Test void targetNeverReturnedInFull_onAnyEndpoint() { }
 ```
 
@@ -179,7 +194,7 @@ Rules validation (PUT): `channelId` must be a channel of this org, `projectId` (
 
   - `NotificationChannelController` at `/api/v1/orgs/{orgId}/notification-channels`, with `@RequiresFlag(FeatureFlag.NOTIFICATIONS)` on the class. Each method calls `orgAccess.require(orgId, Permission.MEMBER_ROLE_EDIT)` first.
   - `NotificationChannelService` holds the logic. Create: normalise, build the entity, encrypt, save. Update: `replaceTarget` only when `target` is present. Delete: `repository.delete`. Test: load the channel with `findByIdAndOrgId`, which throws `AppException(NOT_FOUND)` when it is missing, then publish.
-  - Put `@Audited(action = "notification.channel_update", target = "#cid")` on create, patch and delete.
+  - Audit create, patch and delete as in **Audit** (with `org = "#orgId"` and `targetType = "notification_channel"`).
   - Respond with `ChannelResponse`, which decrypts `target_enc` only to mask it.
 
 - [ ] **Step 4: Run it — expect PASS**
@@ -202,6 +217,7 @@ Rules validation (PUT): `channelId` must be a channel of this org, `projectId` (
 @Test void mutePut_then_projectDetailEmailMutedTrue() { }
 @Test void muteDelete_idempotent_204() { }
 @Test void mute_withoutRunViewOnProject_403() { }
+@Test void mute_projectOfOrgCallerIsNotIn_404() { }
 @Test void projectDetail_emailMutedFalse_whenFlagOff() { }
 ```
 
@@ -212,8 +228,9 @@ Rules validation (PUT): `channelId` must be a channel of this org, `projectId` (
 - [ ] **Step 3: Implement**
 
   - `NotificationRuleController` at `/api/v1/orgs/{orgId}/notification-rules`: GET and PUT. PUT validates as in **Produces**, deletes with `deleteByOrgId`, then saves the new list. All in one `@Transactional` method.
-  - `NotificationMuteController` at `/api/v1/me/notification-mutes/{projectId}`: PUT and DELETE. Load the project (non-deleted), call `orgAccess.require(project.getOrgId(), Permission.RUN_VIEW)`, and use `OrgAccessService.currentUserId()` for the user id. Both are idempotent.
-  - `ProjectDetail`: add `boolean emailMuted`. `ProjectService` sets it from `NotificationMuteRepository` for the current user, and `false` when the flag is off.
+  - `NotificationMuteController` at `/api/v1/me/notification-mutes/{projectId}`: PUT and DELETE. Call `projectAccess.require(projectId, Permission.RUN_VIEW)` (missing, deleted or other-org project → 404; no permission → 403), and use `OrgAccessService.currentUserId()` for the user id. Both are idempotent. There is no `{orgId}` in the path, and FLAG-01's `@RequiresFlag` then checks only the global switch, which would 404 an org that is on the allowlist. So this controller does **not** carry `@RequiresFlag`; it calls `featureFlags.isEnabled(FeatureFlag.NOTIFICATIONS, project.getOrgId())` after loading the project and throws `AppException(NOT_FOUND)` when it is off. Test it with `mute_flagOnlyForThisOrg_allowlisted_204`.
+  - `ProjectDetail`: add `boolean emailMuted`. `ProjectController.toDetail` becomes an instance method (or takes the flag value) and fills it from `NotificationMuteRepository.existsByUserIdAndProjectId` for the current `EmitKitUser`, `false` when the flag is off for the project's org or the principal is not an `EmitKitUser`.
+  - `EncryptedColumns.ALL`: add the `notification_channels.target_enc` entry.
   - Regenerate the OpenAPI export and the TS client in this PR (`scripts/export-openapi.sh`), as the README requires for backend contract changes.
 
 - [ ] **Step 4: Run it — expect PASS**

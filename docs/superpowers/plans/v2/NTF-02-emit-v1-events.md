@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Publish `RunFinished`, `ApprovalRequested` and `PrOpened` from the worker, and `ReleaseTagged` from the API, each in the same transaction as the state change it reports.
+**Goal:** Publish `RunFinished` (from every terminal status write, in the worker and in the API), `ApprovalRequested` and `PrOpened` from the worker, and `ReleaseTagged` from the API, each in the same transaction as the state change it reports.
 
-**Lane:** WRK · **Depends on:** [NTF-01](NTF-01-outbox-relay.md) · **Size budget:** ~450 changed lines (hard limit 1000) · **Branch:** `ticket/ntf-02`
+**Lane:** WRK · **Depends on:** [NTF-01](NTF-01-outbox-relay.md) · **Size budget:** ~650 changed lines (hard limit 1000) · **Branch:** `ticket/ntf-02`
 
 **Spec:** v2 §7 (domain events)
 
@@ -16,22 +16,25 @@
 
 ## Files
 
-- Create: `backend/worker-app/src/main/java/dev/emitkit/worker/events/RunEvents.java` (builds the three worker events from a run, its project and the clock)
-- Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/steps/FinalizeStep.java` (`RunFinished` on success)
-- Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/pipeline/PipelineRunner.java` (`RunFinished` on terminal `FAILED` and `CANCELLED`, wherever the runner writes those statuses)
-- Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/steps/BreakingGateStep.java` (`ApprovalRequested` when the run pauses in `AWAITING_APPROVAL`)
-- Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/steps/CommitOutputStep.java` (`PrOpened` when a PR is created)
+- Create: `backend/domain/src/main/java/dev/emitkit/domain/RunEvents.java` (builds and publishes the run events; in `domain` so both apps share it)
+- Modify: `backend/api-app/src/main/java/dev/emitkit/api/events/EventsRabbitConfig.java` and `backend/worker-app/src/main/java/dev/emitkit/worker/config/WorkerPersistenceConfig.java` (add `RunEvents.class` to the `@Import` that NTF-01 added for `DomainEventPublisher`; neither app scans `dev.emitkit.domain`)
+- Modify, every terminal status write (all already run inside a transaction on a locked row, and all already skip a run that is terminal):
+  - Worker: `steps/FinalizeStep.java` (`finish()`, `SUCCESS`), `pipeline/PipelineRunner.java` (`markFailed`, `FAILED`), `messaging/GenerationJobListener.java` (`failInternal`, `FAILED`), `messaging/RetryRouter.java` (`giveUp`, `FAILED`), `messaging/CancelCleanup.java` (`cancelled`, `CANCELLED`)
+  - API: `runs/JobPublisher.java` (`markFailed`, `FAILED`), `runs/RunService.java` (`cancel` of a non-running run and `decideApproval` with `REJECTED`, both `CANCELLED`), `projects/ProjectService.java` (`cancelInFlightRuns`, `CANCELLED`)
+- Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/steps/BreakingGateStep.java` (`ApprovalRequested` in `requestApproval`)
+- Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/steps/CommitOutputStep.java` (`PrOpened` when the run had no PR yet)
 - Modify: `backend/api-app/src/main/java/dev/emitkit/api/webhooks/MergeTagHandler.java` (`ReleaseTagged` when `createTag` returns `true`)
-- Test: `backend/worker-app/src/test/java/dev/emitkit/worker/events/NTF02EventsIT.java`, `backend/api-app/src/test/java/dev/emitkit/api/webhooks/NTF02ReleaseTaggedIT.java`
+- Modify (tests whose constructors change): `WRK01PipelineRunnerTest`, `WRK05BreakingGateTest`, `WRK09CommitOutputTest`, `WRK10FinalizeTest`, `WRK11RetryCancelIT`, and any api-app test that builds `JobPublisher`, `RunService` or `ProjectService` by hand. Pass a `RunEvents` built over a recording `DomainEventPublisher`.
+- Test: `backend/worker-app/src/test/java/dev/emitkit/worker/events/NTF02EventsIT.java`, `backend/api-app/src/test/java/dev/emitkit/api/events/NTF02ApiRunEventsIT.java`, `backend/api-app/src/test/java/dev/emitkit/api/webhooks/NTF02ReleaseTaggedIT.java`
 
 ## Interfaces
 
 - **Consumes** (from NTF-01): `DomainEventPublisher.publish(DomainEvent)`; the records `RunFinished`, `ApprovalRequested`, `PrOpened`, `ReleaseTagged` and their fields exactly as in NTF-01 **Produces**.
 - **Produces:** the rules below. Consumers (NTF-04, NTF-06, E2E-02) rely on them.
   - **When each event fires:**
-    - `RunFinished` fires **once** per run, when the run moves to a terminal status (`SUCCESS`, `FAILED` or `CANCELLED`). It is written in the same transaction that saves the terminal status. A run that is already terminal does not fire it again.
-    - `ApprovalRequested` fires once, on the transition into `AWAITING_APPROVAL`. Resuming a run after approval does not fire it again.
-    - `PrOpened` fires only when the commit step **creates** a PR. Updating an existing PR does not fire it.
+    - `RunFinished` fires **once** per run, when the run moves to a terminal status (`SUCCESS`, `FAILED` or `CANCELLED`), at every site listed in **Files**, worker or API. It is written in the same transaction that saves the terminal status. A run that is already terminal does not fire it again: each site already skips terminal runs (`PipelineRunner.update`, `RunUpdates.ifRunning`, the status checks in `RunService` and `ProjectService`), so the publish goes inside that existing branch and no new guard is added.
+    - `ApprovalRequested` fires once, in `BreakingGateStep.requestApproval`, inside the `if (approval.isEmpty())` branch that creates the `RunApproval`. Resuming a run after approval finds the approval and does not fire it again.
+    - `PrOpened` fires only when the run had no PR yet: inside the `saveRun` consumer that sets `prUrl`/`prNumber`, publish only when `r.getPrNumber() == null` before the set. A redelivered job that gets the same PR back from `openPr` fires nothing.
     - `ReleaseTagged` fires only when `VcsClient.createTag` returns `true`. A `false` return (tag already exists) fires nothing.
   - **Field values:**
     - `orgId` comes from `project.getOrgId()`. `projectId` and `repoFullName` come from the project.
@@ -43,7 +46,7 @@
     - `breakingChangeCount` is `BreakingGateStep.Output.breakingChanges()`.
     - `prUrl` and `prNumber` are the values the commit step just got from the VCS.
     - `tag` is the exact tag string passed to `createTag` (for example `sdk/v1.2.0`). `commitSha` is the merge commit SHA.
-  - **Ids and time:** `id = Ids.newUlid()` and `occurredAt = clock.instant()`, both made once when the event is built. A redelivered job cannot create a second event, because the step's transaction either commits with its event or rolls back with it.
+  - **Ids and time:** `id = Ids.newUlid()` and `occurredAt = Instant.now()`, both made once when the event is built. There is no `Clock` bean in either app. A redelivered job cannot create a second event, because the step's transaction either commits with its event or rolls back with it, and the terminal check skips the second write.
 
 ## Tasks
 
@@ -58,7 +61,9 @@
 // data.durationMs == finishedAt - startedAt in ms; data.version == sdk_version.
 @Test void terminalFailure_publishesRunFinishedFailed_withFailureCode() { }
 // data.status == "FAILED"; data.failureCode == run.failure_code.
-@Test void cancel_publishesRunFinishedCancelled() { }
+@Test void cancel_publishesRunFinishedCancelled() { }                // CancelCleanup
+@Test void retryGiveUp_publishesRunFinishedFailed() { }              // RetryRouter.giveUp
+@Test void internalFailure_publishesRunFinishedFailed() { }          // GenerationJobListener.failInternal
 @Test void alreadyTerminalRun_secondTerminalWrite_publishesNothing() { }
 @Test void publishFails_rollsBackRunStatusAndEvent() { }
 // Force DomainEventPublisher to throw. Run row stays RUNNING; zero outbox rows.
@@ -70,13 +75,14 @@
 
 - [ ] **Step 3: Implement**
 
-  - `RunEvents` (`@Component`, package `dev.emitkit.worker.events`): constructor takes `DomainEventPublisher`, `ProjectRepository`, `Clock`. Methods:
-    - `RunFinished runFinished(GenerationRun run, String status)` builds the event and reads the project. It does not publish.
-    - `ApprovalRequested approvalRequested(GenerationRun run, int breakingChanges)`
-    - `PrOpened prOpened(GenerationRun run, int prNumber, String prUrl)`
-    - `void publish(DomainEvent e)` delegates to the publisher.
-  - In `FinalizeStep`, `PipelineRunner` (where it writes `FAILED` or `CANCELLED`), and the others: wrap the **existing** save of the status in `TransactionTemplate.executeWithoutResult(...)`, and call `runEvents.publish(runEvents.runFinished(run, "SUCCESS"))` inside that same block. Use a guard `if (run.getStatus().isTerminal()) return;` before the write so a second terminal write publishes nothing.
-  - Do not change any other worker behaviour.
+  - `RunEvents` (`@Component`, package `dev.emitkit.domain`, registered through the `@Import`s in **Files**): constructor takes `DomainEventPublisher`, `ProjectRepository`. Methods:
+    - `void runFinished(GenerationRun run)` builds `RunFinished` from the run's current (terminal) status, failure code, `sdkVersion`, `startedAt`/`finishedAt` and its project, and publishes it. Call it after the status and `finishedAt` are set.
+    - `void approvalRequested(GenerationRun run, int breakingChanges)`
+    - `void prOpened(GenerationRun run, int prNumber, String prUrl)`
+    - `void releaseTagged(Project project, String tag, String commitSha, int prNumber)`
+  - At each terminal site in **Files**, add one `runEvents.runFinished(run)` call inside the existing transactional consumer, right after the status write. Do not add transactions or guards; they already exist. Each class takes `RunEvents` as a new constructor argument (keep the existing test constructors, adding the argument).
+  - Do not change any other worker or API behaviour.
+  - API sites are covered by `NTF02ApiRunEventsIT`: `jobPublishFailure_publishesRunFinishedFailed`, `cancelQueuedRun_publishesRunFinishedCancelled`, `rejectApproval_publishesRunFinishedCancelled`, `deleteProject_cancelsInFlight_publishesOnePerRun`. Write them in this task too and run them with `./gradlew :api-app:test --tests 'NTF02ApiRunEventsIT'`.
 
 - [ ] **Step 4: Run it — expect PASS**
 
@@ -95,7 +101,7 @@
 // Approve and resume -> still exactly one ApprovalRequested in the outbox.
 @Test void commitOutput_createdPr_publishesPrOpened() { }
 // data.prNumber and data.prUrl equal what VcsClient returned.
-@Test void commitOutput_updatedExistingPr_publishesNothing() { }
+@Test void commitOutput_redeliveredJobWithPrAlreadySaved_publishesNothing() { }
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
@@ -104,8 +110,8 @@
 
 - [ ] **Step 3: Implement**
 
-  - `BreakingGateStep`: where it returns the pause (`AWAITING_APPROVAL`), publish `approvalRequested` inside the transaction that saves the pause. Check whether the run was already `AWAITING_APPROVAL` first. If it was, publish nothing.
-  - `CommitOutputStep`: where the PR is created (not where an existing one is updated), publish `prOpened` in the same transaction that stores `pr_url` and `pr_number`.
+  - `BreakingGateStep.requestApproval`: inside `if (approval.isEmpty())`, after the `RunApproval` is saved, call `runEvents.approvalRequested(run, count)`.
+  - `CommitOutputStep`: in the `saveRun` consumer that sets `prUrl` and `prNumber`, read `r.getPrNumber()` first and call `runEvents.prOpened(r, prNumber, prUrl)` only when it was `null`.
 
 - [ ] **Step 4: Run it — expect PASS**
 
@@ -130,7 +136,7 @@
 
 - [ ] **Step 3: Implement**
 
-  In `MergeTagHandler`, where `if (vcs.createTag(repo, tag, sha))` is true (around line 85), publish `ReleaseTagged` through `DomainEventPublisher`. Build it with `Ids.newUlid()`, the project's `orgId`, and `Clock`. Put the publish in a `TransactionTemplate` block with nothing else in it. `MergeTagHandler` has no state change of its own. The `@Transactional` boundary must cover the publish, so either use the same `TransactionTemplate` or add `@Transactional` to the method that calls it.
+  In `MergeTagHandler`, where `if (vcs.createTag(repo, tag, sha))` is true (around line 85), call `runEvents.releaseTagged(project, tag, sha, prNumber)` inside a `TransactionTemplate.executeWithoutResult` block with nothing else in it. `MergeTagHandler` has no state change of its own, and the VCS call must stay outside the transaction.
 
 - [ ] **Step 4: Run it — expect PASS**
 
