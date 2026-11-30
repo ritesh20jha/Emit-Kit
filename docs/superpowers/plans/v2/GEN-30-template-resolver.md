@@ -1,0 +1,363 @@
+# GEN-30 · Template overrides core: resolver, limits, contract version
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Add the template override resolver to `generators/core`: an override in `.emitkit/templates/{generator}/{template}.mustache` wins over the built-in template, rendering is limited in time and output size, outdated override contracts produce a lint warning, and the README format for `templates/{generator}/README.md` is fixed for every generator ticket.
+
+**Lane:** GEN · **Depends on:** — · **Size budget:** ~550 changed lines (hard limit 1000) · **Branch:** `ticket/gen-30`
+
+**Spec:** v2 §6.3 · **Flag:** none (internal generator API; nothing user-visible until [GEN-31](GEN-31-template-overrides-pipeline.md) wires it behind `TEMPLATE_OVERRIDES`)
+
+**Global constraints & review focus:** see [README](README.md). They apply to every task below.
+
+---
+
+## Files
+- Create: `backend/generators/core/src/main/java/dev/emitkit/gen/core/TemplateOverrides.java`
+- Modify: `backend/generators/core/src/main/java/dev/emitkit/gen/core/Templates.java`
+- Modify: `backend/generators/core/src/main/java/dev/emitkit/gen/core/GeneratorContext.java`
+- Modify: `backend/generators/core/src/main/java/dev/emitkit/gen/core/Generator.java` (SPI gains default methods `templateName()` and `templateContractVersion()`)
+- Modify: `backend/generators/typescript-sdk/src/main/java/dev/emitkit/gen/typescriptsdk/TypeScriptSdkGenerator.java` (overrides `templateName()` to `typescript-sdk`; its id `TS_SDK` would derive `ts-sdk`)
+- Modify: `backend/generators/python-sdk/src/main/java/dev/emitkit/gen/pythonsdk/PythonSdkGenerator.java` (overrides `templateName()` to `python-sdk`; `PY_SDK` would derive `py-sdk`)
+- Modify: `backend/common/src/main/java/dev/emitkit/common/error/ErrorCode.java` (adds `TEMPLATE_LIMIT`)
+- Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/steps/RunGeneratorsStep.java` (passes a `TEMPLATE_LIMIT` failure through unwrapped)
+- Create: `backend/generators/core/src/testFixtures/java/dev/emitkit/gen/core/templates/TemplateReadme.java` (README format checker used by every generator test; see Task 4)
+- Test: `backend/generators/core/src/test/java/dev/emitkit/gen/core/TemplateOverridesTest.java`
+- Test: `backend/generators/core/src/test/java/dev/emitkit/gen/core/TemplatesOverrideTest.java`
+- Test: `backend/generators/core/src/test/java/dev/emitkit/gen/core/GeneratorContextTest.java`
+- Test: `backend/generators/core/src/test/java/dev/emitkit/gen/core/templates/TemplateReadmeTest.java`
+- Test: `backend/generators/core/src/test/resources/templates/dummy/bye.mustache` (content `Bye {{name}}`, newline at end)
+- Test: `backend/worker-app/src/test/java/dev/emitkit/worker/steps/RunGeneratorsStepTest.java`
+- Test: `backend/worker-app/src/test/java/dev/emitkit/worker/steps/GeneratorSpiTest.java`
+
+## Interfaces
+
+- **Consumes:** `Templates`, `GeneratorContext`, `Generator` (v1, `generators/core`); `LintIssue` and `Severity` (`dev.emitkit.spec.lint`, spec-engine); `AppException` and `ErrorCode` (`common`); `RunGeneratorsStep` (worker-app). The brief's name `LintFinding` does not exist in the codebase, so this ticket reuses `LintIssue`, the record the spec linter already returns.
+- **Produces:** the API below. Generator tickets code against these names exactly.
+
+```java
+// package dev.emitkit.gen.core
+
+// Templates.java (existing class; two methods are new)
+public static Templates forGenerator(String name);                        // unchanged: no overrides
+public static Templates forGenerator(String name, TemplateOverrides overrides); // NEW
+public String render(String template, Object context);                    // override first, then built-in
+// package-private, for tests only:
+static Templates limited(String name, TemplateOverrides overrides, Duration timeout, int maxOutputBytes);
+
+// TemplateOverrides.java (NEW)
+public record TemplateOverrides(List<TemplateOverride> entries) {
+  public static final TemplateOverrides NONE;                             // entries() is empty
+  public static final String ROOT = ".emitkit/templates/";
+  public static final String OUTDATED_RULE = "template-contract-outdated";
+  // Keys are repo paths of the form .emitkit/templates/{generator}/{template}.mustache.
+  // Throws IllegalArgumentException for any other path.
+  public static TemplateOverrides fromRepoFiles(Map<String, String> contentByRepoPath);
+  public Optional<String> sourceOf(String generator, String template);
+  // One WARNING per override whose contract is missing or lower than currentContractVersion.
+  public List<LintIssue> contractFindings(String generator, int currentContractVersion);
+
+  public record TemplateOverride(
+      String generator,
+      String template,              // file name without ".mustache", e.g. "client.ts"
+      String path,                  // repo path, e.g. ".emitkit/templates/typescript-sdk/client.ts.mustache"
+      String source,                // full file content
+      @Nullable Integer contractVersion,   // N from {{! emitkit-contract: N }}, null if absent
+      @Nullable Integer contractLine) {}   // 1-based line of that comment, null if absent
+}
+
+// GeneratorContext.java (record gains one component: templateOverrides)
+public record GeneratorContext(
+    String outputDir, String version, PackageNames names, List<String> sdkLanguages,
+    Optional<DocsAiAssistant> ai, TemplateOverrides templateOverrides) {}
+// Existing 5-argument constructor kept; it passes TemplateOverrides.NONE.
+// Ordering with CFG-01: CFG-01 adds one component, `GeneratorOptions options` (docsSiteBasePath,
+// generateTests). Whichever ticket merges second appends its component last and keeps every
+// constructor that already exists on main, delegating with the default for the new component.
+// Generators read generate_tests from ctx.options().generateTests(); this ticket does not touch it.
+
+// common: dev.emitkit.common.error.ErrorCode
+TEMPLATE_LIMIT(422)   // a template exceeded its render time or output size
+
+// Generator.java (SPI gains two default methods; no generator has to override them)
+public interface Generator {
+  GeneratorId id();
+  List<GeneratedFile> generate(ApiModel model, GeneratorContext ctx);
+  /**
+   * The folder name under templates/ and under .emitkit/templates/. Default: the id in lower case
+   * with '_' replaced by '-' (CSHARP_SDK → "csharp-sdk"). TS_SDK and PY_SDK override it.
+   */
+  default String templateName() { return id().name().toLowerCase(Locale.ROOT).replace('_', '-'); }
+  /** The contract version the built-in templates implement. Default 1. */
+  default int templateContractVersion() { return 1; }
+}
+
+// No per-class constant is needed. A generator overrides templateContractVersion() only when
+// its templates change incompatibly.
+```
+
+**Override contract marker.** The first line of an override that declares its contract is `{{! emitkit-contract: N }}`. Mustache renders a comment line to nothing, so the marker never reaches output. Regex used for parsing: `\{\{!\s*emitkit-contract:\s*(\d+)\s*\}\}`.
+
+**Limits and errors.**
+- Render time: 5 s per template (virtual thread, timed wait). On timeout the render is cancelled and `AppException(TEMPLATE_LIMIT, "template {generator}/{template} did not finish within 5 s")` is thrown.
+- Output: more than 10 MiB (10 × 1024 × 1024 UTF-8 bytes) throws `AppException(TEMPLATE_LIMIT, "template {generator}/{template} output exceeds 10 MB")`.
+- Missing template: `IllegalArgumentException` with the path in the message (unchanged).
+- Missing variable or section, or a parse error: the `MustacheException` propagates unchanged (unchanged v1 behaviour).
+- Compile and render both use the existing `Mustache.compiler().escapeHTML(false).strictSections(true)`.
+
+**Generator run path.** `RunGeneratorsStep.resultOf` rethrows an `AppException` whose code is `TEMPLATE_LIMIT` as is. Every other generator failure is still wrapped as `GENERATOR_ERROR`. The run therefore fails with code `TEMPLATE_LIMIT`.
+
+### README format for `templates/{generator}/README.md`
+
+The file is a plain Markdown file on the classpath at `backend/generators/{module}/src/main/resources/templates/{generator}/README.md`. It has no `.mustache` suffix, so `Templates` never renders it. Every generator's README must follow this layout exactly:
+
+```
+# {generator} templates
+
+Template contract version: N
+
+<one paragraph: what the generator emits and where>
+
+## Templates
+
+| Template | Output |
+|---|---|
+| `client.ts` | `src/client.ts` |
+
+## Context variables
+
+| Variable | Type | Description |
+|---|---|---|
+| `title` | string | API title from the spec |
+| `resources` | list | one item per tag; inside it `name` is the tag name |
+```
+
+Rules:
+1. The line `Template contract version: N` appears once, with N a plain integer equal to the generator's `templateContractVersion()`.
+2. The `## Context variables` table has one row per name. The first cell is the name in backticks. Loop-local names (for example `name` inside `resources`) are documented as their own rows, and the description says where they apply.
+3. Every tag name used in the generator's built-in templates (`{{x}}`, `{{#x}}`, `{{^x}}`, excluding `.`, comments `{{!`, partials `{{>` and `{{/x}}` closers) must appear as a row. GEN-32 enforces this with `TemplateReadme`.
+
+## Tasks
+
+### Task 1: Parse overrides and contract findings
+
+- [ ] **Step 1: Write the failing test**
+
+```java
+class TemplateOverridesTest {
+  @Test void parsesGeneratorAndTemplateFromPath() {
+    var o = TemplateOverrides.fromRepoFiles(Map.of(
+        ".emitkit/templates/typescript-sdk/client.ts.mustache",
+        "{{! emitkit-contract: 2 }}\nx\n"));
+    assertThat(o.entries()).singleElement().satisfies(e -> {
+      assertThat(e.generator()).isEqualTo("typescript-sdk");
+      assertThat(e.template()).isEqualTo("client.ts");
+      assertThat(e.contractVersion()).isEqualTo(2);
+      assertThat(e.contractLine()).isEqualTo(1);
+    });
+  }
+  @Test void noMarker_hasNullVersionAndLine() { /* source "x\n" → both null */ }
+  @Test void rejectsNestedPath() {
+    assertThatThrownBy(() -> TemplateOverrides.fromRepoFiles(Map.of(".emitkit/templates/a/b/c.mustache", "")))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+  @Test void rejectsOtherRootsAndExtensions() { /* ".emitkit/other/x.mustache", "templates/x/y.mustache", ".emitkit/templates/x/y.md" → IAE each */ }
+  @Test void noneHasNoEntries() { assertThat(TemplateOverrides.NONE.entries()).isEmpty(); }
+  @Test void olderContract_isWarning() {
+    var o = TemplateOverrides.fromRepoFiles(Map.of(
+        ".emitkit/templates/typescript-sdk/client.ts.mustache", "{{! emitkit-contract: 2 }}\n"));
+    assertThat(o.contractFindings("typescript-sdk", 3)).singleElement().satisfies(f -> {
+      assertThat(f.ruleId()).isEqualTo("template-contract-outdated");
+      assertThat(f.severity()).isEqualTo(Severity.WARNING);
+      assertThat(f.jsonPath()).isEqualTo(".emitkit/templates/typescript-sdk/client.ts.mustache");
+      assertThat(f.line()).isEqualTo(1);
+    });
+  }
+  @Test void sameOrNewerContract_noFinding() { /* declared 3 vs current 3 → empty; declared 4 vs 3 → empty */ }
+  @Test void missingMarker_isWarningWithNullLine() { /* message contains "declares no emitkit-contract version", line null */ }
+  @Test void findingsOnlyForThatGenerator() { /* typescript-sdk override, contractFindings("python-sdk", 3) → empty */ }
+}
+```
+
+- [ ] **Step 2: Run it — expect FAIL**
+
+  Run: `cd backend && ./gradlew :generators:core:test --tests 'dev.emitkit.gen.core.TemplateOverridesTest'`
+
+- [ ] **Step 3: Implement** `TemplateOverrides.java`.
+  - `fromRepoFiles` checks each key with `^\.emitkit/templates/([a-z0-9][a-z0-9-]*)/([A-Za-z0-9][A-Za-z0-9._-]*)\.mustache$`. Any other key throws `IllegalArgumentException` naming the path.
+  - Parse the marker with the regex above, per line, and keep the first match's number and 1-based line.
+  - `entries` is sorted by path and copied with `List.copyOf`. The record's compact constructor does this.
+  - `contractFindings` builds one `LintIssue(OUTDATED_RULE, Severity.WARNING, path, contractLine, message)` for each entry of that generator whose `contractVersion` is null or below `currentContractVersion`. Messages:
+    - `"template declares contract N but generator G is at contract M"`
+    - `"template declares no emitkit-contract version; generator G is at contract M"`
+  - Use `dev.emitkit.spec.lint.Severity` and `LintIssue` from spec-engine.
+
+- [ ] **Step 4: Run it — expect PASS**
+
+  Run: `cd backend && ./gradlew :generators:core:test --tests 'dev.emitkit.gen.core.TemplateOverridesTest'`
+
+- [ ] **Step 5: Commit**: `git commit -m "feat(gen): template override parsing and contract findings"`
+
+### Task 2: Resolve overrides before built-in templates
+
+- [ ] **Step 1: Write the failing test**
+
+```java
+class TemplatesOverrideTest {
+  private static final TemplateOverrides HELLO = TemplateOverrides.fromRepoFiles(
+      Map.of(".emitkit/templates/dummy/hello.mustache", "Override {{name}}\n"));
+
+  @Test void overrideWinsOverBuiltIn() {
+    assertThat(Templates.forGenerator("dummy", HELLO).render("hello", Map.of("name", "A")))
+        .isEqualTo("Override A\n");
+  }
+  @Test void builtInUsedWhenNoOverrideForThatTemplate() {
+    assertThat(Templates.forGenerator("dummy", HELLO).render("bye", Map.of("name", "A")))
+        .isEqualTo("Bye A\n");
+  }
+  @Test void forGeneratorWithoutOverridesIsBuiltIn() {
+    assertThat(Templates.forGenerator("dummy").render("hello", Map.of("name", "A")))
+        .isEqualTo("Hello A\n");
+  }
+  @Test void overrideForOtherGeneratorIgnored() { /* key "other/hello" with generator "dummy" → "Hello A\n" */ }
+  @Test void contractMarkerRendersNothing() {
+    // source "{{! emitkit-contract: 1 }}\nHi\n" → render(..., Map.of()) equals "Hi\n"
+  }
+  @Test void missingVariableInOverride_throwsMustacheException() {
+    assertThatThrownBy(() -> Templates.forGenerator("dummy", HELLO).render("hello", Map.of()))
+        .isInstanceOf(MustacheException.class);
+  }
+  @Test void slowRender_failsWithTemplateLimit() {
+    // override "{{#slow}}{{/slow}}" where context "slow" is a Mustache.Lambda that sleeps 2 s;
+    // Templates.limited(..., Duration.ofMillis(200), 10_000_000)
+    // → AppException whose code() is ErrorCode.TEMPLATE_LIMIT
+  }
+  @Test void outputOverLimit_failsWithTemplateLimit() {
+    // Templates.limited("dummy", HELLO, Duration.ofSeconds(5), 4).render("hello", Map.of("name", "A"))
+    // ("Override A\n" is 11 bytes) → AppException, code TEMPLATE_LIMIT, message contains "exceeds"
+  }
+}
+```
+
+- [ ] **Step 2: Run it — expect FAIL**
+
+  Run: `cd backend && ./gradlew :generators:core:test --tests 'dev.emitkit.gen.core.TemplatesOverrideTest'`
+
+- [ ] **Step 3: Implement** in `Templates.java`.
+  - Keep `forGenerator(name)` as `forGenerator(name, TemplateOverrides.NONE)`.
+  - Add a constructor field for the overrides. Keep the existing `cache`, and add a second cache for override sources, keyed by template name.
+  - `render`: look up `overrides.sourceOf(generator, template)`. If present, compile that source with the same `COMPILER`. Otherwise load `templates/{generator}/{template}.mustache` as today.
+  - Run the render on a virtual thread with `Future.get(timeout)`. On `TimeoutException`, cancel the future and throw `TEMPLATE_LIMIT`. Unwrap `ExecutionException` and rethrow a `RuntimeException` cause as is. `MustacheException` must reach the caller unwrapped.
+  - Check the output size with `getBytes(UTF_8).length` against `maxOutputBytes`.
+  - Constants: `RENDER_TIMEOUT = Duration.ofSeconds(5)`, `MAX_OUTPUT_BYTES = 10 * 1024 * 1024`. `forGenerator` uses these; `limited` takes them as arguments.
+
+- [ ] **Step 4: Run it — expect PASS**
+
+  Run: `cd backend && ./gradlew :generators:core:test --tests 'dev.emitkit.gen.core.TemplatesOverrideTest' --tests 'dev.emitkit.gen.core.TemplatesTest'`
+
+- [ ] **Step 5: Commit**: `git commit -m "feat(gen): template resolver tries overrides first, with render limits"`
+
+### Task 3: Context component, SPI defaults and the TEMPLATE_LIMIT error
+
+- [ ] **Step 1: Write the failing test**
+
+```java
+// worker-app test (GeneratorSpiTest): the GeneratorRegistry built from the v1 generators
+@Test void everyV1GeneratorDeclaresItsTemplateNameAndContract() {
+  // templateName() is "typescript-sdk", "python-sdk", "java-sdk", "cli", "mcp", "docs", "workflows";
+  // templateContractVersion() is 1 for each (the default)
+}
+@Test void defaultTemplateNameDerivesFromId() {
+  // a test double with id() == GeneratorId.CSHARP_SDK and no override → "csharp-sdk"
+}
+class GeneratorContextTest {
+  @Test void fiveArgConstructorUsesNoOverrides() {
+    var ctx = new GeneratorContext(".emitkit/", "1.0.0", names(), List.of(), Optional.empty());
+    assertThat(ctx.templateOverrides()).isEqualTo(TemplateOverrides.NONE);
+  }
+  @Test void nullOverridesRejected() { /* new GeneratorContext(..., Optional.empty(), null) → NullPointerException */ }
+}
+// worker-app RunGeneratorsStepTest
+//   templateLimit_failsRunWithTemplateLimitCode: a generator that throws AppException(TEMPLATE_LIMIT)
+//   → RunGeneratorsStep.execute throws AppException whose code() is TEMPLATE_LIMIT (not GENERATOR_ERROR)
+//   genericFailure_stillGeneratorError: a generator that throws IllegalStateException → code GENERATOR_ERROR
+```
+
+- [ ] **Step 2: Run it — expect FAIL**
+
+  Run: `cd backend && ./gradlew :generators:core:test --tests 'dev.emitkit.gen.core.GeneratorContextTest' :worker-app:test --tests 'dev.emitkit.worker.steps.RunGeneratorsStepTest'`
+
+- [ ] **Step 3: Implement**
+  - `Generator`: add the two default methods. Override `templateName()` in `TypeScriptSdkGenerator` and `PythonSdkGenerator` only.
+  - `GeneratorContext`: add `TemplateOverrides templateOverrides` as the last component. Null-check it in the compact constructor. Add the 5-argument constructor that delegates with `TemplateOverrides.NONE`.
+  - `ErrorCode`: add `TEMPLATE_LIMIT(422)` after `CHECK_FAILED`.
+  - `RunGeneratorsStep.resultOf`: before the existing wrap, `if (cause instanceof AppException app && app.code() == ErrorCode.TEMPLATE_LIMIT) throw app;`.
+
+- [ ] **Step 4: Run it — expect PASS** (same command as Step 2, plus `:generators:core:test` as a whole to confirm the v1 generators still compile)
+
+- [ ] **Step 5: Commit**: `git commit -m "feat(gen): generator SPI names its templates; context carries overrides; TEMPLATE_LIMIT"`
+
+### Task 4: README format checker
+
+- [ ] **Step 1: Write the failing test**
+
+```java
+class TemplateReadmeTest {
+  private static final String README = """
+      # dummy templates
+
+      Template contract version: 3
+
+      Emits one file.
+
+      ## Templates
+
+      | Template | Output |
+      |---|---|
+      | `hello` | `hello.txt` |
+
+      ## Context variables
+
+      | Variable | Type | Description |
+      |---|---|---|
+      | `name` | string | who to greet |
+      | `items` | list | one per item; `label` inside it |
+      | `label` | string | item label, inside `items` |
+      """;
+
+  @Test void readsContractVersion() { assertThat(TemplateReadme.parse(README).contractVersion()).isEqualTo(3); }
+  @Test void readsDocumentedVariables() {
+    assertThat(TemplateReadme.parse(README).documentedVariables()).containsExactlyInAnyOrder("name", "items", "label");
+  }
+  @Test void missingContractLine_throws() { /* README without the line → IllegalArgumentException */ }
+  @Test void missingContextTable_throws() { /* no "## Context variables" heading → IllegalArgumentException */ }
+  @Test void tagNames_skipsCommentsPartialsAndClosers() {
+    assertThat(TemplateReadme.tagNames("{{! c }}{{a}}{{#b}}{{.}}{{/b}}{{^c}}{{>p}}{{{d}}}{{&e}}"))
+        .containsExactlyInAnyOrder("a", "b", "c", "d", "e");
+  }
+}
+```
+
+- [ ] **Step 2: Run it — expect FAIL**
+
+  Run: `cd backend && ./gradlew :generators:core:test --tests 'dev.emitkit.gen.core.templates.TemplateReadmeTest'`
+
+- [ ] **Step 3: Implement** `TemplateReadme` in testFixtures, package `dev.emitkit.gen.core.templates`.
+  - `public record TemplateReadme(int contractVersion, Set<String> documentedVariables)` with `static TemplateReadme parse(String markdown)`.
+  - `parse` reads the contract line with `^Template contract version: (\d+)$` (multiline). It reads the table under `## Context variables` and takes the first cell of each row when that cell is in backticks.
+  - `static Set<String> tagNames(String mustacheSource)` returns the names from `{{x}}`, `{{#x}}`, `{{^x}}`, `{{&x}}`, and `{{{x}}}`. It skips `.`, comments, partials and closers.
+
+- [ ] **Step 4: Run it — expect PASS**
+
+  Run: `cd backend && ./gradlew :generators:core:test --tests 'dev.emitkit.gen.core.templates.TemplateReadmeTest'`
+
+- [ ] **Step 5: Commit**: `git commit -m "test(gen): README format checker for template contracts"`
+
+---
+
+## Done when
+
+- [ ] All tasks above are committed on `ticket/gen-30`.
+- [ ] The PR description states that `templateName()` derives from `GeneratorId` and that `TS_SDK` and `PY_SDK` override it, so new generators need no override unless their folder name differs.
+- [ ] CI is green, including `scripts/pr-size.sh` (≤ 1000 counted lines) and the v1 suite. The existing `TemplatesTest` and the v1 golden tests pass without edits.
+- [ ] PR description lists what this ticket **Produces** so dependent tickets can start, with the exact signatures in **Interfaces**.
