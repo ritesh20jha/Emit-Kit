@@ -46,6 +46,21 @@ assert_only_entry() {
 # block TOOL : prints the argv logged by the TOOL stub, one arg per line, without its --- separator.
 block() { awk -v t="$1" '$0 == t { on = 1; next } $0 == "---" { on = 0 } on' "$STUB_LOG"; }
 
+# make_v2_input LANG... : one Go, one C#, one Kotlin project and a Java SDK dir that also has build.gradle.kts.
+make_v2_input() {
+  local stage=$BATS_TEST_TMPDIR/stage
+  rm -rf "$stage"
+  mkdir -p "$stage/src/sdk/go" "$stage/src/sdk/csharp" "$stage/src/sdk/kotlin/src/main/kotlin" "$stage/src/sdk/java"
+  echo 'module demo' > "$stage/src/sdk/go/go.mod"
+  echo '<Project/>' > "$stage/src/sdk/csharp/Demo.csproj"
+  echo 'plugins {}' > "$stage/src/sdk/kotlin/build.gradle.kts"
+  echo 'fun a() = 1' > "$stage/src/sdk/kotlin/src/main/kotlin/A.kt"
+  echo 'plugins {}' > "$stage/src/sdk/java/build.gradle.kts"
+  echo 'class Foo {}' > "$stage/src/sdk/java/Foo.java"
+  printf '%s\n' "$@" > "$stage/languages.txt"
+  tar -cf "$WORK_DIR/in.tar" -C "$stage" src languages.txt
+}
+
 @test "all tools pass → report has zero exit codes" {
   run_check typescript python java
   assert_status 0
@@ -163,4 +178,50 @@ block() { awk -v t="$1" '$0 == t { on = 1; next } $0 == "---" { on = 0 } on' "$S
   run_check python
   assert_status 0
   [ "$(tar -tf "$WORK_DIR/out.tar" | grep -c ruff_cache)" -eq 0 ]
+}
+
+@test "go, csharp and kotlin → seven entries in contract order" {
+  make_v2_input go csharp kotlin
+  run "$CHECK"
+  assert_status 0
+  jq -e '[.results[] | "\(.tool) \(.dir)"] == ["gofmt sdk/go", "go vet sdk/go", "dotnet restore sdk/csharp", "dotnet format sdk/csharp", "dotnet build sdk/csharp", "ktlint sdk/kotlin", "kotlinc sdk/kotlin"]' "$WORK_DIR/report.json" >/dev/null
+}
+
+@test "kotlin skips a build.gradle.kts dir with no .kt files" {
+  make_v2_input kotlin
+  run "$CHECK"
+  [ "$(jq '[.results[] | select(.dir == "sdk/java")] | length' "$WORK_DIR/report.json")" -eq 0 ]
+}
+
+@test "kotlinc gets the plugin, -d and every vendored jar joined by colons" {
+  mkdir -p "$VENDOR_DIR/kotlin" && touch "$VENDOR_DIR/kotlin/b.jar" "$VENDOR_DIR/kotlin/a.jar"
+  export STUB_LOG=$BATS_TEST_TMPDIR/argv.log
+  make_v2_input kotlin
+  run "$CHECK"
+  block kotlinc | grep -Fxq -- "-d"
+  block kotlinc | grep -Fxq -- "$WORK_DIR/classes/kotlin"
+  block kotlinc | grep -Fxq -- "$VENDOR_DIR/kotlin/a.jar:$VENDOR_DIR/kotlin/b.jar"
+  block kotlinc | grep -q -- '^-Xplugin=.*kotlinx-serialization-compiler-plugin\.jar$'
+}
+
+@test "dotnet restore uses only the offline config" {
+  export STUB_LOG=$BATS_TEST_TMPDIR/argv.log
+  make_v2_input csharp
+  run "$CHECK"
+  block dotnet | grep -Fxq -- "--configfile"
+  block dotnet | grep -Fxq -- "/opt/nuget/nuget.config"
+}
+
+@test "go without go.mod → failed go vet entry" {
+  make_v2_input go; rm -f "$BATS_TEST_TMPDIR/stage/src/sdk/go/go.mod"
+  tar -cf "$WORK_DIR/in.tar" -C "$BATS_TEST_TMPDIR/stage" src languages.txt
+  run "$CHECK"
+  assert_only_entry "go vet" "go requested but no go.mod under src/"
+}
+
+@test "kotlin without .kt files → failed kotlinc entry" {
+  make_v2_input kotlin; rm -f "$BATS_TEST_TMPDIR/stage/src/sdk/kotlin/src/main/kotlin/A.kt"
+  tar -cf "$WORK_DIR/in.tar" -C "$BATS_TEST_TMPDIR/stage" src languages.txt
+  run "$CHECK"
+  assert_only_entry kotlinc "kotlin requested but no build.gradle.kts with .kt files under src/"
 }

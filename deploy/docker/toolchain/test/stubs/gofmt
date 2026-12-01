@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stub gofmt: logs argv to $STUB_LOG when set (argv[0] name, one arg per line, then ---), exits STUB_GOFMT_EXIT.
+[ -z "${STUB_LOG:-}" ] || printf '%s\n' "$(basename "$0")" "$@" '---' >> "$STUB_LOG"
+exit "${STUB_GOFMT_EXIT:-0}"
