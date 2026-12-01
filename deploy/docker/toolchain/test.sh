@@ -4,7 +4,8 @@
 #    Go 1.23, .NET 8, Kotlin 2.1, ktlint, and the offline Node modules for the mock server.
 # 2. Go and .NET are locked offline (GOPROXY=off, NuGet source is only /opt/nuget/feed).
 # 3. The baseline ruff config is active: UP-style code passes, correctness errors fail.
-# 4. The real check.sh contract passes on a TypeScript, Python and Java fixture.
+# 4. The real check.sh contract passes on TypeScript, Python, Java, Go, C# and Kotlin fixtures, all offline.
+# 5. dotnet restore of a package the local feed lacks fails at once with NU1101 (no network lookup).
 set -eu
 
 IMAGE=${IMAGE:-emitkit/toolchain:test}
@@ -45,6 +46,7 @@ docker run --rm --network none --read-only --user 10001 -v "$WORK/lint:/w" --ent
 
 echo "== check.sh contract with fixtures"
 mkdir -p "$WORK/stage/src/ts" "$WORK/stage/src/py" "$WORK/stage/src/java"
+mkdir -p "$WORK/stage/src/go" "$WORK/stage/src/cs" "$WORK/stage/src/kt/src/main/kotlin/demo"
 cat > "$WORK/stage/src/ts/package.json" <<'EOF'
 {"type": "module"}
 EOF
@@ -69,6 +71,19 @@ program.name("demo");
 export const server: typeof Server = Server;
 export const name: string = program.name() + process.argv.length;
 EOF
+cat >> "$WORK/stage/src/ts/index.ts" <<'EOF'
+import { Hono } from "hono";
+import { serve } from "@hono/node-server";
+import AjvModule from "ajv";
+import addFormatsModule from "ajv-formats";
+
+const Ajv = AjvModule.default;
+const ajv = new Ajv({ allErrors: true, strict: false });
+addFormatsModule.default(ajv);
+export const app = new Hono();
+export const start: typeof serve = serve;
+export const valid: boolean = ajv.validate({ type: "string", format: "uuid" }, "x");
+EOF
 printf '[project]\nname = "demo"\nversion = "0.1.0"\n' > "$WORK/stage/src/py/pyproject.toml"
 cat > "$WORK/stage/src/py/main.py" <<'EOF'
 import httpx
@@ -90,17 +105,69 @@ public class Foo {
     static final ObjectMapper MAPPER = new ObjectMapper();
 }
 EOF
-printf 'typescript\npython\njava\n' > "$WORK/stage/languages.txt"
+echo '<project/>' > "$WORK/stage/src/java/pom.xml"
+printf 'module example.com/demo\n\ngo 1.23\n' > "$WORK/stage/src/go/go.mod"
+printf 'package demo\n\nimport (\n\t"context"\n\t"net/http"\n)\n\nfunc Get(ctx context.Context) (*http.Request, error) {\n\treturn http.NewRequestWithContext(ctx, http.MethodGet, "http://x", nil)\n}\n' > "$WORK/stage/src/go/client.go"
+cat > "$WORK/stage/src/cs/Demo.csproj" <<'EOF'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+</Project>
+EOF
+cat > "$WORK/stage/src/cs/Pet.cs" <<'EOF'
+using System.Text.Json;
+
+namespace Demo;
+
+public sealed record Pet(string Name)
+{
+    public static string Encode(Pet pet) => JsonSerializer.Serialize(pet);
+}
+EOF
+printf 'plugins { kotlin("jvm") version "2.1.0" }\n' > "$WORK/stage/src/kt/build.gradle.kts"
+cat > "$WORK/stage/src/kt/src/main/kotlin/demo/Demo.kt" <<'EOF'
+package demo
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.serialization.kotlinx.json.json
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+@Serializable
+data class Pet(
+    val name: String,
+)
+
+fun client(): HttpClient =
+    HttpClient(CIO) {
+        install(ContentNegotiation) { json(Json) }
+    }
+
+fun encode(pet: Pet): String = Json.encodeToString(Pet.serializer(), pet)
+EOF
+printf 'typescript\npython\njava\ngo\ncsharp\nkotlin\n' > "$WORK/stage/languages.txt"
 tar -cf "$WORK/in.tar" -C "$WORK/stage" src languages.txt
 rm -rf "$WORK/stage"
 chmod 777 "$WORK"
 
 docker run --rm --network none --read-only --user 10001 -v "$WORK:/work" "$IMAGE"
 
-jq -e '(.results | length == 6) and all(.results[]; .exitCode == 0)' "$WORK/report.json" >/dev/null || {
+jq -e '(.results | length == 13) and all(.results[]; .exitCode == 0)' "$WORK/report.json" >/dev/null || {
   jq . "$WORK/report.json" >&2
   echo "FAIL: not every tool exited 0" >&2
   exit 1
 }
 jq -r '.results[] | "\(.tool) \(.dir) exit=\(.exitCode)"' "$WORK/report.json"
+
+echo "== dotnet restore never reaches for the network"
+mkdir -p "$WORK/nuget-neg" && chmod 777 "$WORK/nuget-neg"
+printf '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Newtonsoft.Json" Version="13.0.3" /></ItemGroup></Project>\n' > "$WORK/nuget-neg/Neg.csproj"
+out=$(docker run --rm --network none --read-only --user 10001 -v "$WORK/nuget-neg:/w" --tmpfs /tmp --entrypoint sh "$IMAGE" \
+  -c 'cd /w && NUGET_PACKAGES=/tmp/nuget DOTNET_CLI_HOME=/tmp/dotnet XDG_RUNTIME_DIR=/tmp timeout 60 dotnet restore --configfile /opt/nuget/nuget.config' 2>&1) && {
+  echo "FAIL: restore of a missing package succeeded" >&2; exit 1; }
+echo "$out" | grep -q NU1101 || { echo "$out" >&2; echo "FAIL: expected NU1101 from the empty local feed" >&2; exit 1; }
 echo "PASS"
