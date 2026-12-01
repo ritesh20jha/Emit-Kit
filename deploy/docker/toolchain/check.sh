@@ -145,6 +145,7 @@ if [ "$want_go" -eq 1 ]; then
     run_tool "go vet" "$d" go vet ./...
   done < "$TMP/dirs"
   rm -rf "$TMP/go-build" "$TMP/gopath" # the stdlib build cache is tens of MiB of the 512 MiB /work tmpfs
+  unset GOCACHE GOPATH GOMODCACHE
 fi
 
 if [ "$want_cs" -eq 1 ]; then
@@ -160,6 +161,7 @@ if [ "$want_cs" -eq 1 ]; then
     rm -rf "$SRC/$d/bin" "$SRC/$d/obj" # build output stays out of out.tar
   done < "$TMP/dirs"
   rm -rf "$TMP/dotnet" "$TMP/nuget" "$TMP/xdg"
+  unset DOTNET_CLI_HOME NUGET_PACKAGES XDG_RUNTIME_DIR
 fi
 
 if [ "$want_kt" -eq 1 ]; then
