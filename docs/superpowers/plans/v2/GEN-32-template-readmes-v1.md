@@ -27,7 +27,7 @@ Out of scope: the generator classes and their use of `Templates`. [GEN-31](GEN-3
 
 ## Interfaces
 
-- **Consumes:** `TemplateReadme` (core testFixtures, GEN-30 Task 4: `parse`, `tagNames`); `Generator.templateName()` and `Generator.templateContractVersion()` (GEN-30; defaults, so the README contract version is `new <Generator>().templateContractVersion()`, which is 1 for every v1 generator).
+- **Consumes:** `TemplateReadme` (core testFixtures, GEN-30 Task 4: `parse`, `tagNames`, `templateNames`); `Generator.templateName()` and `Generator.templateContractVersion()` (GEN-30; defaults, so the README contract version is `new <Generator>().templateContractVersion()`, which is 1 for every v1 generator).
 - **Produces:**
   - One `README.md` per v1 generator at `templates/{generator}/README.md` in that module's resources, in the GEN-30 format: the `Template contract version: 1` line, a `## Templates` table listing every built-in `*.mustache` file with its output path, and a `## Context variables` table with one row per tag name.
   - The README is plain Markdown (no `.mustache` suffix), so `Templates` never renders it.
@@ -51,17 +51,25 @@ class TypescriptSdkTemplateReadmeTest {
   @Test void everyTagUsedInABuiltInTemplateIsDocumented() {
     var readme = TemplateReadme.parse(load(GENERATOR + "/README.md"));
     var used = new TreeSet<String>();
-    for (String template : builtInTemplateNames(GENERATOR)) {   // every *.mustache under templates/{GENERATOR}/
+    for (String template : TemplateReadme.templateNames(GENERATOR)) {   // every *.mustache under templates/{GENERATOR}/ (GEN-30)
       used.addAll(TemplateReadme.tagNames(load(GENERATOR + "/" + template + ".mustache")));
     }
     assertThat(used).isNotEmpty();
     assertThat(readme.documentedVariables()).containsAll(used);
   }
   @Test void everyBuiltInTemplateIsListed() {
-    // each template file name (without .mustache) appears in the ## Templates table as `name`
+    // each name from TemplateReadme.templateNames(GENERATOR) appears in the ## Templates table as `name`
+    // (the table is the lines under "## Templates" up to the next "## "; the first cell is the name in backticks).
+    // Docs lists examples/curl, examples/java, examples/python, examples/typescript, index.md and tag.md.
+  }
+  @Test void readmeIsNotRenderedAsATemplate() {
+    // Templates.forGenerator(GENERATOR).render("README", Map.of()) throws IllegalArgumentException ("Template not found")
+    // (README.md has no .mustache suffix; README.md.mustache is a different template for the generated SDK README)
   }
 }
 ```
+
+`load(path)` is a private three-line helper reading `templates/` + path from the classpath as UTF-8 (fails with the path in the message when absent).
 
 - [ ] **Step 2: Run it — expect FAIL**
 
@@ -72,6 +80,8 @@ class TypescriptSdkTemplateReadmeTest {
   - Document every tag name from those templates in `## Context variables`, using the rules in GEN-30. For a loop-local name, say which section it belongs to.
   - Read the generator's view class (for example `TsClientView`, `PyClientView`, `JavaClientView`) for real types and descriptions. Do not guess.
   - Write `Template contract version: 1` as the README's contract line.
+  - Variables the templates list from the generator's views are not in the model's names: read the template, not the spec. The workflows templates switch delimiters to `<% %>`; document `name` and `workDir` only, never `secrets.*`.
+  - The README's own path is `templates/{generator}/README.md`. The CLI, MCP, TypeScript, Python and Java generators also have `README.md.mustache` (the README of the generated package); the two files do not collide.
 
 - [ ] **Step 4: Run it — expect PASS**
 

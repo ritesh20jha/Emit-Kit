@@ -19,9 +19,9 @@
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/projects/ProjectSettingsController.java` (flag checked for the project's org, see Interfaces)
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/projects/ProjectSettingsRequest.java`
 - Modify: `backend/domain/src/main/java/dev/emitkit/domain/Project.java` (field `prPreviews`, getter, setter)
-- Modify: `backend/api-app/src/main/java/dev/emitkit/api/projects/ProjectDetail.java` (adds `prPreviews`)
+- Modify: `backend/api-app/src/main/java/dev/emitkit/api/projects/ProjectDetail.java` (adds `prPreviews`; NTF-03 and SRC-10 also add components to this record, so rebase carefully)
 - Modify: `backend/api-app/src/main/java/dev/emitkit/api/projects/ProjectController.java` (fills `prPreviews` in the static `toDetail`; make it package-private so `ProjectSettingsController` reuses it)
-- Modify: `backend/api-app/src/main/java/dev/emitkit/api/webhooks/WebhookOutcome.java` (adds `runIds`, unless SRC-05 already did)
+- Modify: `backend/api-app/src/main/java/dev/emitkit/api/webhooks/WebhookOutcome.java` (adds `runIds` and `queued(List<String>)`, unless SRC-05 already did)
 - Modify: `backend/api-app/src/main/java/dev/emitkit/api/webhooks/WebhookDispatcher.java` (routes `pull_request` by action)
 - Modify: `backend/api-app/src/main/java/dev/emitkit/api/runs/RunService.java` (new `createPreview`, built on SRC-03's `create`)
 - Modify: `backend/domain/src/main/java/dev/emitkit/domain/GenerationRunRepository.java` (`findSupersedable`)
@@ -50,7 +50,7 @@
     - `ignored("pr-previews-off")`: the project setting is `OFF`, or the flag is off for the org.
     - `ignored("repo")`: the delivery's repository is the output repo, not the project's source repo.
     - `ignored("no-spec-changed")`: no changed file matches a REPO_FILE source path.
-    - `queued` with the run ids: one run per matching source, oldest source first. Shape shared with SRC-05's push fan-out (whichever merges first adds it): `WebhookOutcome` gains `@Nullable List<String> runIds` and `static WebhookOutcome queued(List<String> runIds)`, which sets `runIds` and also `runId = runIds.getFirst()` for v1 readers. JSON: `{"status":"queued","runId":"01A…","runIds":["01A…","01B…"]}`. The single-id `queued(String)` keeps `runIds` null (omitted by `NON_NULL`).
+    - `queued` with the run ids: one run per matching source, oldest source first. Shape shared with SRC-05's push fan-out (whichever merges first adds it; the second keeps it as is): `WebhookOutcome(String status, @Nullable String reason, @Nullable String runId, @Nullable List<String> runIds)` and `static WebhookOutcome queued(List<String> runIds)`, which sets `runIds` and `runId = runIds.getFirst()` for v1 readers. The existing `queued(String runId)` builds a one-element list. JSON: `{"status":"queued","runId":"01A…","runIds":["01A…","01B…"]}`.
   - `RunService.createPreview(SpecSource source, String headSha, int prNumber)`: `@Transactional`. In one transaction: takes `pg_advisory_xact_lock(hashtext(projectId || '#' || prNumber || '#' || sourceId))` (a native query on `GenerationRunRepository`), so two quick `synchronize` deliveries cannot both leave a queued run; cancels each `findSupersedable` run (an `AppException` with `CONFLICT`, meaning it just finished, is ignored); then calls `create(source, PR_PREVIEW, true, null, null)` and sets `sourceRef = headSha` and `previewPrNumber = prNumber` on the returned managed entity. The fields are flushed with the insert's transaction, and the job is published only after commit, so the worker never sees a preview run without them. `dryRun` is always `true`.
   - `GenerationRunRepository.findSupersedable(String projectId, int prNumber, String specSourceId)`: `List<GenerationRun>` where `trigger = PR_PREVIEW`, `preview_pr_number` and `spec_source_id` match, and `status IN ('QUEUED','RUNNING','AWAITING_APPROVAL')`.
   - Changed-file match: a REPO_FILE source matches when some `PullRequestFile` has `path.equals(stripLeadingSlash(source.getSpecPath()))` and `status` is not `removed` (a removed spec cannot be fetched at the head SHA). URL sources never match.
@@ -101,6 +101,7 @@
 @Test void supersede_doesNotTouchOtherPrsOrSources() { }
 @Test void supersede_runningPreview_getsCancelRequested() { }
 @Test void twoSourcesChanged_queuedListsBothRunIds() { }      // response {"status":"queued","runId":A,"runIds":[A,B]}
+@Test void twoQuickSynchronizes_leaveOneQueuedRun() { }       // two deliveries for the same PR and source, different head shas, posted concurrently: one non-cancelled run
 @Test void removedSpecFile_ignored() { }                       // status "removed" -> ignored("no-spec-changed")
 @Test void urlSource_neverMatches() { }
 @Test void flagAllowlistedOrg_createsPreview() { }
@@ -124,7 +125,7 @@
 
 - [ ] **Step 3: Implement**
   - `WebhookDispatcher`: `case "pull_request" -> pullRequest(project, event)`. `pullRequest` reads `payload.action`; for `opened|synchronize|reopened` it calls `previews.handle(project, event)`; otherwise it calls `mergeTag.handle(project, event)` unchanged.
-  - `PrPreviewHandler.handle(project, event)`, in this order: flag check for the project's org, then `project.getPrPreviews() == ON`, then repo check (the delivery `repository.full_name` equals `project.getRepoFullName()`), then fork check (`head.repo.full_name` equals `base.repo.full_name` and is not null), then `vcs.listPullRequestFiles(repo, prNumber)`, then REPO_FILE sources whose `specPath` is in the changed files. For each: `runs.createPreview(source, headSha, prNumber)`. Return `queued(runIds)`, or `ignored("no-spec-changed")`. The file list comes from `vcsProvider.forProject(project.getCreatedBy())`.
+  - `PrPreviewHandler.handle(project, event)`, in this order: flag check for the project's org, then `project.getPrPreviews() == ON`, then repo check (the delivery `repository.full_name` equals `project.getRepoFullName()`), then fork check (`head.repo.full_name` equals `base.repo.full_name` and is not null), then `vcs.listPullRequestFiles(repo, prNumber)`, then REPO_FILE sources whose `specPath` is in the changed files. For each: `runs.createPreview(source, headSha, prNumber)` (each source is its own transaction; if a later source fails and GitHub redelivers, the earlier run is superseded by the new one, so no single transaction is needed). Add `PrPreviewHandler` to `WebhookDispatcher`'s constructor. Return `queued(runIds)`, or `ignored("no-spec-changed")`. The file list comes from `vcsProvider.forProject(project.getCreatedBy())`.
   - `RunService.createPreview` as in **Produces**. Do not refactor `create` (SCH-02 and SRC-05 also touch `RunService`; keep the diff to the new method).
   - `GenerationRunRepository.findSupersedable`: a Spring Data derived query or `@Query`, whichever matches the file's existing style.
 
@@ -155,5 +156,6 @@
 
 - [ ] All tasks above are committed on `ticket/prv-01`.
 - [ ] CI is green, including `scripts/pr-size.sh` (≤ 1000 counted lines) and the v1 suite.
+- [ ] `forkPr_ignored` passes (README review focus 5).
 - [ ] The feature is off by default behind `PR_PREVIEWS` and on when the flag is on (the setting, the endpoint and the webhook path all check it).
 - [ ] PR description lists what this ticket **Produces** so dependent tickets can start.

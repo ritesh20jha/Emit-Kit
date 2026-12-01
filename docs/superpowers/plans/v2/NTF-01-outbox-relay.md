@@ -18,6 +18,7 @@
 
 - Create: `backend/common/src/main/java/dev/emitkit/common/events/DomainEvent.java` (sealed interface), `RunFinished.java`, `ApprovalRequested.java`, `PrOpened.java`, `ReleaseTagged.java`, `PublishFinished.java`, `InviteCreated.java`, `TestNotification.java`, `DomainEventCodec.java`
 - Create: `backend/common/src/main/java/dev/emitkit/common/events/package-info.java`
+- Modify: `backend/common/build.gradle.kts` (`api(libs.jspecify)`: `common` has no jspecify dependency today, and `DomainEvent.projectId()` and NTF-04's `NotificationDeliveryJob` use `org.jspecify.annotations.Nullable`, the annotation the rest of the backend uses; the catalog entry `jspecify` exists)
 - Modify: `backend/common/src/main/java/dev/emitkit/common/messaging/Queues.java` (add `EVENTS_EXCHANGE`)
 - Create: `backend/domain/src/main/resources/db/migration/V14__outbox.sql`
 - Create: `backend/domain/src/main/java/dev/emitkit/domain/OutboxEvent.java`, `OutboxEventRepository.java`, `DomainEventPublisher.java`
@@ -166,7 +167,7 @@ It runs only inside an existing transaction. Without one it throws `IllegalTrans
 
 - [ ] **Step 2: Run it — expect FAIL**
 
-  Run (from `backend/`): `./gradlew :common:test --tests 'DomainEventCodecTest'`
+  Run (from `backend/`): `./gradlew :common:test --tests '*DomainEventCodecTest'`
 
 - [ ] **Step 3: Implement**
 
@@ -182,7 +183,7 @@ It runs only inside an existing transaction. Without one it throws `IllegalTrans
 
 - [ ] **Step 4: Run it — expect PASS**
 
-  Run: `./gradlew :common:test --tests 'DomainEventCodecTest'`
+  Run: `./gradlew :common:test --tests '*DomainEventCodecTest'`
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(common): domain event types and JSON envelope"`
 
@@ -207,7 +208,7 @@ It runs only inside an existing transaction. Without one it throws `IllegalTrans
 
 - [ ] **Step 2: Run it — expect FAIL**
 
-  Run: `./gradlew :domain:test --tests 'DomainEventPublisherIT'`
+  Run: `./gradlew :domain:test --tests '*DomainEventPublisherIT'`
 
 - [ ] **Step 3: Implement**
 
@@ -228,7 +229,7 @@ It runs only inside an existing transaction. Without one it throws `IllegalTrans
 
 - [ ] **Step 4: Run it — expect PASS**
 
-  Run: `./gradlew :domain:test --tests 'DomainEventPublisherIT'`
+  Run: `./gradlew :domain:test --tests '*DomainEventPublisherIT'`
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(domain): outbox table and transactional event publisher"`
 
@@ -257,7 +258,7 @@ It runs only inside an existing transaction. Without one it throws `IllegalTrans
 
 - [ ] **Step 2: Run it — expect FAIL**
 
-  Run: `./gradlew :api-app:test --tests 'OutboxRelayIT'`
+  Run: `./gradlew :api-app:test --tests '*OutboxRelayIT'`
 
 - [ ] **Step 3: Implement**
 
@@ -303,7 +304,7 @@ It runs only inside an existing transaction. Without one it throws `IllegalTrans
 
 - [ ] **Step 4: Run it — expect PASS**
 
-  Run: `./gradlew :api-app:test --tests 'OutboxRelayIT' :worker-app:test --tests 'RabbitTopologyIT'`
+  Run: `./gradlew :api-app:test --tests '*OutboxRelayIT' :worker-app:test --tests '*RabbitTopologyIT'`
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(api): relay outbox events to emitkit.events with confirms"`
 

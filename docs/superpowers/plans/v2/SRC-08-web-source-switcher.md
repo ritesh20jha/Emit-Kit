@@ -20,12 +20,13 @@
   - `frontend/src/features/spec-sources/api.ts`: `specSourcesQuery(projectId)` for `GET /projects/{id}/spec-sources`
   - `frontend/src/features/spec-sources/index.ts`
   - `frontend/src/features/spec-sources/source-switcher.test.tsx`
-  - `frontend/src/test/msw/handlers/spec-sources.ts`
+  - `frontend/src/test/msw/handlers/spec-sources.ts` (create; if SRC-09 landed first and already has it, extend it: the GET list handler is the one both tickets need)
 - Modify:
   - `frontend/src/features/project-overview/ProjectLayout.tsx`: mount the switcher in the header; pass `search` to the tab links
   - `frontend/src/ui/RouteTabs.tsx`: accept an optional `search` per tab (add it if missing; no change when it is already there)
   - `frontend/src/routes/_app/projects/$id/editor.tsx`, `diff.tsx`, `runs.tsx`, `versions.tsx`: `validateSearch` with `sourceSearchSchema`; read the slug with `selectedSourceSlug`
-  - `frontend/src/features/spec-editor/api.ts`, `SpecEditor.tsx`: `specQuery(projectId, specSource)`; read-only mode and the "fetched from" note for URL sources
+  - `frontend/src/features/spec-editor/api.ts`, `SpecEditor.tsx`: every call that reads or writes the spec takes the source id: `specQuery(projectId, specSourceId?)`, `currentSpecQuery(projectId, sha, specSourceId?)` (the conflict reload), `useSaveSpec(projectId, specSourceId?)` (PUT `?specSource=`; without it a save on a second source would overwrite the default spec) and the editor's own `useStartRun(projectId, specSourceId?)` (body `specSourceId`); read-only mode and the "fetched from" note for URL sources
+  - `frontend/src/features/runs/api.ts` (`useStartRun(projectId, specSourceId?)`, `runsQuery` takes `specSource`), `TriggerButtons.tsx` (passes the selected source id)
   - `frontend/src/features/spec-diff/api.ts` and `SpecDiffPage.tsx`: pass `specSource`
   - `frontend/src/features/runs/api.ts` and `RunsPage.tsx`: pass `specSource`
   - `frontend/src/features/versions/api.ts` and `VersionsList.tsx`: pass `specSource`
@@ -37,16 +38,20 @@
 
 - **Consumes** (backend, from the generated client `frontend/src/lib/api/generated/schema.d.ts`):
   - `GET /api/v1/projects/{id}/spec-sources` → `SpecSourceResponse[]`, each with `id`, `name`, `slug`, `kind` (`REPO_FILE | URL`), `specPath?`, `url?`, `packageSuffix?`, `urlAuthHeaderSet`, `lastFetch { status, at, runId }?`.
-  - Query `specSource={sid}` (the source **id**, per SRC-03 and v2 §9) on the existing spec, diff, runs and versions endpoints. The URL carries the **slug**. The client maps slug → id with the list from `specSourcesQuery`, and sends no `specSource` while the list is loading (the backend then uses the `default` source).
+  - Query `specSource={sid}` (the source **id**, per SRC-03 and v2 §9) on the existing spec (GET and PUT), snapshots, diff, runs and versions endpoints, and `specSourceId` in the start-run body. The URL carries the **slug**. The client maps slug → id with the list from `specSourcesQuery`. Rules: slug `default`, or `MULTI_SPEC` off → no `specSource` param at all (v1 requests, byte for byte); any other slug while the list is still loading → the dependent queries and the Save and Run buttons stay **disabled** (never fall back to the default source, or the editor would show and save the wrong file); a slug the loaded list does not contain → fall back to `default` and replace the URL.
   - Permission: `PROJECT_VIEW` from the existing `usePermission`.
-  - Feature: `useFeature("MULTI_SPEC")` from FLAG-01 (`frontend/src/lib/features/`).
+  - Feature: `useFeature("MULTI_SPEC", project.orgId)` from FLAG-01 (`frontend/src/lib/features/`); the project's `orgId` comes from `projectQuery` in `ProjectLayout`. The list endpoint is ungated and returns only the default source when the flag is off, so fetching it is safe, but the switcher and the `specSource` params are driven by the flag, not by the list: flag off means no switcher and no param, whatever the list holds.
 - **Produces:**
   - `sourceSearchSchema`: `z.object({ source: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/).optional() })`. Route `validateSearch` uses it. A missing or invalid value means `default`.
   - `selectedSourceSlug(search: { source?: string }): string` returns `search.source ?? "default"`.
   - `withSource(to: string, slug: string)` returns `{ to, search: { source: slug } }`, and `source` is omitted when the slug is `default` so v1 URLs stay clean.
   - `<SourceSwitcher projectId={string} value={string} onChange={(slug: string) => void} />`. It is rendered only when `sources.length > 1` and `MULTI_SPEC` is on.
-  - Query keys: `qk.projects.spec(projectId, slug)`, `qk.projects.specSources(projectId)`, `qk.runs.list(projectId, slug)`, `qk.versions.list(projectId, slug)`.
-  - `specQuery(projectId, specSource)` (SpecEditor, SRC-08 owns this signature change).
+  - Query keys, all additive so that every existing prefix invalidation keeps working (`qk.projects.spec(id)` invalidates the spec, `currentSpec`, `snapshots` and `specDiff` of every source; `qk.runs.list(id)` and `qk.versions(id)` likewise). The source goes in as a trailing **object**, never a bare string, so a slug such as `current` or `snapshots` cannot collide with the existing literal segments:
+    - `qk.projects.spec(id, slug?)` → `["projects", id, "spec"]` or `["projects", id, "spec", { source: slug }]`; `snapshots(id, slug?)`, `specDiff(id, from, to, slug?)` and `currentSpec(id, sha, slug?)` append `{ source: slug }` last the same way.
+    - `qk.runs.list(projectId, { ...filters, specSource: slug })` (no signature change: the slug goes into the existing `filters` object).
+    - `qk.versions(projectId, slug?)` → `["projects", projectId, "versions"]` or `[..., { source: slug }]`.
+    - `qk.projects.specSources(projectId)` → `["projects", projectId, "spec-sources"]` (new; SRC-09 uses the same key, so whichever ticket lands first adds it, identically).
+  - `specQuery(projectId, specSourceId?)` (SpecEditor; SRC-08 owns this signature change). SCH-03 reuses `selectedSourceSlug` and `specSourcesQuery`.
   - Editor for a URL source: read-only CodeMirror, banner text `This spec is fetched from {url}`, and a Run button that starts a run for that source.
 
 ## Tasks
@@ -58,7 +63,9 @@
 ```tsx
 // source-switcher.test.tsx
 test("switcher is hidden when the project has one source", async () => { });
-test("switcher is hidden when MULTI_SPEC is off", async () => { });
+test("switcher is hidden when MULTI_SPEC is off, even if the list had more than one source", async () => { });
+test("a non-default slug in the URL keeps spec queries and Save disabled until the sources list has loaded", async () => { });
+test("with MULTI_SPEC off every spec, runs and versions request is byte for byte the v1 request (no specSource param)", async () => { });
 test("selecting a source writes ?source=slug and keeps the other params", async () => { });
 test("default source is written without ?source", async () => { });
 test("unknown slug in the URL falls back to default", async () => { });
@@ -90,6 +97,8 @@ test("URL source opens read-only with the fetched-from note", async () => { });
 test("URL source shows a Run button and no save button", async () => { });
 test("REPO_FILE source keeps the editor writable", async () => { });
 test("editor requests the spec for the selected source", async () => { /* MSW asserts specSource=<id> on the request */ });
+test("saving on a second source PUTs with specSource=<id>", async () => { });
+test("Run on a URL source posts specSourceId", async () => { });
 
 // spec-diff/diff.test.tsx (new case)
 test("diff requests use the selected source", async () => { });

@@ -16,7 +16,7 @@
 
 - Create: `backend/worker-app/src/main/java/dev/emitkit/worker/steps/OutputLayout.java`
 - Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/pipeline/RunContext.java` (add `SpecSource source`)
-- Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/pipeline/PipelineRunner.java` (load the source, pass it to `RunContext`)
+- Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/pipeline/PipelineRunner.java` (new `SpecSourceRepository` argument on **both** constructors; load the source, pass it to `RunContext`)
 - Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/steps/FetchSpecStep.java` (path from the source; URL sources fail until SRC-07)
 - Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/steps/ParseSpecStep.java` (snapshot lookup and save per source)
 - Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/steps/DiffSpecStep.java` (last successful run of the source)
@@ -24,7 +24,7 @@
 - Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/steps/RunGeneratorsStep.java` (`GeneratorContext` output dir, package names with suffix)
 - Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/steps/SyntaxCheckStep.java` (`languagesOf` uses the layout's output dir)
 - Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/steps/FinalizeStep.java` (version exists-check and insert per source)
-- Modify: the five test helpers that build `RunContext` (`WRK04LintDiffVersionTest`, `WRK05BreakingGateTest`, `WRK07SyntaxCheckTest`, `WRK09CommitOutputTest`, `WRK10FinalizeTest`) to pass a source
+- Modify: the tests that call the changed constructors. `new RunContext(` in `WRK04LintDiffVersionTest`, `WRK05BreakingGateTest`, `WRK07SyntaxCheckTest`, `WRK09CommitOutputTest`, `WRK10FinalizeTest` (pass a source). `new PipelineRunner(` in `WRK01PipelineRunnerTest`, `WRK03FetchParseTest`, `WRK05BreakingGateTest`, `messaging/WRK11RetryCancelIT` (pass a `SpecSourceRepository` stub that returns the project's default source)
 - Test: `backend/worker-app/src/test/java/dev/emitkit/worker/steps/OutputLayoutTest.java`
 - Test: `backend/worker-app/src/test/java/dev/emitkit/worker/steps/SRC04PerSourcePipelineIT.java`
 
@@ -69,7 +69,7 @@
 - [ ] **Step 3: Implement**
   - `OutputLayout` with the method above.
   - `RunContext`: add the constructor argument and `source()`.
-  - `PipelineRunner` (line ~167): load `specSources.findById(run.getSpecSourceId())`. If it is absent, fail the run with `ErrorCode.SPEC_NOT_FOUND` and "spec source missing". Pass the source to `RunContext`.
+  - `PipelineRunner.run` (where it loads `project` and `config`, before the try block): load `specSources.findById(run.getSpecSourceId())`. A run whose `getSpecSourceId()` is null (in-memory v1 test fixtures; a real row always has it from the V11 trigger) falls back to `specSources.findDefault(run.getProjectId())`. If no source is found, fail the run through the same `markFailed` path with `ErrorCode.SPEC_NOT_FOUND` and "spec source missing". Pass the source to `RunContext`. Add the `SpecSourceRepository` parameter to both `PipelineRunner` constructors (other tickets, e.g. ANL-01, also touch them: keep the new parameter next to `configs`).
   - Update the five test helpers to pass a source. Use the default source built the same way as in `OutputLayoutTest`.
 
 - [ ] **Step 4: Run it — expect PASS**: `cd backend && ./gradlew :worker-app:test --tests '*OutputLayoutTest' --tests '*WRK*'` — the v1 worker tests must still pass with the constructor change.
@@ -78,7 +78,7 @@
 
 ### Task 2: Fetch, parse and diff per source
 
-- [ ] **Step 1: Write the failing test** (`SRC04PerSourcePipelineIT`, extends the worker test base used by `WRK12PipelineE2EIT`)
+- [ ] **Step 1: Write the failing test** (`SRC04PerSourcePipelineIT`: no shared base class exists, so copy the `@SpringBootTest(classes = WorkerApplication.class ...)` header, properties and fixtures of `WRK12PipelineE2EIT`)
 
 ```java
 @Test void fetchSpec_readsSourcesOwnPath() {

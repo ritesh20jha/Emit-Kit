@@ -18,11 +18,9 @@
 - Create: `backend/domain/src/main/java/dev/emitkit/domain/AuditEvent.java`, `AuditActorType.java`, `AuditEventRepository.java`
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/audit/Audited.java`, `AuditAspect.java`, `AuditRecorder.java`, `AuditActorContext.java`, `AuditScopes.java`, `AuditMetadata.java`, `AuditConfig.java`
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/jobs/AuditRetentionJob.java`
-- Modify: `backend/api-app/build.gradle.kts` (add the Spring AOP starter; `@Aspect` needs AspectJ weaver on the classpath, and it is not there today)
-- Modify: `backend/gradle/libs.versions.toml` (alias for the AOP starter, version from the Boot 4.1.2 BOM; check the BOM for the exact artifact name, `spring-boot-starter-aop` or `spring-boot-starter-aspectj`)
-- Modify: `backend/build-logic/src/main/kotlin/emitkit.java-conventions.gradle.kts` (add `options.compilerArgs.add("-parameters")`, so SpEL can refer to method parameters by name)
-- Modify: `backend/api-app/src/main/resources/application.yml` (`spring.flyway.placeholders.audit_app_role: ${SPRING_DATASOURCE_USERNAME:emitkit}`)
-- Modify: `backend/api-app/src/main/java/dev/emitkit/api/webhooks/GitHubWebhookController.java` (open an audit actor of type `WEBHOOK` around the `@PostMapping("/webhooks/github")` handler)
+- Modify: `backend/api-app/build.gradle.kts` (add the Spring AOP starter; `@Aspect` needs the AspectJ weaver on the classpath, and it is not there today)
+- Modify: `backend/gradle/libs.versions.toml` (alias for the AOP starter, version from the Boot 4.1.2 BOM; check the BOM for the exact artifact name: Boot 4 calls it `spring-boot-starter-aspectj`, Boot 3 called it `spring-boot-starter-aop`)
+- Modify: `backend/api-app/src/main/java/dev/emitkit/api/webhooks/GitHubWebhookController.java` (open an audit actor of type `WEBHOOK` around the `dispatcher.handle(project, event)` call in its private `dispatch` method, so only verified deliveries are attributed)
 - Test: `backend/domain/src/test/java/dev/emitkit/domain/AUD01AuditEventsIT.java` (extends `PostgresIT`)
 - Test: `backend/api-app/src/test/java/dev/emitkit/api/audit/AUD01AuditAspectIT.java`
 - Test: `backend/api-app/src/test/java/dev/emitkit/api/audit/AuditMetadataTest.java`
@@ -37,7 +35,7 @@
 ```sql
 CREATE TABLE audit_events (
     id          varchar(26)  PRIMARY KEY,
-    org_id      varchar(26)  REFERENCES organizations (id),   -- NULL = platform scope (HLT-03)
+    org_id      varchar(26),   -- NULL = platform scope (HLT-03). No FK, see the note below.
     actor_type  varchar(16)  NOT NULL CONSTRAINT audit_events_actor_type_check
                     CHECK (actor_type IN ('USER', 'TOKEN', 'SYSTEM', 'WEBHOOK')),
     actor_id    varchar(255),
@@ -51,24 +49,42 @@ CREATE TABLE audit_events (
 );
 CREATE INDEX audit_events_org_created_idx ON audit_events (org_id, created_at DESC);
 
--- Rows cannot be changed or deleted by the app role. ${audit_app_role} is a Flyway placeholder.
-REVOKE UPDATE, DELETE, TRUNCATE ON audit_events FROM ${audit_app_role};
-GRANT SELECT, INSERT ON audit_events TO ${audit_app_role};
+-- Append-only guard. It holds for every role, the table owner included, so it protects the
+-- table today, when the app connects as the owner (see "Limitation" below).
+CREATE FUNCTION audit_events_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  -- Only audit_events_purge() sets this flag, and only for the rest of its own transaction.
+  IF TG_OP = 'DELETE' AND current_setting('emitkit.audit_purge', true) = 'on' THEN
+    RETURN OLD;
+  END IF;
+  RAISE EXCEPTION 'audit_events is append-only (% refused)', TG_OP USING ERRCODE = '42501';
+END $$;
+CREATE TRIGGER audit_events_no_update_delete BEFORE UPDATE OR DELETE ON audit_events
+    FOR EACH ROW EXECUTE FUNCTION audit_events_guard();
+CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON audit_events
+    FOR EACH STATEMENT EXECUTE FUNCTION audit_events_guard();
 
--- Retention runs through this function. It is owned by the migration role, so it can delete
--- although the app role cannot. The app role gets EXECUTE only.
-CREATE FUNCTION audit_events_purge(cutoff timestamptz) RETURNS bigint
-    LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$
-  WITH deleted AS (DELETE FROM audit_events WHERE created_at < cutoff RETURNING 1)
-  SELECT count(*) FROM deleted
-$$;
-REVOKE ALL ON FUNCTION audit_events_purge(timestamptz) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION audit_events_purge(timestamptz) TO ${audit_app_role};
+-- Retention goes through this function. It takes no cutoff, so a caller cannot purge recent rows.
+CREATE FUNCTION audit_events_purge() RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path = public AS $$
+DECLARE purged bigint;
+BEGIN
+  PERFORM set_config('emitkit.audit_purge', 'on', true);          -- true = this transaction only
+  WITH deleted AS (DELETE FROM audit_events WHERE created_at < now() - interval '365 days' RETURNING 1)
+  SELECT count(*) INTO purged FROM deleted;
+  PERFORM set_config('emitkit.audit_purge', 'off', true);
+  RETURN purged;
+END $$;
+REVOKE ALL ON FUNCTION audit_events_purge() FROM PUBLIC;
 ```
+
+  **No foreign key on `org_id`** (v2 §4.3 lists one; this is a deliberate deviation). An audit row must outlive its org, and the append-only trigger would block a cascade anyway. The v1 integration tests also run `organizations.deleteAll()` between tests on a shared database: with an FK, the first audit row (written by AUD-02) would make those 20 v1 test classes fail.
+
+  **Limitation (state it in the PR description).** v2 §4.3 asks that the DB role has no UPDATE/DELETE on the table. That cannot hold yet: `deploy/compose/docker-compose.prod.yml` connects api-app and worker-app as `POSTGRES_USER`, which also owns the tables (and Flyway runs as the same user), and a `REVOKE` aimed at the owner would also break the purge function, which is owned by the same role. This ticket therefore enforces append-only with the triggers above. They stop UPDATE, DELETE and TRUNCATE from any code path, including a bug in the app; they do not stop a connection that is allowed to run DDL (it could drop the trigger). Full enforcement is a **follow-up ops ticket**: a separate non-owner `emitkit_app` role for api-app and worker-app (owner role kept for Flyway via `spring.flyway.user`), `ALTER DEFAULT PRIVILEGES` to give it table rights, `REVOKE UPDATE, DELETE, TRUNCATE ON audit_events FROM emitkit_app` and `GRANT EXECUTE ON FUNCTION audit_events_purge() TO emitkit_app`. The function is already `SECURITY DEFINER` so that follow-up needs no code change.
 
 - **Produces (domain, `dev.emitkit.domain`):**
   - `public enum AuditActorType { USER, TOKEN, SYSTEM, WEBHOOK }`, stored by name.
-  - `@Entity @Table(name = "audit_events") public class AuditEvent extends BaseEntity`, public constructor `AuditEvent(String id, @Nullable String orgId, AuditActorType actorType, @Nullable String actorId, String action, @Nullable String targetType, @Nullable String targetId, Map<String, Object> metadata, @Nullable String ip, @Nullable String userAgent, Instant createdAt)`. `metadata` is `@JdbcTypeCode(SqlTypes.JSON)`. `createdAt` is set by the caller, not by a DB default. Getters for every field.
+  - `@Entity @Table(name = "audit_events") public class AuditEvent extends BaseEntity`, public constructor `AuditEvent(String id, @Nullable String orgId, AuditActorType actorType, @Nullable String actorId, String action, @Nullable String targetType, @Nullable String targetId, Map<String, Object> metadata, @Nullable String ip, @Nullable String userAgent, Instant createdAt)`. `metadata` is `@JdbcTypeCode(SqlTypes.JSON)`. `createdAt` is set by the caller, not by a DB default, and truncated to microseconds (as `SdkVersion` does) so keyset pagination in AUD-03 compares equal values. Every column is `updatable = false`. Getters for every field.
   - `public interface AuditEventRepository extends JpaRepository<AuditEvent, String> {}`. AUD-03 adds its queries.
 
 - **Produces (api-app, `dev.emitkit.api.audit`):**
@@ -104,11 +120,15 @@ public void record(@Nullable String orgId, String action, @Nullable String targe
 ```java
 public final class AuditActorContext {
   /** Sets the actor for this thread until the returned handle is closed. Closing restores the previous actor. */
-  public static AutoCloseable open(AuditActorType type, @Nullable String actorId);
+  public static Handle open(AuditActorType type, @Nullable String actorId);
+  /** Closing does not throw, so callers use plain try-with-resources. */
+  public interface Handle extends AutoCloseable { @Override void close(); }
 }
 ```
 
   TOK-02 calls `open(TOKEN, tokenId)` in its filter. The webhook controller calls `open(WEBHOOK, null)`. Retention and other jobs use the default, `SYSTEM`.
+
+- **Rule for audited methods:** an `@Audited` method must run in a transaction (annotate it `@Transactional`). If it does not, the business change commits first and the audit call then fails, which would leave an unaudited change behind. Programmatic code that is not a service method uses `AuditRecorder.record` inside its own `TransactionTemplate`, in the same transaction as the change.
 
 - **Produces (`AuditScopes`, bean name `auditScopes`):** `String orgOfProject(String projectId)` and `String orgOfRun(String runId)`. Each returns the org id, and throws `AppException(NOT_FOUND)` when the row is missing. Used from SpEL as `@auditScopes.orgOfRun(#runId)`.
 
@@ -117,9 +137,9 @@ public final class AuditActorContext {
   - `public static Map<String, Object> changed(List<String> fieldNames)`. Returns `{"changedFields": [...]}`.
   - `config.update` uses only these helpers. Its metadata never holds values.
 
-- **Produces (retention):** `AuditRetentionJob` in `dev.emitkit.api.jobs`. `@Scheduled(cron = "0 30 3 * * *", zone = "UTC")` and `@SchedulerLock(name = "audit-retention", lockAtMostFor = "PT30M")`. It runs `select audit_events_purge(:cutoff)` through `JdbcClient`, with `cutoff = now - 365 days`, and logs the count.
+- **Produces (retention):** `AuditRetentionJob` in `dev.emitkit.api.jobs`. `@Scheduled(cron = "0 30 3 * * *", zone = "UTC")` and `@SchedulerLock(name = "audit-retention", lockAtMostFor = "PT30M")`. It runs `select audit_events_purge()` through `JdbcClient` (the 365-day cutoff lives in the function) and logs the count.
 
-- **Produces (configuration):** `AuditConfig` is a `@Configuration` with `@EnableTransactionManagement(order = Ordered.LOWEST_PRECEDENCE - 1)`. The transaction advisor must run outside `AuditAspect`, so that the audit row joins the method's transaction and rolls back with it.
+- **Produces (configuration):** `AuditConfig` is a `@Configuration` with `@EnableTransactionManagement(proxyTargetClass = true, order = Ordered.LOWEST_PRECEDENCE - 1)` (`proxyTargetClass = true` keeps Boot's default: services are class-proxied; declaring the annotation makes Boot's own one back off). The transaction advisor must run outside `AuditAspect`, so that the audit row joins the method's transaction and rolls back with it.
 
 ## Tasks
 
@@ -130,26 +150,29 @@ public final class AuditActorContext {
 ```java
 // backend/domain/src/test/java/dev/emitkit/domain/AUD01AuditEventsIT.java
 @Test void insertWithNullOrg_storesPlatformRow() { }
+@Test void insertWithOrgIdOfNoOrganization_isAllowed() { }  // no FK: org_id "01NOSUCHORG..." inserts
 @Test void actorTypeOutsideEnum_rejectedByCheck() { }      // SQLSTATE 23514
-@Test void appRole_insertAndSelect_allowed() { }
-@Test void appRole_updateAndDelete_denied() { }            // SQLSTATE 42501
-@Test void purgeFunction_deletesRowsBeforeCutoffOnly() { }
-@Test void purgeFunction_callableByAppRole() { }
+@Test void update_refusedEvenForTableOwner() { }           // UPDATE audit_events SET action='x': SQLSTATE 42501, row unchanged
+@Test void delete_refusedEvenForTableOwner() { }           // DELETE ...: SQLSTATE 42501
+@Test void truncate_refusedEvenForTableOwner() { }         // TRUNCATE audit_events: SQLSTATE 42501
+@Test void purge_deletesRowsOlderThan365DaysOnly() { }     // rows at now-366d and now-364d: select audit_events_purge() returns 1, the 364d row stays
+@Test void purge_flagResetAfterCall_deleteRefusedAgain() { } // same transaction: purge, then DELETE -> 42501
+@Test void entityRoundTrip_metadataJsonAndMicrosecondCreatedAt() { }
 ```
 
-  Bodies: the app role is `audit_test_app`, a login role that exists before Flyway runs (create it in a `FlywayConfigurationCustomizer` or a container init script). Set `spring.flyway.placeholders.audit_app_role=audit_test_app` for this test. Without that, the REVOKE tests would run against the superuser and pass for the wrong reason.
+  Tests run as the container's owner role, which is the production situation, so they prove the trigger and not a privilege. The `@DataJpaTest` transaction rolls each test back; a refused statement aborts the transaction, so run each refused statement in its own test (as listed).
 
 - [ ] **Step 2: Run it — expect FAIL**
 
   Run: `cd backend && ./gradlew :domain:test --tests '*AUD01AuditEventsIT'`
 
 - [ ] **Step 3: Implement**
-  - Write `V12__audit_events.sql` exactly as in Interfaces.
+  - Write `V12__audit_events.sql` exactly as in Interfaces (table, index, guard triggers, purge function; no `REVOKE`/`GRANT` on the table and no Flyway placeholder, because `PostgresIT` tests and `WRK12WiringIT` run the migration without api-app's `application.yml`).
   - Write `AuditActorType`, `AuditEvent` (extends `BaseEntity`, `@JdbcTypeCode(SqlTypes.JSON)` on `metadata`, `@Enumerated(EnumType.STRING)` on `actorType`) and `AuditEventRepository`.
 
 - [ ] **Step 4: Run it — expect PASS**
 
-- [ ] **Step 5: Commit**: `git commit -m "feat(domain): V12 audit_events table, entity and app-role grants"`
+- [ ] **Step 5: Commit**: `git commit -m "feat(domain): V12 audit_events table with append-only guard, entity"`
 
 ### Task 2: @Audited aspect, recorder and actor context
 
@@ -166,7 +189,7 @@ public final class AuditActorContext {
 @Test void noAuthenticatedUser_actorIsSystemWithNullId() { }
 @Test void sessionUser_actorIsUserWithUserId() { }
 @Test void openActorContext_overridesSession() { }          // open(TOKEN, "tok1") -> actor_type TOKEN, actor_id "tok1"
-@Test void webhookRequest_actorIsWebhook() { }              // POST /webhooks/github with a valid signature
+@Test void webhookRequest_actorIsWebhook() { }              // POST /webhooks/github (valid signature, as HOOK01WebhookIT signs it) with `WebhookDispatcher` replaced by a @MockitoBean whose handle(...) calls the test audited service: row has actor_type WEBHOOK, actor_id NULL
 @Test void auditRow_visibleOnlyAfterCommit() { }
 ```
 
@@ -175,11 +198,10 @@ public final class AuditActorContext {
   Run: `cd backend && ./gradlew :api-app:test --tests '*AUD01AuditAspectIT'`
 
 - [ ] **Step 3: Implement**
-  - Add the AOP starter to `api-app/build.gradle.kts` and the catalog, and add `-parameters` to the Java conventions.
+  - Add the AOP starter to `api-app/build.gradle.kts` and the catalog. SpEL needs parameter names: the Spring Boot Gradle plugin (applied by `emitkit.spring-app`) already compiles with `-parameters`; `auditedMethod_writesOneRowWithActorTargetAndOrg` uses `#projectId` by name, so a missing flag fails that test.
   - Write `Audited`, `AuditAspect` (after-returning, SpEL via `MethodBasedEvaluationContext` with a `BeanFactoryResolver`, so `@auditScopes` resolves), `AuditRecorder` (MANDATORY, actor and request resolution as in Interfaces), `AuditActorContext` (a `ThreadLocal` stack of `(type, id)`; `open` pushes, and the handle pops), and `AuditConfig`.
-  - In `GitHubWebhookController`, wrap the handler body in `try (var ignored = AuditActorContext.open(AuditActorType.WEBHOOK, null))`.
-  - `application.yml`: add `spring.flyway.placeholders.audit_app_role: ${SPRING_DATASOURCE_USERNAME:emitkit}`.
-  - In the PR description, note that the REVOKE is a no-op when the app role owns the tables. Production (`deploy/compose/docker-compose.prod.yml`) uses one role for both today, so the app role must be split before the append-only guarantee holds.
+  - In `GitHubWebhookController.dispatch(...)`, wrap `dispatcher.handle(project, event)` in `try (var ignored = AuditActorContext.open(AuditActorType.WEBHOOK, null))`.
+  - In the PR description, state the **Limitation** from Interfaces and name the follow-up ops ticket (non-owner app role).
 
 - [ ] **Step 4: Run it — expect PASS**
 
@@ -231,4 +253,4 @@ public final class AuditActorContext {
 - [ ] CI is green, including `scripts/pr-size.sh` (≤ 1000 counted lines) and the v1 suite.
 - [ ] No flag. Rows are written with every flag off, and nothing user-visible changes.
 - [ ] PR description lists what this ticket **Produces** so dependent tickets can start: the `@Audited` attributes, `AuditRecorder.record` signature, `AuditActorContext.open`, `AuditScopes` bean names, `AuditMetadata` helpers, and the table as written.
-- [ ] PR description notes the app-role split required before the REVOKE takes effect in production.
+- [ ] PR description states the limitation (append-only is trigger-enforced; the non-owner app role is a follow-up ops ticket) and the no-FK decision.

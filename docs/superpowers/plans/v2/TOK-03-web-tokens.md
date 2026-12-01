@@ -29,7 +29,7 @@
   - `DELETE /api/v1/tokens/{tid}` → 204.
   - Scope wire values: `runs:trigger`, `runs:read`, `specs:read`, `specs:write`, `versions:read`.
   - From the existing frontend: `api` client (`@/lib/api/client`), `failureFeedback` and `toAppError` (`@/lib/api/appError`), `usePermission("MEMBER_ROLE_EDIT", orgId)` (`@/lib/auth/permissions`), `qk` (`@/lib/api/queryKeys`), `toast` and the components `EmptyState`, `ErrorState`, `NoAccessState`, `PageHeader`, `Skeleton`, `Dialog`, `Button`, `Input`, `FormField`, `Checkbox`, `Select`, `CopyButton`, `ConfirmDialog`, `DataList`/`ResponsiveTable` (all from `@/ui`).
-  - [SHELL-01](SHELL-01-v2-navigation-shell.md): the settings layout and the sub-nav entry for Tokens. [FLAG-01](FLAG-01-feature-flags.md): `useFeatureStatus(flag, orgId)` for the page gate. There is no `<Feature>` component.
+  - [SHELL-01](SHELL-01-v2-navigation-shell.md): the settings layout and the sub-nav entry for Tokens. [FLAG-01](FLAG-01-feature-flags.md): `useFeatureStatus(flag, orgId)` for the page gate.
   - `membersQuery(orgId)` (`features/members/api.ts`) for the `admins` list shown to non-admins.
 - **Produces:**
   - `features/tokens/index.ts` exports `TokensPage({ orgId })`. The route renders only that.

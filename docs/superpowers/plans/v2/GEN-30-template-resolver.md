@@ -27,7 +27,7 @@
 - Test: `backend/generators/core/src/test/java/dev/emitkit/gen/core/GeneratorContextTest.java`
 - Test: `backend/generators/core/src/test/java/dev/emitkit/gen/core/templates/TemplateReadmeTest.java`
 - Test: `backend/generators/core/src/test/resources/templates/dummy/bye.mustache` (content `Bye {{name}}`, newline at end)
-- Test: `backend/worker-app/src/test/java/dev/emitkit/worker/steps/RunGeneratorsStepTest.java`
+- Test: `backend/worker-app/src/test/java/dev/emitkit/worker/pipeline/WRK01PipelineRunnerTest.java` (add one case to the existing `@Nested WRK06RunGenerators` group)
 - Test: `backend/worker-app/src/test/java/dev/emitkit/worker/steps/GeneratorSpiTest.java`
 
 ## Interfaces
@@ -50,16 +50,21 @@ public record TemplateOverrides(List<TemplateOverride> entries) {
   public static final TemplateOverrides NONE;                             // entries() is empty
   public static final String ROOT = ".emitkit/templates/";
   public static final String OUTDATED_RULE = "template-contract-outdated";
-  // Keys are repo paths of the form .emitkit/templates/{generator}/{template}.mustache.
+  // Keys are repo paths of the form .emitkit/templates/{generator}/{template}.mustache, where
+  // {template} may contain one or more "/" segments (the docs generator renders "examples/curl",
+  // so its override path is .emitkit/templates/docs/examples/curl.mustache). Segments must start
+  // with a letter or digit, so "..", "." and empty segments are rejected.
   // Throws IllegalArgumentException for any other path.
   public static TemplateOverrides fromRepoFiles(Map<String, String> contentByRepoPath);
+  // True when the path would be accepted by fromRepoFiles. GEN-31's FETCH_SPEC filters with it.
+  public static boolean isOverridePath(String repoPath);
   public Optional<String> sourceOf(String generator, String template);
   // One WARNING per override whose contract is missing or lower than currentContractVersion.
   public List<LintIssue> contractFindings(String generator, int currentContractVersion);
 
   public record TemplateOverride(
       String generator,
-      String template,              // file name without ".mustache", e.g. "client.ts"
+      String template,              // path below the generator folder without ".mustache", e.g. "client.ts" or "examples/curl"
       String path,                  // repo path, e.g. ".emitkit/templates/typescript-sdk/client.ts.mustache"
       String source,                // full file content
       @Nullable Integer contractVersion,   // N from {{! emitkit-contract: N }}, null if absent
@@ -70,10 +75,12 @@ public record TemplateOverrides(List<TemplateOverride> entries) {
 // Final v2 shape after both GEN-30 and CFG-01 have merged (canonical constructor order):
 //   GeneratorContext(String outputDir, String version, PackageNames names, List<String> sdkLanguages,
 //                    Optional<DocsAiAssistant> ai, GeneratorOptions options, TemplateOverrides templateOverrides)
-// This ticket adds only `templateOverrides` (after `ai`); CFG-01 adds `options` (GeneratorOptions:
-// docsSiteBasePath, generateTests; PUB-02 later adds directPublishGenerators). If CFG-01 merges first,
-// insert templateOverrides after options; if this ticket merges first, CFG-01 inserts options before
-// templateOverrides. Callers never depend on the order because they use only these two forms:
+// GEN-30 is wave 0 and CFG-01 wave 1, so this ticket merges first: the record is
+//   (outputDir, version, names, sdkLanguages, ai, templateOverrides)
+// and CFG-01 then inserts `options` (GeneratorOptions: docsSiteBasePath, generateTests; PUB-02 later
+// adds directPublishGenerators) between `ai` and `templateOverrides`, updating the copy in
+// withTemplateOverrides. If CFG-01 happens to merge first, insert templateOverrides after options.
+// Callers never depend on the order because they use only these two forms:
 public GeneratorContext(String outputDir, String version, PackageNames names,
     List<String> sdkLanguages, Optional<DocsAiAssistant> ai);          // kept; defaults for new parts
 public GeneratorContext withTemplateOverrides(TemplateOverrides overrides); // NEW, returns a copy
@@ -164,11 +171,23 @@ class TemplateOverridesTest {
     });
   }
   @Test void noMarker_hasNullVersionAndLine() { /* source "x\n" → both null */ }
-  @Test void rejectsNestedPath() {
-    assertThatThrownBy(() -> TemplateOverrides.fromRepoFiles(Map.of(".emitkit/templates/a/b/c.mustache", "")))
-        .isInstanceOf(IllegalArgumentException.class);
+  @Test void acceptsNestedTemplateName() {
+    var o = TemplateOverrides.fromRepoFiles(Map.of(".emitkit/templates/docs/examples/curl.mustache", "x"));
+    assertThat(o.entries()).singleElement().satisfies(e -> {
+      assertThat(e.generator()).isEqualTo("docs");
+      assertThat(e.template()).isEqualTo("examples/curl");
+    });
+    assertThat(o.sourceOf("docs", "examples/curl")).contains("x");
+  }
+  @Test void rejectsTraversalAndEmptySegments() {
+    // ".emitkit/templates/docs/../x.mustache", ".emitkit/templates/docs/./x.mustache",
+    // ".emitkit/templates/docs//x.mustache", ".emitkit/templates/x.mustache" → IAE each
   }
   @Test void rejectsOtherRootsAndExtensions() { /* ".emitkit/other/x.mustache", "templates/x/y.mustache", ".emitkit/templates/x/y.md" → IAE each */ }
+  @Test void isOverridePath_matchesWhatFromRepoFilesAccepts() {
+    // true: ".emitkit/templates/typescript-sdk/client.ts.mustache", ".emitkit/templates/docs/examples/curl.mustache"
+    // false: ".emitkit/templates/README.md", ".emitkit/templates/x/y.md", "x/.emitkit/templates/a/b.mustache"
+  }
   @Test void noneHasNoEntries() { assertThat(TemplateOverrides.NONE.entries()).isEmpty(); }
   @Test void olderContract_isWarning() {
     var o = TemplateOverrides.fromRepoFiles(Map.of(
@@ -191,7 +210,8 @@ class TemplateOverridesTest {
   Run: `cd backend && ./gradlew :generators:core:test --tests 'dev.emitkit.gen.core.TemplateOverridesTest'`
 
 - [ ] **Step 3: Implement** `TemplateOverrides.java`.
-  - `fromRepoFiles` checks each key with `^\.emitkit/templates/([a-z0-9][a-z0-9-]*)/([A-Za-z0-9][A-Za-z0-9._-]*)\.mustache$`. Any other key throws `IllegalArgumentException` naming the path.
+  - `fromRepoFiles` checks each key with `^\.emitkit/templates/([a-z0-9][a-z0-9-]*)/((?:[A-Za-z0-9][A-Za-z0-9._-]*/)*[A-Za-z0-9][A-Za-z0-9._-]*)\.mustache$`. Group 2 is the template name; the v1 docs generator's `examples/curl` is the only nested name today. Any other key throws `IllegalArgumentException` naming the path.
+  - `isOverridePath` applies the same regex; `fromRepoFiles` calls it, so the two cannot drift.
   - Parse the marker with the regex above, per line, and keep the first match's number and 1-based line.
   - `entries` is sorted by path and copied with `List.copyOf`. The record's compact constructor does this.
   - `contractFindings` builds one `LintIssue(OUTDATED_RULE, Severity.WARNING, path, contractLine, message)` for each entry of that generator whose `contractVersion` is null or below `currentContractVersion`. Messages:
@@ -294,19 +314,28 @@ class GeneratorContextTest {
   }
   @Test void nullOverridesRejected() { /* base.withTemplateOverrides(null) → NullPointerException */ }
 }
-// worker-app RunGeneratorsStepTest
-//   templateLimit_failsRunWithTemplateLimitCode: a generator that throws AppException(TEMPLATE_LIMIT)
-//   → RunGeneratorsStep.execute throws AppException whose code() is TEMPLATE_LIMIT (not GENERATOR_ERROR)
-//   genericFailure_stillGeneratorError: a generator that throws IllegalStateException → code GENERATOR_ERROR
+// worker-app: add to the existing @Nested WRK06RunGenerators group in
+// backend/worker-app/src/test/java/dev/emitkit/worker/pipeline/WRK01PipelineRunnerTest.java. It already has a
+// `behaviour` map per GeneratorId, `configure(...)`, `runner()`, `reload()` and the test
+// unsafeGeneratorPath_failsRunWithoutWritingOutsideFiles that asserts failureCode GENERATOR_ERROR. Copy it:
+@Test void templateLimit_failsRunWithTemplateLimitCode() {
+  behaviour.put(GeneratorId.CLI, ctx -> { throw new AppException(ErrorCode.TEMPLATE_LIMIT, "template cli/index.ts output exceeds 10 MB"); });
+  configure(List.of(OutputKind.CLI), List.of(), null);
+  runner().run(runId);
+  assertThat(reload().getStatus()).isEqualTo(RunStatus.FAILED);
+  assertThat(reload().getFailureCode()).isEqualTo("TEMPLATE_LIMIT");
+  assertThat(reload().getFailureMessage()).contains("exceeds 10 MB");
+}
+// The existing unsafeGeneratorPath test already pins that any other generator failure stays GENERATOR_ERROR.
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
 
-  Run: `cd backend && ./gradlew :generators:core:test --tests 'dev.emitkit.gen.core.GeneratorContextTest' :worker-app:test --tests 'dev.emitkit.worker.steps.RunGeneratorsStepTest' --tests 'dev.emitkit.worker.steps.GeneratorSpiTest'`
+  Run: `cd backend && ./gradlew :generators:core:test --tests 'dev.emitkit.gen.core.GeneratorContextTest' :worker-app:test --tests 'dev.emitkit.worker.pipeline.WRK01PipelineRunnerTest' --tests 'dev.emitkit.worker.steps.GeneratorSpiTest'`
 
 - [ ] **Step 3: Implement**
   - `Generator`: add the two default methods. Override `templateName()` in `TypeScriptSdkGenerator` and `PythonSdkGenerator` only.
-  - `GeneratorContext`: add `TemplateOverrides templateOverrides` after `ai` (after `options` if CFG-01 is already on main). Null-check it in the compact constructor. Add the 5-argument constructor that delegates with `TemplateOverrides.NONE` (and `GeneratorOptions.DEFAULTS` if CFG-01 is on main), and `withTemplateOverrides(o)` that copies every other component. Existing v1 test call sites keep using the 5-argument constructor and do not change.
+  - `GeneratorContext`: add `TemplateOverrides templateOverrides` after `ai` (after `options` if CFG-01 is already on main; when the second of the two tickets merges, the canonical constructor becomes the seven-component form above and no intermediate constructor is kept). Null-check it in the compact constructor. Add the 5-argument constructor that delegates with `TemplateOverrides.NONE` (and `GeneratorOptions.DEFAULTS` if CFG-01 is on main), and `withTemplateOverrides(o)` that copies every other component. Existing v1 test call sites keep using the 5-argument constructor and do not change.
   - `ErrorCode`: add `TEMPLATE_LIMIT(422)` after `CHECK_FAILED`.
   - `RunGeneratorsStep.resultOf`: before the existing wrap, `if (cause instanceof AppException app && app.code() == ErrorCode.TEMPLATE_LIMIT) throw app;`.
 
@@ -352,6 +381,16 @@ class TemplateReadmeTest {
     assertThat(TemplateReadme.tagNames("{{! c }}{{a}}{{#b}}{{.}}{{/b}}{{^c}}{{>p}}{{{d}}}{{&e}}"))
         .containsExactlyInAnyOrder("a", "b", "c", "d", "e");
   }
+  @Test void tagNames_followsDelimiterSwitch() {
+    // The v1 workflows templates start with {{=<% %>=}} so that GitHub's ${{ secrets.X }} stays literal text.
+    assertThat(TemplateReadme.tagNames("{{=<% %>=}}\nname: <% name %>\n${{ secrets.NPM_TOKEN }} <%#x%><% y %><%/x%>"))
+        .containsExactlyInAnyOrder("name", "x", "y");
+  }
+  @Test void tagNames_trimsWhitespaceInsideTags() { /* "{{ a }}{{# b }}" → a, b */ }
+  @Test void templateNames_listsMustacheFilesWithNestedNames() {
+    // TemplateReadme.templateNames("dummy") on the core test resources → ["bye", "hello"] (sorted, no ".mustache");
+    // a generator with a subfolder lists "examples/curl" (checked for real in GEN-32's docs test)
+  }
 }
 ```
 
@@ -362,7 +401,8 @@ class TemplateReadmeTest {
 - [ ] **Step 3: Implement** `TemplateReadme` in testFixtures, package `dev.emitkit.gen.core.templates`.
   - `public record TemplateReadme(int contractVersion, Set<String> documentedVariables)` with `static TemplateReadme parse(String markdown)`.
   - `parse` reads the contract line with `^Template contract version: (\d+)$` (multiline). It reads the table under `## Context variables` and takes the first cell of each row when that cell is in backticks.
-  - `static Set<String> tagNames(String mustacheSource)` returns the names from `{{x}}`, `{{#x}}`, `{{^x}}`, `{{&x}}`, and `{{{x}}}`. It skips `.`, comments, partials and closers.
+  - `static Set<String> tagNames(String mustacheSource)` scans the source left to right with the current delimiters (start `{{` and `}}`). It returns the trimmed names from `{{x}}`, `{{#x}}`, `{{^x}}`, `{{&x}}` and `{{{x}}}` (triple form only with the default delimiters), as written (a dotted name stays dotted). It skips `.`, comments, partials and closers. A set-delimiter tag (body starts and ends with `=`, such as `{{=<% %>=}}`) changes the delimiters for the rest of the source and is not a name; text that looks like a tag in the old delimiters afterwards is plain text. The three v1 workflows templates depend on this.
+  - `static List<String> templateNames(String generator)` lists the `*.mustache` files under `templates/{generator}/` on the classpath (use `Thread.currentThread().getContextClassLoader().getResource("templates/" + generator)`, which is a directory in a module's own test run), recursively, as sorted names relative to that folder without `.mustache`, using `/` for subfolders. GEN-32 and every new generator's README test use it.
 
 - [ ] **Step 4: Run it — expect PASS**
 

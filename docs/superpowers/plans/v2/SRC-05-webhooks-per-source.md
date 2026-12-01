@@ -61,6 +61,13 @@
 @Test void singleSourceProject_responseMatchesHook02() {
   // default only; push touching openapi.yaml -> runId set, runIds == [runId]
 }
+@Test void fanOut_secondRunFails_firstRunRolledBack() {
+  // RunService.create throws on the billing source -> no generation_runs row exists for the project, no job published,
+  // and the delivery id is released (GitHub's redelivery then creates both runs, not a duplicate of the first)
+}
+@Test void redeliveredDeliveryId_createsNoSecondFanOut() {
+  // same X-GitHub-Delivery twice -> second answer "duplicate"; still exactly two runs
+}
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
@@ -68,7 +75,7 @@
   Run: `cd backend && ./gradlew :api-app:test --tests '*SRC05*'`
 
 - [ ] **Step 3: Implement**
-  - `PushHandler.handle`: keep the repo and branch checks. Collect the changed paths once into a `Set<String>` from `commits[].added|modified|removed`. Iterate `specSources.findByProjectIdOrderByCreatedAtAscIdAsc(project.getId())`, keep `kind == REPO_FILE` with `changed.contains(source.getSpecPath())`. If the list is empty, return `WebhookOutcome.ignored("spec-not-changed")`. Otherwise call `runs.create(source, RunTrigger.WEBHOOK, false, null, null)` for each and return `WebhookOutcome.queued(ids)`.
+  - `PushHandler.handle`: keep the repo and branch checks. Collect the changed paths once into a `Set<String>` from `commits[].added|modified|removed`. Iterate `specSources.findByProjectIdOrderByCreatedAtAscIdAsc(project.getId())`, keep `kind == REPO_FILE` with `changed.contains(source.getSpecPath())`. If the list is empty, return `WebhookOutcome.ignored("spec-not-changed")`. Otherwise create all the runs in **one transaction** (inject `PlatformTransactionManager`, use a `TransactionTemplate` as `JobPublisher` does; `RunService.create` is `@Transactional` and joins it, and `publishAfterCommit` then sends the jobs after the single commit). `GitHubWebhookController` releases the delivery id when `handle` throws, so GitHub's redelivery must find either no runs or all of them, never a first run without its siblings. Call `runs.create(source, RunTrigger.WEBHOOK, false, null, null)` per source and return `WebhookOutcome.queued(ids)`.
   - `WebhookOutcome`: add `runIds`, `queued(List<String>)`. Keep `@JsonInclude(NON_NULL)`.
 
 - [ ] **Step 4: Run it — expect PASS**

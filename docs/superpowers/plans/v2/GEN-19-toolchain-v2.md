@@ -44,7 +44,8 @@
   - Offline NuGet: `/opt/nuget/nuget.config` clears every source and adds only the local feed `/opt/nuget/feed` (a folder in the NuGet v3 layout `<id>/<version>/<id>.<version>.nupkg`, empty in this ticket). Restores extract into a per-run `NUGET_PACKAGES=$TMP/nuget`. GEN-29 adds the xUnit packages by filling `/opt/nuget/feed`; it must restore with the same `--configfile`.
   - Offline Node modules for GEN-23, installed globally next to `commander` and `@modelcontextprotocol/sdk` and resolvable from any `/work` path: `hono@4.6.14`, `@hono/node-server@1.13.7`, `ajv@8.17.1`, `ajv-formats@3.0.1`. GEN-23's generated `package.json` pins exactly these versions. If one of them is not on npm when you implement, pick the nearest older patch and change GEN-23's constants to match in its PR.
   - Image environment (`ENV`): `GOROOT=/opt/go`, `GOTOOLCHAIN=local`, `GOPROXY=off`, `GOSUMDB=off`, `GOFLAGS=-mod=readonly`, `CGO_ENABLED=0`, `DOTNET_ROOT=/opt/dotnet`, `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`, `DOTNET_NOLOGO=1`, `DOTNET_CLI_TELEMETRY_OPTOUT=1`, `DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1`, `DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1`, `DOTNET_GENERATE_ASPNET_CERTIFICATE=false`, `DOTNET_gcServer=0`, `MSBUILDDISABLENODEREUSE=1`. `check.sh` sets the per-run writable paths (`GOCACHE`, `GOPATH`, `GOMODCACHE`, `DOTNET_CLI_HOME`, `NUGET_PACKAGES`) under its `$TMP`.
-  - Unchanged guarantees: the final image runs as uid 10001, works with `--read-only` and `--network none`, and has no `npm`, `pip`, `apt*` or `dpkg*`. `test.sh` keeps checking all of them.
+  - Unchanged guarantees: the final image runs as uid 10001, works with `--read-only` and `--network none`, and has no `npm`, `pip`, `apt*` or `dpkg*`. `test.sh` keeps checking all of them. The `go` and `dotnet` binaries can fetch packages in principle, so they are locked offline instead: `GOPROXY=off`, and a NuGet config whose only source is the local folder `/opt/nuget/feed`. `test.sh` asserts both.
+  - Sandbox limits the checks must fit (`DockerSandboxRunner`): 1 CPU, 1 GiB memory, 256 pids, a 512 MiB `/work` tmpfs (it counts against the 1 GiB), and the `emitkit.sandbox.timeout` of 180 s for the whole run. So `check.sh` deletes each language's build cache as soon as that language is done.
   - `VERSION` is `2`, so CI pushes `ghcr.io/<owner>/emitkit-toolchain:2`. `SandboxProperties` defaults to `emitkit/toolchain:2`.
   - `SyntaxCheckStep.languagesOf`: a path under `{outputDir}` starting `sdk/go/` → `go`, `sdk/csharp/` → `csharp`, `sdk/kotlin/` → `kotlin`.
 
@@ -105,7 +106,7 @@ make_v2_input() {
 }
 
 @test "go without go.mod → failed go vet entry" {
-  DROP=sdk/go/go.mod; make_v2_input go; rm -f "$BATS_TEST_TMPDIR/stage/src/sdk/go/go.mod"
+  make_v2_input go; rm -f "$BATS_TEST_TMPDIR/stage/src/sdk/go/go.mod"
   tar -cf "$WORK_DIR/in.tar" -C "$BATS_TEST_TMPDIR/stage" src languages.txt
   run "$CHECK"
   assert_only_entry "go vet" "go requested but no go.mod under src/"
@@ -147,6 +148,7 @@ if [ "$want_go" -eq 1 ]; then
     run_tool gofmt "$d" gofmt -l -w .
     run_tool "go vet" "$d" go vet ./...
   done < "$TMP/dirs"
+  rm -rf "$TMP/go-build" "$TMP/gopath"   # the stdlib build cache is tens of MiB of the 512 MiB /work tmpfs
 fi
 
 if [ "$want_cs" -eq 1 ]; then
@@ -159,6 +161,7 @@ if [ "$want_cs" -eq 1 ]; then
     run_tool "dotnet build" "$d" dotnet build --no-restore -nologo -m:1 -nodeReuse:false -p:UseSharedCompilation=false
     rm -rf "$SRC/$d/bin" "$SRC/$d/obj"   # build output stays out of out.tar
   done < "$TMP/dirs"
+  rm -rf "$TMP/dotnet" "$TMP/nuget"
 fi
 
 if [ "$want_kt" -eq 1 ]; then
@@ -175,7 +178,7 @@ if [ "$want_kt" -eq 1 ]; then
     (cd "$SRC/$d" && find . -type f -name '*.kt' | sort) > "$TMP/kt"
     set --
     while IFS= read -r f; do set -- "$@" "$f"; done < "$TMP/kt"
-    JAVA_OPTS="-Xss2m -Xmx640m -XX:+UseSerialGC" \
+    JAVA_OPTS="-Xss2m -Xmx512m -XX:+UseSerialGC" \
       run_tool kotlinc "$d" kotlinc -Xplugin="${KOTLIN_HOME:-/opt/kotlin}/lib/kotlinx-serialization-compiler-plugin.jar" \
         -d "$WORK_DIR/classes/kotlin" -cp "$kt_cp" "$@"
   done < "$TMP/ktdirs"
@@ -184,7 +187,7 @@ fi
 
 Notes:
 - `kotlinc` does not expand `*` in a classpath (unlike `javac`), hence the explicit colon-joined list.
-- `JAVA_OPTS` caps kotlinc's heap under the sandbox's 1 GiB memory limit. `-XX:+UseSerialGC` keeps the thread count low for the 256-pid limit. `-m:1`, `-nodeReuse:false` and `UseSharedCompilation=false` do the same for MSBuild: no node or compiler server processes outlive the build.
+- `JAVA_OPTS` caps kotlinc's heap at 512 MiB, which leaves room for the `/work` tmpfs inside the sandbox's 1 GiB memory limit. A variable assignment in front of a shell function call reaches the command inside it in `sh` (dash); the Task 1 bats case does not need it, the fixture run proves it. `-XX:+UseSerialGC` keeps the thread count low for the 256-pid limit. `-m:1`, `-nodeReuse:false` and `UseSharedCompilation=false` do the same for MSBuild: no node or compiler server processes outlive the build.
 - `gofmt -l -w .` both rewrites and lists files; `gofmt -l` alone never fails, so it is not a check by itself.
 - `kotlinc` and `ktlint` are file names on `PATH`; the bats stubs stand in for them.
 
@@ -207,6 +210,9 @@ run 'tsc -v && ruff --version && javac -version && prettier --version && google-
 
 echo "== offline node modules for the mock server"
 run 'cd /work && node --input-type=module -e "await import(\"hono\"); await import(\"@hono/node-server\"); await import(\"ajv\"); await import(\"ajv-formats\")"'
+
+echo "== go and dotnet are locked offline"
+run 'test "$(go env GOPROXY)" = off && dotnet nuget list source --configfile /opt/nuget/nuget.config | grep -q emitkit-offline && ! dotnet nuget list source --configfile /opt/nuget/nuget.config | grep -qi nuget.org && test -d /opt/nuget/feed'
 ```
 
 Keep the `== no package managers` block exactly as it is.
@@ -377,7 +383,19 @@ printf 'typescript\npython\njava\ngo\ncsharp\nkotlin\n' > "$WORK/stage/languages
 jq -e '(.results | length == 13) and all(.results[]; .exitCode == 0)' "$WORK/report.json" >/dev/null || {
 ```
 
-The fixture run already uses `--network none --read-only --user 10001`; keep those flags.
+The fixture run already uses `--network none --read-only --user 10001`; keep those flags. After the fixture run, add the offline proof for NuGet: a project that asks for a package the local feed does not hold must fail at once (NU1101), not hang on a network lookup.
+
+```sh
+echo "== dotnet restore never reaches for the network"
+mkdir -p "$WORK/nuget-neg" && chmod 777 "$WORK/nuget-neg"
+printf '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Newtonsoft.Json" Version="13.0.3" /></ItemGroup></Project>\n' > "$WORK/nuget-neg/Neg.csproj"
+out=$(docker run --rm --network none --read-only --user 10001 -v "$WORK/nuget-neg:/w" --tmpfs /tmp --entrypoint sh "$IMAGE" \
+  -c 'cd /w && NUGET_PACKAGES=/tmp/nuget DOTNET_CLI_HOME=/tmp/dotnet timeout 60 dotnet restore --configfile /opt/nuget/nuget.config' 2>&1) && {
+  echo "FAIL: restore of a missing package succeeded" >&2; exit 1; }
+echo "$out" | grep -q NU1101 || { echo "$out" >&2; echo "FAIL: expected NU1101 from the empty local feed" >&2; exit 1; }
+```
+
+This is also the contract GEN-29 relies on: its xUnit packages must be added to `/opt/nuget/feed`, and after that the real fixture restores them with no network.
 
 - [ ] **Step 2: Run it — expect FAIL**
 
@@ -433,6 +451,8 @@ Expected: FAIL; the files map to no language, so the step skips the sandbox.
 
 Run: `cd backend && ./gradlew :worker-app:test --tests 'dev.emitkit.worker.steps.WRK07SyntaxCheckTest' --tests 'dev.emitkit.worker.sandbox.*'`
 Expected: PASS.
+
+Also time the thirteen-entry fixture run from Task 3 with the sandbox limits (`docker run --cpus 1 --memory 1g --pids-limit 256 --tmpfs /work:rw,size=512m,uid=10001 ...`) and put the wall-clock and peak memory in the PR description. The whole run must finish inside the 180 s `emitkit.sandbox.timeout`; a real SDK run holds one project per language, so it is lighter than the fixture. If the fixture alone needs more than 150 s, raise the `SandboxProperties` default to `240s` (it must stay under `SandboxSweeper.MAX_RUN`) and say so in the PR.
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(worker): send go, csharp and kotlin to the v2 toolchain image"`
 

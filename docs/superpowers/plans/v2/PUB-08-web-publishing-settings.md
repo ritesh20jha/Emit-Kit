@@ -18,7 +18,10 @@
 - Create: `frontend/src/routes/_app/projects/$id/settings/publishing.tsx` (≤ 150 lines)
 - Create: `frontend/src/features/credentials/` — `CredentialsPage.tsx`, `CredentialsTable.tsx`, `CredentialDialog.tsx`, `MavenFields.tsx`, `schemas.ts` (zod), `api.ts`, `index.ts`
 - Create: `frontend/src/features/publishing/` — `PublishingSettings.tsx`, `TargetRow.tsx`, `api.ts`, `schemas.ts`, `index.ts`
+- Modify: `frontend/src/routes/_app/projects/$id/settings.tsx` (SRC-09's layout: add the Publishing tab entry)
+- Modify: `frontend/src/lib/auth/permissions.ts` (add `"PUBLISH_MANAGE"` to the `Permission` union and to the ADMIN list only, as PUB-01's `RolePermissions` does; update `permissions.test.tsx` the same way)
 - Modify: `frontend/src/lib/api/queryKeys.ts` (add `publishCredentials(orgId)`, `publishTargets(projectId)`)
+- Regenerate: `frontend/src/routeTree.gen.ts` (commit it)
 - Test: `frontend/src/features/credentials/credentials.test.tsx`, `frontend/src/features/publishing/publishing.test.tsx`
 
 ## Interfaces
@@ -30,9 +33,10 @@
     - `PUT /api/v1/orgs/{orgId}/publish-credentials/{cid}` (rotate) body `{"name?","metadata?","secret?"}` → 200. An absent `secret` keeps the stored bundle; a present one sets `rotatedAt`. `registry` cannot change.
     - `DELETE /api/v1/orgs/{orgId}/publish-credentials/{cid}` → 204, or 409 `CONFLICT` when a publish target uses the credential.
     - Maven metadata keys: `namespace`, `gpgKeyId` (PUB-01 requires them), plus `licenseName`, `licenseUrl`, `developerName` (PUB-06 reads them; PUB-08 is the first place they are entered).
-  - From [PUB-02](PUB-02-publish-targets.md): `GET /api/v1/projects/{id}/publish-targets` → 200 `{"targets":[TargetJson]}`, `TargetJson = {"id","specSourceId","generator","registry","credentialId","mode","enabled"}` (`generator` ∈ `TYPESCRIPT|PYTHON|JAVA|KOTLIN`; `mode` ∈ `ON_MERGE|MANUAL`). `PUT /api/v1/projects/{id}/publish-targets` body `{"targets":[{"specSourceId","generator","credentialId","mode","enabled"}]}` replaces the whole list and returns 200 `{"targets":[…]}`. Permission: `CONFIG_EDIT`. Source names come from `GET /api/v1/projects/{id}/spec-sources` (SRC-02).
-  - From [PUB-07](PUB-07-publish-triggers.md): `VersionResponse.publishes` (latest job per registry), used for "last publish result".
-  - From [SHELL-01](SHELL-01-v2-navigation-shell.md): the org settings sub-nav (`settings.tsx` layout) and the project settings sub-tabs; `useFeature("DIRECT_PUBLISH")` from `@/lib/features`.
+  - From [PUB-02](PUB-02-publish-targets.md): `GET /api/v1/projects/{id}/publish-targets` → 200 `{"targets":[TargetJson]}`, `TargetJson = {"id","specSourceId","generator","registry","credentialId","mode","enabled"}` (`generator` ∈ `TYPESCRIPT|PYTHON|JAVA|KOTLIN`; `mode` ∈ `ON_MERGE|MANUAL`). `PUT /api/v1/projects/{id}/publish-targets` body `{"targets":[{"specSourceId","generator","credentialId","mode","enabled"}]}` replaces the whole list and returns 200 `{"targets":[…]}`. Permission: `CONFIG_EDIT`. Source names and ids come from `GET /api/v1/projects/{id}/spec-sources` (SRC-02). That read is not behind `MULTI_SPEC`: with the flag off it returns the single default source, so a single-spec project works. Only the writes are gated. Use the list query of `features/spec-sources/api.ts` (SRC-08) or an own copy with the same key `["projects", projectId, "spec-sources"]`; do not add a dependency on `MULTI_SPEC`.
+  - From [PUB-07](PUB-07-publish-triggers.md): `VersionResponse.publishes` (`[{registry,status,jobId,registryUrl}]`, newest job per registry per version), read from `GET /api/v1/projects/{id}/versions` for "last publish result". PUB-07 is not in this ticket's `Depends on` line (reported to the lead); without its generated type this ticket's Task 2 does not compile.
+  - From [SHELL-01](SHELL-01-v2-navigation-shell.md): the org settings layout with its Credentials tab (`/orgs/$orgId/settings/credentials`, flag `DIRECT_PUBLISH`); `useFeature(flag, orgId?)` and `<Feature flag orgId? fallback?>` from `@/lib/features` (FLAG-01).
+  - From [SRC-09](SRC-09-web-sources-settings.md): the project settings layout route `routes/_app/projects/$id/settings.tsx` (a `RouteTabs` strip built by `settingsTabs(id)` and an `<Outlet />`; General is `settings/index.tsx`). SHELL-01 has no project settings tabs. This ticket adds a **Publishing** entry to that tab list, shown when `DIRECT_PUBLISH` is on. SRC-09 is not in this ticket's `Depends on` line; it must be merged first (reported to the lead).
   - Existing UI: `SecretField` (`frontend/src/ui/SecretField.tsx`, `isSet` prop; `null` = keep, `""` = remove), `ConfirmDialog`, `Dialog`, `Select`, `FormField`, `Switch`, `Textarea`, `Badge`, `StatusPill`, `EmptyState`, `ErrorState`, `Skeleton`, `usePermission` from `@/lib/auth/permissions`, `toAppError` from `@/lib/api/appError`.
 - **Produces:**
   - Routes: `/orgs/$orgId/settings/credentials` and `/projects/$id/settings/publishing`.
@@ -42,7 +46,7 @@
     - npm and PyPI: `token` required on create; on rotate it is optional (blank = keep).
     - Maven: `token`, `gpgPrivateKey` (textarea, must contain `BEGIN PGP PRIVATE KEY BLOCK`), `gpgPassphrase`, `namespace`, `gpgKeyId`, `licenseName`, `licenseUrl` (https URL), `developerName` required on create. On rotate, the three secret fields are optional, and the metadata fields are required.
   - Secret handling: a secret field shows "Set" (from `isSet`) and an empty input; the value is never pre-filled. The payload includes `secret` only when at least one secret field was typed on rotate.
-  - Publishing rules: one row per enabled source × generator. A credential select only offers credentials whose `registry` matches the row's registry. Switching a row to "enabled" with no credential is blocked with an inline error. Mode is a `Select` (`On merge`, `Manual`).
+  - Publishing rules: one row per source × generator (every source from the spec-sources list; four generators each). A row with no saved target is shown disabled; saving sends only the rows that have a credential, so no empty target is created. A credential select only offers credentials whose `registry` matches the row's registry. Switching a row to "enabled" with no credential is blocked with an inline error. Mode is a `Select` (`On merge`, `Manual`).
 
 ## Tasks
 
@@ -58,6 +62,7 @@ test("gpg key must contain a PGP private key block", async () => { });
 test("secret fields show Set and are never pre-filled", async () => { });
 test("rotate sends only the secret fields that were typed", async () => { });
 test("delete asks for confirmation; a 409 shows the in-use message", async () => { });
+test("a failed save never echoes the typed secret into the error message or the DOM", async () => { });
 test("members without the admin role see a no-access state", async () => { });
 test("flag off: the page renders the not-found state", async () => { });
 ```
@@ -91,6 +96,7 @@ test("credential select offers only credentials for the row's registry", async (
 test("enabling a row without a credential shows an inline error", async () => { });
 test("mode and enabled save together through PUT publish-targets", async () => { });
 test("last publish result shows the newest job status for the row's registry", async () => { });
+test("single-spec project (MULTI_SPEC off) lists the default source from the spec-sources list", async () => { });
 test("editor without CONFIG_EDIT sees read-only values", async () => { });
 test("flag off: the page renders the not-found state", async () => { });
 ```
@@ -125,7 +131,7 @@ test("Publishing tab appears in project settings only with DIRECT_PUBLISH on", a
 
   Run: `cd frontend && pnpm vitest run src/features/credentials src/features/publishing`
 
-- [ ] **Step 3: Implement** the tab wiring if SHELL-01 left the tab entries out for these routes, using the `alsoActiveAt` pattern SHELL-01 uses. Check both route files with `wc -l` (≤ 150).
+- [ ] **Step 3: Implement** the Publishing entry in SRC-09's `settingsTabs(id)` (hidden when `DIRECT_PUBLISH` is off; it must show even when `MULTI_SPEC` is off, which hides only the Spec sources tab). SHELL-01 already lists the org Credentials tab; check it and add nothing there. Check both route files with `wc -l` (≤ 150).
 
 - [ ] **Step 4: Run it — expect PASS**
 

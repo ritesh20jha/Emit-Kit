@@ -19,24 +19,24 @@
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/admin/health/HealthController.java`
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/admin/health/HealthService.java`
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/admin/health/HealthResponse.java` (records: `HealthResponse`, `RabbitmqView`, `QueueView`, `WorkerView`, `SandboxTotals`, `QuotaView`)
-- Create: `backend/api-app/src/main/java/dev/emitkit/api/admin/health/RabbitManagementClient.java`
+- Create: `backend/api-app/src/main/java/dev/emitkit/api/admin/health/QueueStatsReader.java`
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/admin/health/WorkerHeartbeatReader.java`
 - Modify: `backend/vcs/src/main/java/dev/emitkit/vcs/ratelimit/RateLimitStore.java` (add `all()`)
 - Modify: `backend/vcs/src/main/java/dev/emitkit/vcs/ratelimit/RedisRateLimitStore.java` (implement `all()` with SCAN)
 - Modify: `backend/vcs/src/testFixtures/java/dev/emitkit/vcs/ratelimit/InMemoryRateLimitStore.java` (implement `all()`)
-- Modify: `backend/api-app/src/main/resources/application.yml` (`emitkit.rabbitmq.management.*`)
 - Modify: `frontend/openapi.json`, `frontend/src/lib/api/generated/**` (contract regeneration)
-- Test: `backend/api-app/src/test/java/dev/emitkit/api/admin/health/HLT02HealthIT.java` (Testcontainers Redis, WireMock for the RabbitMQ management API)
+- Test: `backend/api-app/src/test/java/dev/emitkit/api/admin/health/HLT02HealthIT.java` (Testcontainers Redis and RabbitMQ, `@Import({RedisTestConfig.class, PostgresTestConfig.class, RabbitTestConfig.class})` as the v1 ITs do)
 - Test: `backend/vcs/src/test/java/dev/emitkit/vcs/ratelimit/RedisRateLimitStoreIT.java` (extend)
 
 ## Interfaces
 
 - **Consumes:**
   - From HLT-01: `@PlatformAdmin` (`dev.emitkit.api.admin`), the `emitkit:workers:{instanceId}` key and its JSON shape, `SandboxSlotSnapshot` (not read directly; the JSON carries it).
-  - From FLAG-01: `@RequiresFlag(FeatureFlag.OPS_HEALTH)` on the controller.
+  - From FLAG-01: `@RequiresFlag(value = FeatureFlag.OPS_HEALTH, global = true)` on the controller (the route has no `{orgId}`; the flag's global switch decides).
   - From common: `Queues.JOBS_QUEUE`, `Queues.RETRY_QUEUES`, `Queues.DLQ`; `ErrorCode`.
   - From vcs: `RateLimitStore`, `RateLimit(limit, remaining, resetAt)`.
-  - RabbitMQ management HTTP API: `GET /api/queues/%2F/{name}` returns JSON with `messages` (int) and `consumers` (int). Basic auth.
+  - RabbitMQ over AMQP, not the management HTTP API: `Channel.queueDeclarePassive(name)` returns `DeclareOk` with `getMessageCount()` and `getConsumerCount()`. The production compose runs `rabbitmq:4.4.0-alpine` **without** the management plugin on purpose (`docker-compose.prod.yml`, `rabbitmq` service comment), so an HTTP client would fail there. The api already has a `RabbitTemplate` (`runs/RabbitConfig`), and its connection settings are the existing `SPRING_RABBITMQ_*`.
+  - A passive declare of a queue that does not exist closes the channel with 404, which the api treats as "section unavailable". The retry queues and the DLQ are declared by the worker (`RabbitTopologyConfig`), so the section is unavailable until a worker has started once.
 - **Produces:**
   - `GET /api/v1/admin/health` (platform admin; `OPS_HEALTH`). `200` with:
     ```json
@@ -69,13 +69,13 @@
       ]
     }
     ```
-    - `rabbitmq.queues` lists the job queue, the three retry queues and the DLQ, in that order. When the management API fails for any queue, the whole section is `{"available": false, "queues": []}`. Other sections still return.
+    - `rabbitmq.queues` lists the job queue, the three retry queues and the DLQ, in that order. When the broker call fails or times out for any queue, the whole section is `{"available": false, "queues": []}`. Other sections still return.
     - `workers` lists live heartbeats only (the key expires after 30 s), sorted by `instanceId`.
     - `sandbox` is the sum over `workers` of used, total and waiting.
     - `github` lists the **5** stored quota readings with the lowest `remaining`. Most active = most constrained. Empty list when Redis holds none.
   - Errors: `404 NOT_FOUND` for a non-admin or when `OPS_HEALTH` is off. `401` for anonymous callers.
-  - `RateLimitStore.all()`: `Map<String, RateLimit>` of every stored reading keyed by user id. Redis implementation uses SCAN `ratelimit:*` (count 100) and reads each key with `get`. Fails open to an empty map on `DataAccessException`, with a WARN log. Not for hot paths.
-  - Config: `emitkit.rabbitmq.management.url` (e.g. `http://rabbitmq:15672`), `emitkit.rabbitmq.management.username`, `emitkit.rabbitmq.management.password` (from env `EMITKIT_RABBITMQ_MANAGEMENT_PASSWORD`, never logged). The vhost is `/` (`%2F` in the path). Each call times out after 2 s.
+  - `RateLimitStore.all()`: `Map<String, RateLimit>` of every stored reading keyed by user id. Redis implementation uses SCAN `ratelimit:*` (count 100), skips every key that starts with `ratelimit:token:` (TOK-02's bucket4j buckets share the `ratelimit:` prefix and are not hashes), and reads each remaining key with `get`. Fails open to an empty map on `DataAccessException`, with a WARN log. Not for hot paths.
+  - `QueueStatsReader.read(String name)` → `QueueStats(String name, long messages, int consumers)` (HLT-03 does not use it; it has its own AMQP peek). No new configuration and no new credentials.
 
 ## Tasks
 
@@ -90,6 +90,9 @@
   store.record("hubot", 12, Instant.now().plusSeconds(600));
   assertThat(store.all()).containsOnlyKeys("octocat", "hubot");
   assertThat(store.all().get("hubot").remaining()).isEqualTo(12);
+}
+@Test void all_ignoresTokenRateLimitBuckets() {
+  // a string key "ratelimit:token:01TOK" (as TOK-02 writes) is present next to one reading: all() has only the reading, and logs no WARNING
 }
 @Test void all_emptyWhenNothingStored() {
   assertThat(store.all()).isEmpty();
@@ -122,14 +125,14 @@
 
 ```java
 @Test void health_returnsRabbitQueuesWorkersSandboxAndQuota() {
-  // WireMock: GET /api/queues/%2F/generation.jobs -> {"messages":0,"consumers":2}; other queues similar, DLQ messages 3
+  // RabbitMQ container: declare generation.jobs (one test consumer attached), the three retry queues and generation.dlq; publish 3 messages to the DLQ (RabbitAdmin in the test)
   // Redis: emitkit:workers:w1 = heartbeat JSON (sandboxSlotsUsed 1, total 4, waiting 0)
   // RateLimitStore: octocat remaining 412
   mockMvc.perform(get("/api/v1/admin/health").with(sessionFor(admin)))
       .andExpect(status().isOk())
       .andExpect(jsonPath("$.rabbitmq.available").value(true))
       .andExpect(jsonPath("$.rabbitmq.queues[0].name").value("generation.jobs"))
-      .andExpect(jsonPath("$.rabbitmq.queues[0].consumers").value(2))
+      .andExpect(jsonPath("$.rabbitmq.queues[0].consumers").value(1))
       .andExpect(jsonPath("$.rabbitmq.queues[4].messages").value(3))
       .andExpect(jsonPath("$.workers[0].instanceId").value("w1"))
       .andExpect(jsonPath("$.sandbox.total").value(4))
@@ -139,13 +142,14 @@
   mockMvc.perform(get("/api/v1/admin/health").with(sessionFor(user)))
       .andExpect(status().isNotFound());
 }
+@Test void rabbitSlow_sectionUnavailableWithin3Seconds() { /* the broker call is cut at 2 s; the other sections still return */ }
 @Test void health_flagOff_returns404_forAdmin() throws Exception {
-  // FeatureFlag OPS_HEALTH disabled
+  // OPS_HEALTH off: @Import(FlagTestSupport.class) and FlagSwitch.set(OPS_HEALTH, false) (FLAG-01); no hand-written FeatureFlags
   mockMvc.perform(get("/api/v1/admin/health").with(sessionFor(admin)))
       .andExpect(status().isNotFound());
 }
 @Test void rabbitDown_marksSectionUnavailable_andKeepsWorkers() throws Exception {
-  // WireMock returns 500 for every queue
+  // the retry and DLQ queues are not declared (a worker never started): passive declare fails with 404
   mockMvc.perform(get("/api/v1/admin/health").with(sessionFor(admin)))
       .andExpect(jsonPath("$.rabbitmq.available").value(false))
       .andExpect(jsonPath("$.rabbitmq.queues").isEmpty())
@@ -172,14 +176,13 @@
 
 - [ ] **Step 3: Implement**
 
-  - `RabbitManagementClient`: `@Component` using `RestClient` built from `emitkit.rabbitmq.management.*` (basic auth header, connect and read timeouts of 2 s). Method `QueueStats queue(String name)` calls `GET {url}/api/queues/%2F/{name}` and returns a `QueueStats(String name, long messages, int consumers)`. Throws `RestClientException` on failure. Build the URI with `URI.create(...)` so `%2F` is not double-encoded.
+  - `QueueStatsReader`: `@Component` taking `RabbitTemplate`. `QueueStats read(String name)` runs `rabbitTemplate.execute(channel -> { DeclareOk ok = channel.queueDeclarePassive(name); return new QueueStats(name, ok.getMessageCount(), ok.getConsumerCount()); })`. It throws the `AmqpException` unchanged.
   - `WorkerHeartbeatReader`: SCAN `emitkit:workers:*` (count 100), GET each value, parse with the Spring `ObjectMapper` into `WorkerView`. Skip keys that vanished between SCAN and GET, and malformed JSON (log at DEBUG). Sort by `instanceId`.
   - `HealthService.health()`:
-    1. Call `RabbitManagementClient.queue(...)` for `Queues.JOBS_QUEUE`, each entry of `Queues.RETRY_QUEUES`, and `Queues.DLQ`, in parallel with `CompletableFuture.supplyAsync`. Any failure gives `RabbitmqView(false, List.of())`.
+    1. Call `QueueStatsReader.read(...)` for `Queues.JOBS_QUEUE`, each entry of `Queues.RETRY_QUEUES`, and `Queues.DLQ`, one after the other inside one `CompletableFuture.supplyAsync(...).orTimeout(2, SECONDS)`. Any failure or timeout gives `RabbitmqView(false, List.of())`. (A passive declare of a missing queue closes its channel and Spring AMQP logs that at ERROR; the section is unavailable and nothing else is affected.)
     2. Read workers with `WorkerHeartbeatReader`. Sum `sandboxSlotsUsed`, `sandboxSlotsTotal`, `checksWaitingForSlot` into `SandboxTotals`.
     3. `RateLimitStore.all()`, sorted by `remaining` ascending, limited to 5, mapped to `QuotaView(userId, remaining, resetAt)`.
-  - `HealthController`: `@RestController`, `@RequestMapping("/api/v1/admin/health")`, `@PlatformAdmin`, `@RequiresFlag(FeatureFlag.OPS_HEALTH)`, one `@GetMapping`. Return `HealthService.health()`. Annotate with `@Operation` and `@Tag(name = "Admin")` like the other controllers.
-  - `application.yml`: the three `emitkit.rabbitmq.management.*` keys. Password from env only.
+  - `HealthController`: `@RestController`, `@RequestMapping("/api/v1/admin/health")`, `@PlatformAdmin`, `@RequiresFlag(value = FeatureFlag.OPS_HEALTH, global = true)` (the route has no org variable, so FLAG-01's startup route check rejects a non-global flag), one `@GetMapping`. Return `HealthService.health()`. Annotate with `@Operation` and `@Tag(name = "Admin")` like the other controllers.
   - Contract: run `scripts/export-openapi.sh` and `pnpm gen:api` in this PR.
 
 - [ ] **Step 4: Run it — expect PASS**
@@ -196,4 +199,4 @@
 - [ ] CI is green, including `scripts/pr-size.sh` (≤ 1000 counted lines) and the v1 suite.
 - [ ] The endpoint is 404 with `OPS_HEALTH` off and for non-admins; with the flag on and the admin flag set it returns the JSON in **Produces**.
 - [ ] The OpenAPI export and TS client are regenerated in this PR.
-- [ ] PR description lists what this ticket **Produces** so HLT-03 and HLT-04 can start (the health JSON shape, `RateLimitStore.all()`, the management client).
+- [ ] PR description lists what this ticket **Produces** so HLT-03 and HLT-04 can start (the health JSON shape, `RateLimitStore.all()`) and states that no RabbitMQ management plugin is needed.

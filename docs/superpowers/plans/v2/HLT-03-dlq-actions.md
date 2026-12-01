@@ -19,20 +19,19 @@
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/admin/health/DlqController.java`
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/admin/health/DlqService.java`
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/admin/health/DlqMessageView.java` (records: `DlqListResponse`, `DlqMessageView`, `DlqActionRequest`, `DlqActionResponse`)
-- Modify: `backend/api-app/src/main/java/dev/emitkit/api/admin/health/RabbitManagementClient.java` (add `peek`)
-- Test: `backend/api-app/src/test/java/dev/emitkit/api/admin/health/HLT03DlqIT.java` (Testcontainers RabbitMQ for the AMQP side, same setup as `RabbitTopologyIT`; WireMock for the management peek)
+- Test: `backend/api-app/src/test/java/dev/emitkit/api/admin/health/HLT03DlqIT.java` (Testcontainers RabbitMQ, `@Import({RedisTestConfig.class, PostgresTestConfig.class, RabbitTestConfig.class})` as the v1 ITs do; the test declares `generation.dlq` and the jobs topology itself)
 - Test: `backend/api-app/src/test/java/dev/emitkit/api/admin/health/DlqMessageIdTest.java`
 - Modify: `frontend/openapi.json`, `frontend/src/lib/api/generated/**` (contract regeneration)
 
 ## Interfaces
 
 - **Consumes:**
-  - From HLT-02: `RabbitManagementClient` (base URL, auth, vhost `%2F`), the `HealthController` package.
+  - From HLT-02: the `dev.emitkit.api.admin.health` package and the decision that RabbitMQ is read over AMQP (the production broker has no management plugin). This ticket uses no HTTP client either.
   - From HLT-01: `@PlatformAdmin`.
   - From AUD-01: `AuditRecorder.record(@Nullable String orgId, String action, @Nullable String targetType, @Nullable String targetId, Map<String, ?> metadata)`, `MANDATORY` propagation, so it must run inside a transaction. The `@Audited` aspect is not used, because the platform actions have no org argument to resolve. `audit_events.org_id` is nullable, and `NULL` means platform scope.
   - From common: `Queues.DLQ` (`generation.dlq`), `Queues.JOBS_EXCHANGE`, `Queues.JOBS_ROUTING_KEY`, `ErrorCode`.
 - **Produces:**
-  - Allowed queues: `Set.of(Queues.DLQ)`. Any other name gets `404 NOT_FOUND`. `PUB-04` adds the publish DLQ to this set.
+  - Allowed queues: `DlqService.ROUTES`, a `Map<String, Route>` with one entry, `Queues.DLQ → Route(Queues.JOBS_EXCHANGE, Queues.JOBS_ROUTING_KEY)`. Any other name gets `404 NOT_FOUND`. PUB-04's `publish.dlq` is not served until its owner adds `"publish.dlq" → Route("emitkit.publish", "publish")` to the map (reported to the lead).
   - `GET /api/v1/admin/dlq?queue=generation.dlq` returns `200`:
     ```json
     {
@@ -51,13 +50,13 @@
       ]
     }
     ```
-    Peeks up to **50** messages (`truncated` is true when exactly 50 came back). A missing `queue` is `400 VALIDATION_FAILED`.
+    Peeks up to **50** messages over AMQP (`truncated` is true when exactly 50 came back). A peek takes the messages with `basicGet(queue, false)` on a private channel and closes that channel, which returns every unacked message to the queue; nothing is acked or dropped. Redelivery flags on those messages become `true`. A missing `queue` is `400 VALIDATION_FAILED`.
   - `POST /api/v1/admin/dlq/{queue}/requeue` and `POST /api/v1/admin/dlq/{queue}/discard`, body `{"messageId": "3f9c..."}`. `200` with `{"queue": "generation.dlq", "messageId": "3f9c...", "action": "REQUEUED"}` or `"DISCARDED"`. `404 NOT_FOUND` when the id is not among the first 1000 messages of the queue.
   - **Message id:** `properties.message_id` when non-empty, else the first 32 hex characters of SHA-256 over the raw payload bytes. The id is stable across peeks as long as the message is unchanged.
   - **Run id:** the `runId` field of the JSON payload, or `null` when the payload is not JSON or has no such field.
   - **Death reason:** `reason` of the first `x-death` entry, or `null`. **Death count:** the sum of `count` across `x-death` entries, or `0`.
-  - **Requeue:** publishes the payload to `Queues.JOBS_EXCHANGE` with routing key `Queues.JOBS_ROUTING_KEY`, copies the message properties (including `message_id`) with the `x-death` header removed, waits for publisher confirms, then acks the DLQ message.
-  - **Discard:** acks the DLQ message.
+  - **Requeue:** publishes the payload to the queue's route (for the DLQ, `Queues.JOBS_EXCHANGE` with `Queues.JOBS_ROUTING_KEY`), copies the message properties (including `message_id`) with the `x-death` header removed, waits for the publisher confirm, then acks the DLQ message. No-loss order: publish and confirm first, ack second. A crash between the two leaves the job in both queues (delivered twice, which the pipeline tolerates as a redelivery); it never leaves it in neither. A failed publish or confirm leaves the message in the DLQ.
+  - **Discard:** acks the DLQ message. Every other message the lookup touched is returned to the queue unchanged.
   - **Audit:** `AuditRecorder.record(null, "dlq.requeue" | "dlq.discard", "DLQ_MESSAGE", messageId, metadata)` with `metadata = {"queue": "generation.dlq", "runId": <runId or null>}`. The recorder resolves the actor from the signed-in `EmitKitUser`, so the row has `actor_type = USER` and `actor_id` = the operator's user id, with `org_id` NULL (platform scope).
   - Errors: `404 NOT_FOUND` for a non-admin, a disabled flag, or an unknown queue or message id. `401` for anonymous callers.
 
@@ -69,7 +68,7 @@
 
 ```java
 @Test void list_returnsPeekedMessagesWithRunIdAndDeathReason() throws Exception {
-  // WireMock: POST /api/queues/%2F/generation.dlq/get -> one message:
+  // RabbitMQ container: publish one message to generation.dlq:
   //   payload {"runId":"01JXRUN1","kind":"generation"}, message_id "m-1",
   //   headers x-death [{"reason":"rejected","count":3,"exchange":"emitkit.jobs","routing-keys":["generation"]}]
   mockMvc.perform(get("/api/v1/admin/dlq").param("queue", "generation.dlq").with(sessionFor(admin)))
@@ -80,7 +79,8 @@
       .andExpect(jsonPath("$.messages[0].deathCount").value(3))
       .andExpect(jsonPath("$.truncated").value(false));
 }
-@Test void list_asksForAtMost50AndSetsTruncated() { /* WireMock gets count=50 in the body; 50 returned -> truncated true */ }
+@Test void list_returnsAtMost50AndSetsTruncated() { /* 60 messages in the DLQ: 50 listed, truncated true */ }
+@Test void list_leavesTheQueueUnchanged() { /* after two peeks the DLQ still holds the same messages, same count and order */ }
 @Test void list_unknownQueue_returns404() throws Exception {
   mockMvc.perform(get("/api/v1/admin/dlq").param("queue", "generation.jobs").with(sessionFor(admin)))
       .andExpect(status().isNotFound());
@@ -99,9 +99,9 @@
 
 - [ ] **Step 3: Implement**
 
-  - `RabbitManagementClient.peek(String queue, int count)`: `POST {url}/api/queues/%2F/{queue}/get` with body `{"count": 50, "ackmode": "ack_requeue_true", "encoding": "auto", "truncate": 50000}`. Map each item's `payload`, `properties.message_id`, `properties.headers`, `exchange`, `routing_key`. Return a list of `PeekedMessage(String payload, String messageId, Map<String, Object> headers, String exchange, String routingKey)`.
+  - `DlqService.peek(queue)`: `Connection c = rabbitTemplate.getConnectionFactory().createConnection(); Channel ch = c.createChannel(false)` in try-with-resources, `basicGet(queue, false)` up to 50 times (stop on null), keep each `GetResponse` as `PeekedMessage(byte[] body, String messageId, Map<String,Object> headers, String exchange, String routingKey)`. Closing the channel returns the unacked messages to the queue. Both list and the actions run under one `ReentrantLock` in the service, so two requests on one api instance do not see each other's held messages.
   - `DlqService.list(queue)`: build `DlqMessageView` from each `PeekedMessage` using the rules in **Produces**. Headers shown are every header except `x-death`, as strings.
-  - `DlqController`: `@PlatformAdmin`, `@RequiresFlag(FeatureFlag.OPS_HEALTH)`, `@RequestMapping("/api/v1/admin/dlq")`. Validate the queue against the allowed set in `DlqService`. Throw `AppException(ErrorCode.NOT_FOUND, ...)` for unknown queues.
+  - `DlqController`: `@PlatformAdmin`, `@RequiresFlag(value = FeatureFlag.OPS_HEALTH, global = true)` (no org variable on these routes), `@RequestMapping("/api/v1/admin/dlq")`. Validate the queue against the allowed set in `DlqService`. Throw `AppException(ErrorCode.NOT_FOUND, ...)` for unknown queues.
 
 - [ ] **Step 4: Run it — expect PASS**
 
@@ -156,6 +156,9 @@
   // generation.dlq is empty
 }
 @Test void requeue_dropsXDeathHeaderOnTheNewMessage() { /* header x-death absent on the job-queue message */ }
+@Test void requeue_publishFails_messageStaysInDlqAndNoAuditRow() { /* delete the jobs exchange first: the publish fails, the DLQ still holds the message, audit_events has no row */ }
+@Test void actionOnSecondOfThree_otherTwoStayInOrder() { /* ids a, b, c: discard b -> the DLQ holds a then c; no message is lost or duplicated */ }
+@Test void concurrentRequeueOfTheSameMessage_publishesOnce() { /* two parallel requests: one 200, one 404; generation.jobs holds one message */ }
 @Test void discard_acksAndRemovesTheMessage() throws Exception {
   mockMvc.perform(post("/api/v1/admin/dlq/generation.dlq/discard")
           .contentType(APPLICATION_JSON).content("{\"messageId\":\"m-1\"}")
@@ -195,7 +198,7 @@
 
   - `DlqService` methods `requeue(queue, messageId, operatorUserId)` and `discard(...)`, both `@Transactional` (`org.springframework.transaction.annotation.Transactional`). The order inside the transaction is fixed:
     1. Write the audit row with `AuditRecorder.record(null, action, "DLQ_MESSAGE", messageId, metadata)`. Use a `HashMap` for `metadata`, because `runId` can be null and `Map.of` rejects nulls.
-    2. Run the AMQP work through `RabbitTemplate.execute(ChannelCallback)`. Call `channel.basicGet(queue, false)` in a loop, up to 1000 messages. For each message: compute its id with `messageId(...)`. If it does not match, `basicNack(tag, false, true)`. If it matches, do the action (requeue: `confirmSelect` once, `basicPublish` to `JOBS_EXCHANGE` / `JOBS_ROUTING_KEY` with the copied properties, `waitForConfirmsOrDie(5000)`, then `basicAck`; discard: `basicAck`). Stop at the first match.
+    2. Do the AMQP work on one private channel (`createConnection().createChannel(false)`, closed in `finally`; not the template's shared channel, because `confirmSelect` changes channel state). Call `channel.basicGet(queue, false)` in a loop, up to 1000 messages, and **do not nack the ones that do not match**: nacking with requeue would put the message back at once and the next `basicGet` would return it again. Keep them unacked; closing the channel in `finally` returns them all to the queue in order. On the first message whose `messageId(...)` matches, do the action (requeue: `confirmSelect` once, `basicPublish` to the queue's route with the copied properties, `waitForConfirmsOrDie(5000)`, then `basicAck(tag, false)`; discard: `basicAck(tag, false)`) and stop.
     3. If no message matches, throw `AppException(ErrorCode.NOT_FOUND, "message not in the first 1000")`. The transaction rolls back, so the audit row is removed.
   - The audit row is written first so that an audit failure stops the AMQP work. An AMQP failure rolls back the audit row. The only gap is a failure between the broker ack and the DB commit. Log that case at ERROR with the message id, and accept it.
   - Requeue copies `AMQP.BasicProperties` from the delivery with the `x-death` header removed. Keep the body bytes unchanged.

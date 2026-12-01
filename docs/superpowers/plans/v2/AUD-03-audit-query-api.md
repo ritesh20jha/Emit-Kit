@@ -16,14 +16,14 @@
 
 - Modify: `backend/api-app/src/main/java/dev/emitkit/api/access/Permission.java` (add `AUDIT_VIEW`). `RolePermissions` gives ADMIN `Permission.values()`, so the admin-only rule needs no change there.
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/audit/AuditController.java`, `AuditQueryService.java`, `AuditQuery.java`, `AuditCursor.java`, `AuditEventView.java`, `AuditCsvWriter.java`
-- Modify: `backend/domain/src/main/java/dev/emitkit/domain/AuditEventRepository.java` (no new query methods; the service uses `JdbcClient`, because the filter combinations and keyset cursor are easier to build as SQL)
+- Modify: `backend/api-app/src/test/java/dev/emitkit/api/access/RolePermissionsTest.java` (add the `AUDIT_VIEW` rows: `ADMIN, AUDIT_VIEW, true`, `EDITOR, AUDIT_VIEW, false`, `VIEWER, AUDIT_VIEW, false`; the existing `adminHasEverything` test keeps passing)
 - Modify: `frontend/openapi.json` and `frontend/src/lib/api/generated/schema.d.ts` (regenerate with `scripts/export-openapi.sh`)
 - Test: `backend/api-app/src/test/java/dev/emitkit/api/audit/AUD03AuditQueryIT.java`
 - Test: `backend/api-app/src/test/java/dev/emitkit/api/audit/AuditCsvWriterTest.java`
 
 ## Interfaces
 
-- **Consumes:** `AuditEvent`, `AuditActorType` and `audit_events` (AUD-01); `OrgAccessService.require(orgId, Permission)`; `Page<T>` (`api.common`, fields `items` and `nextCursor`); `@RequiresFlag(FeatureFlag.AUDIT_LOG)` as FLAG-01 defines it; `AppException` with `ErrorCode.VALIDATION_FAILED`.
+- **Consumes:** `AuditEvent`, `AuditActorType` and `audit_events` (AUD-01); `OrgAccessService.require(orgId, Permission)`; `Page<T>` (`api.common`, fields `items` and `nextCursor`); `@RequiresFlag(FeatureFlag.AUDIT_LOG)` as FLAG-01 defines it (the route has `{orgId}`, so the flag resolves the org from the path); `FlagTestSupport` / `FlagSwitch` (FLAG-01 test tree) to switch the flag in ITs; `AppException` with `ErrorCode.VALIDATION_FAILED`; the app's `JsonMapper` (`tools.jackson.databind.json.JsonMapper`) for the `metadata` column.
 
 - **Produces: `GET /api/v1/orgs/{orgId}/audit`**
 
@@ -42,7 +42,7 @@
 
   - **200 JSON** body: `Page<AuditEventView>`, which is `{"items": [...], "nextCursor": "..." | null}`.
   - `AuditEventView`: `{"id", "createdAt", "actorType", "actorId", "action", "targetType", "targetId", "metadata", "ip", "userAgent"}`. `createdAt` is an ISO-8601 UTC string. `metadata` is a JSON object. Nullable fields are `null`.
-  - Ordering is `created_at DESC, id DESC`. Cursor is `base64url("<createdAt ISO-8601>|<id>")`, and the next page is `WHERE (created_at, id) < (:c, :id)`.
+  - Ordering is `created_at DESC, id DESC`. Cursor is `base64url("<createdAt ISO-8601>|<id>")`, and the next page is `WHERE (created_at, id) < (:c, :id)`. Rows can share a `created_at`, so the `id` tie-break is what keeps pages contiguous. Every query has `org_id = :orgId`, so a caller never sees another org's rows or the platform rows (`org_id IS NULL`); a cursor from another org simply continues in this org.
   - **400 VALIDATION_FAILED**: `limit` out of range, `from` later than `to`, unparseable `from`/`to`/`cursor` (message `cursor is malformed`).
   - **Permission**: `Permission.AUDIT_VIEW`. ADMIN only. A non-member gets 404 from `OrgAccessService`. An editor or viewer gets **403 FORBIDDEN**.
   - **Flag**: `@RequiresFlag(FeatureFlag.AUDIT_LOG)` on the controller. Off gives **404 NOT_FOUND**.
@@ -53,7 +53,7 @@
   - Streamed with `StreamingResponseBody`, read in batches of 500 by the keyset above.
   - Header row, exactly: `id,created_at,actor_type,actor_id,action,target_type,target_id,metadata,ip,user_agent`
   - RFC 4180: CRLF line endings. A cell is wrapped in `"` when it holds `,`, `"`, CR or LF, and inner `"` is doubled.
-  - Formula injection: a cell whose first character is `=`, `+`, `-` or `@` gets a `'` prefix before quoting. Applied to every cell.
+  - Formula injection: a cell whose first character is `=`, `+`, `-`, `@`, tab or CR gets a `'` prefix before quoting. Applied to every cell, including `ip` and `user_agent`, which a client controls. (Tab and CR go beyond the brief's `=+-@`; the OWASP CSV-injection list includes them.)
   - `metadata` is written as its JSON text. `created_at` is ISO-8601 UTC.
 
 ## Tasks
@@ -64,6 +64,8 @@
 
 ```java
 // backend/api-app/src/test/java/dev/emitkit/api/audit/AUD03AuditQueryIT.java
+// Class setup: @Import(FlagTestSupport.class); @BeforeEach flags.resetAll() then flags.set(AUDIT_LOG, true).
+// Rows are inserted through AuditEventRepository with fresh org ids per test (audit rows cannot be deleted, so no cleanup).
 @Test void listAsAdmin_newestFirst() { }
 @Test void keysetPagination_fiveRowsLimitTwo_pagesAreContiguous() { }  // 2, 2, 1; no duplicates
 @Test void filterByActorActionTargetType_andTargetId_exactMatch() { }
@@ -71,9 +73,12 @@
 @Test void fromAfterTo_returns400() { }
 @Test void limitZero_returns400() { }
 @Test void malformedCursor_returns400WithMessage() { }
+@Test void sameCreatedAtOnManyRows_idTieBreakKeepsPagesContiguous() { }  // 5 rows with one timestamp, limit 2
+@Test void otherOrgRowsAndPlatformRows_neverReturned() { }  // rows for org B and an org_id NULL row exist; org A's list holds only A's
 @Test void editorRole_returns403() { }
 @Test void nonMember_returns404() { }
-@Test void flagOff_returns404() { }
+@Test void flagOff_returns404() { }                       // AUDIT_LOG off (FlagSwitch.set(AUDIT_LOG, false)): 404 NOT_FOUND, also for an admin
+@Test void flagAllowlistedForOtherOrgOnly_returns404() { }  // allowOrgs(AUDIT_LOG, B): org A -> 404, org B -> 200
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
@@ -82,7 +87,7 @@
 
 - [ ] **Step 3: Implement**
   - Add `AUDIT_VIEW` to `Permission`.
-  - `AuditQueryService.list(orgId, AuditQuery, cursor, limit)` builds one SQL string with optional predicates, `org_id = :orgId`, the keyset predicate, `ORDER BY created_at DESC, id DESC LIMIT :limit + 1`. The extra row sets `nextCursor`.
+  - `AuditQueryService.list(orgId, AuditQuery, cursor, limit)` builds one SQL string with optional predicates (named parameters only, never concatenated values), `org_id = :orgId`, the keyset predicate `(created_at, id) < (:cursorAt, :cursorId)` (bind `cursorAt` as `Timestamp.from(instant)`; AUD-01 stores microsecond-truncated times, so the round trip through the cursor is exact), `ORDER BY created_at DESC, id DESC LIMIT :limit + 1`. The extra row sets `nextCursor`. Read `metadata` with `rs.getString` and parse it with the `JsonMapper` into a `Map`; the same query function serves the CSV batches (`limit 500`).
   - `AuditController` has `@RequestMapping("/api/v1/orgs/{orgId}/audit")` and `@RequiresFlag(FeatureFlag.AUDIT_LOG)`. It calls `orgAccess.require(orgId, Permission.AUDIT_VIEW)`.
 
 - [ ] **Step 4: Run it — expect PASS**
@@ -103,13 +108,18 @@
   // targetId "=HYPERLINK(1)" -> '=HYPERLINK(1)
   // "+1", "-1", "@x" likewise
 }
+@Test void tabAndCrPrefixes_getApostrophe() { }
+@Test void formulaPrefix_appliedBeforeQuoting() { }        // "=a,b" -> "'=a,b" wrapped in quotes: "'=a,b"
 @Test void plainCell_unchanged() { }
+@Test void nullCell_isEmptyField() { }
 
 // backend/api-app/src/test/java/dev/emitkit/api/audit/AUD03AuditQueryIT.java
 @Test void csv_returnsEveryMatchingRowAcrossBatches() { }  // 1,200 rows, batch 500 -> 1,200 data lines
 @Test void csv_headersAndContentDisposition() { }
 @Test void csv_ignoresLimitAndCursor() { }
+@Test void csv_appliesFilters_andOtherOrgRowsNeverIncluded() { }
 @Test void csv_forbiddenForEditor() { }
+@Test void csv_flagOff_returns404() { }
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**

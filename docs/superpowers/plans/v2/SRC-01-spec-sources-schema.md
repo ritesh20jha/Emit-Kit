@@ -170,7 +170,8 @@ CREATE TRIGGER projects_default_spec_source AFTER INSERT ON projects
 INSERT INTO spec_sources (id, project_id, name, slug, kind, spec_path, created_at)
 SELECT upper(substr(md5(p.id || ':default'), 1, 26)), p.id, 'Default', 'default', 'REPO_FILE',
        p.spec_path, p.created_at
-FROM projects p;
+FROM projects p
+ON CONFLICT (project_id, slug) DO NOTHING;
 
 ALTER TABLE generation_runs ADD COLUMN spec_source_id varchar(26) REFERENCES spec_sources (id);
 ALTER TABLE spec_snapshots  ADD COLUMN spec_source_id varchar(26) REFERENCES spec_sources (id);

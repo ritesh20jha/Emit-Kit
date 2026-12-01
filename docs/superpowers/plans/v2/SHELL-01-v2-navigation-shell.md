@@ -20,6 +20,7 @@
 - Modify: `frontend/src/features/orgs/OrgSettings.tsx` (its `PageHeader` moves to `SettingsLayout`)
 - Modify: `frontend/src/features/orgs/index.ts` (export `SettingsLayout`)
 - Modify: `frontend/src/features/shell/Sidebar.tsx` (flag-gated entries, see Interfaces)
+- Modify: `frontend/src/routeTree.gen.ts` (regenerated, not hand-edited)
 - Modify: `frontend/src/features/shell/TopBar.tsx` (adds the `actions` prop: the `TopBarActions` slot the brief names is this prop, not a file; NTF-08 already consumes it this way)
 - Test: `frontend/src/features/orgs/SettingsLayout.test.tsx`
 - Test: `frontend/src/features/shell/SidebarFlags.test.tsx`
@@ -37,6 +38,7 @@ Child routes for Tokens, Invites, Notifications and Credentials are not created 
   - `PageHeader` from `@/ui`; `OrgSettings` today renders `PageHeader title="Settings" description="Organization details and how they are kept in step with GitHub."`.
   - `OrgSettings` from `@/features/orgs`.
   - `Sidebar`, `TopBar` in `src/features/shell/`.
+  - Route guards: this ticket adds no route, so it uses no `featuresQueryOptions`. Page tickets that gate a whole route (`beforeLoad`) use FLAG-01's exported `featuresQueryOptions(orgId)`.
 - **Produces:**
   - Settings sub-nav tabs. `SettingsLayout` renders one `RouteTab` per item below. An item is listed only when `useFeature(flag, orgId)` is true. The General item has no flag and is always listed.
 
@@ -105,7 +107,7 @@ Run (from `frontend/`, Node 22): `pnpm vitest run src/features/orgs/SettingsLayo
    `Outlet` comes from `@tanstack/react-router`.
 3. `routes/_app/orgs/$orgId/settings/index.tsx` holds the old body: `createFileRoute("/_app/orgs/$orgId/settings/")` and `<OrgSettings orgId={orgId} />`.
 4. Export `SettingsLayout` from `features/orgs/index.ts`.
-5. Regenerate the route tree (`pnpm tsr generate` or the dev server; `routeTree.gen.ts` changes with it).
+5. Regenerate the route tree: the TanStack router plugin rewrites `frontend/src/routeTree.gen.ts` during `pnpm build` (there is no separate CLI script). Run it once and commit the result.
 
 - [ ] **Step 4: Run it — expect PASS**
 
@@ -135,7 +137,7 @@ it("shows Audit only when AUDIT_LOG is on", () => { });
 `frontend/src/features/shell/TopBarActions.test.tsx`:
 
 ```tsx
-it("renders the actions slot content", () => { });   // renderWithProviders(<TopBar user={...} actions={<button>Bell</button>} />, { route: "/" }) -> button "Bell" inside [data-slot="top-bar-actions"], before the theme menu
+it("renders the actions slot content", () => { });   // renderWithProviders(<ThemeProvider><TopBar user={...} actions={<button>Bell</button>} /></ThemeProvider>, { route: "/" }) (ThemeMenu needs ThemeProvider, as in shell.test.tsx) -> button "Bell" inside [data-slot="top-bar-actions"], before the theme menu
 it("renders no slot when actions is undefined", () => { }); // container has no [data-slot="top-bar-actions"]
 ```
 
@@ -159,7 +161,7 @@ Run: `pnpm vitest run src/features/shell src/features/orgs` then `pnpm tsc --noE
 ## Done when
 
 - [ ] All tasks above are committed on `ticket/shell-01`.
-- [ ] CI is green, including `scripts/pr-size.sh` (≤ 1000 counted lines) and the v1 suite. Existing `shell.test.tsx` and `OrgSettings` tests still pass.
+- [ ] CI is green, including `scripts/pr-size.sh` (≤ 1000 counted lines) and the v1 suite. Existing `shell.test.tsx`, `commands.test.tsx` and the `OrgSettings` tests in `members.test.tsx` still pass. (The sidebar now reads `GET /me?orgId=` once per org through FLAG-01's `qk.features(orgId)` query, answered by the default MSW `/me` handler, so tests that stub `/me` with their own object keep working: a response without `features` counts as every flag off.)
 - [ ] With every flag off the Settings sub-nav shows General only, the sidebar matches v1, and the top bar looks as before.
 - [ ] `routes/_app/orgs/$orgId/settings.tsx` and `settings/index.tsx` are each under 150 lines.
 - [ ] PR description lists what this ticket **Produces** so dependent tickets can start: the `SettingsLayout` tab table with flags, the header-ownership rule for child pages, the sidebar entries, `TopBarProps.actions`.

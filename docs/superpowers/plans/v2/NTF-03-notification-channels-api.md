@@ -147,7 +147,7 @@ Metadata holds field names only, never a target value. If AUD-01's SpEL cannot r
 
 - [ ] **Step 2: Run it — expect FAIL**
 
-  Run (from `backend/`): `./gradlew :api-app:test --tests 'NTF03ChannelsIT'`
+  Run (from `backend/`): `./gradlew :api-app:test --tests '*NTF03ChannelsIT'`
 
 - [ ] **Step 3: Implement**
 
@@ -158,7 +158,7 @@ Metadata holds field names only, never a target value. If AUD-01's SpEL cannot r
 
 - [ ] **Step 4: Run it — expect PASS**
 
-  Run: `./gradlew :api-app:test --tests 'NTF03ChannelsIT'`
+  Run: `./gradlew :api-app:test --tests '*NTF03ChannelsIT'`
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(api): notification channel schema and target validation"`
 
@@ -188,7 +188,7 @@ Metadata holds field names only, never a target value. If AUD-01's SpEL cannot r
 
 - [ ] **Step 2: Run it — expect FAIL**
 
-  Run: `./gradlew :api-app:test --tests 'NTF03ChannelsIT'`
+  Run: `./gradlew :api-app:test --tests '*NTF03ChannelsIT'`
 
 - [ ] **Step 3: Implement**
 
@@ -199,7 +199,7 @@ Metadata holds field names only, never a target value. If AUD-01's SpEL cannot r
 
 - [ ] **Step 4: Run it — expect PASS**
 
-  Run: `./gradlew :api-app:test --tests 'NTF03ChannelsIT'`
+  Run: `./gradlew :api-app:test --tests '*NTF03ChannelsIT'`
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(api): notification channel CRUD and send-test endpoint"`
 
@@ -218,24 +218,27 @@ Metadata holds field names only, never a target value. If AUD-01's SpEL cannot r
 @Test void muteDelete_idempotent_204() { }
 @Test void mute_withoutRunViewOnProject_403() { }
 @Test void mute_projectOfOrgCallerIsNotIn_404() { }
+@Test void mute_flagOnlyForThisOrg_allowlisted_204() { }
+@Test void mute_flagOff_404() { }
+@Test void projectDetail_emailMutedIsPerUser() { }   // user A muted, user B reads the same project -> false
 @Test void projectDetail_emailMutedFalse_whenFlagOff() { }
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
 
-  Run: `./gradlew :api-app:test --tests 'NTF03RulesMutesIT'`
+  Run: `./gradlew :api-app:test --tests '*NTF03RulesMutesIT'`
 
 - [ ] **Step 3: Implement**
 
   - `NotificationRuleController` at `/api/v1/orgs/{orgId}/notification-rules`: GET and PUT. PUT validates as in **Produces**, deletes with `deleteByOrgId`, then saves the new list. All in one `@Transactional` method.
-  - `NotificationMuteController` at `/api/v1/me/notification-mutes/{projectId}`: PUT and DELETE. Call `projectAccess.require(projectId, Permission.RUN_VIEW)` (missing, deleted or other-org project → 404; no permission → 403), and use `OrgAccessService.currentUserId()` for the user id. Both are idempotent. There is no `{orgId}` in the path, and FLAG-01's `@RequiresFlag` then checks only the global switch, which would 404 an org that is on the allowlist. So this controller does **not** carry `@RequiresFlag`; it calls `featureFlags.isEnabled(FeatureFlag.NOTIFICATIONS, project.getOrgId())` after loading the project and throws `AppException(NOT_FOUND)` when it is off. Test it with `mute_flagOnlyForThisOrg_allowlisted_204`.
-  - `ProjectDetail`: add `boolean emailMuted`. `ProjectController.toDetail` becomes an instance method (or takes the flag value) and fills it from `NotificationMuteRepository.existsByUserIdAndProjectId` for the current `EmitKitUser`, `false` when the flag is off for the project's org or the principal is not an `EmitKitUser`.
+  - `NotificationMuteController` at `/api/v1/me/notification-mutes/{projectId}`: PUT and DELETE. Call `projectAccess.require(projectId, Permission.RUN_VIEW)` (missing, deleted or other-org project → 404; no permission → 403), and use `OrgAccessService.currentUserId()` for the user id. Both are idempotent. The controller carries `@RequiresFlag(FeatureFlag.NOTIFICATIONS)`. The route has no `{orgId}`, but `{projectId}` is a path variable FLAG-01's `FlagOrgResolver` knows, so the flag is checked for the project's org (an unknown project id gives 404 from the resolver). Test it with `mute_flagOnlyForThisOrg_allowlisted_204` and `mute_flagOff_404`.
+  - `ProjectDetail`: add `@Schema(requiredMode = REQUIRED) boolean emailMuted` as the last component (`ProjectController.toDetail` is the only constructor call today). `toDetail` is `private static` and is also used by `createProject`; make it an instance method and inject `NotificationMuteRepository` and `FeatureFlags` into `ProjectController`'s constructor. It fills the field from `existsByUserIdAndProjectId` for the current `EmitKitUser`, and `false` when `FeatureFlags.isEnabled(NOTIFICATIONS, project.getOrgId())` is off or the principal is not an `EmitKitUser`.
   - `EncryptedColumns.ALL`: add the `notification_channels.target_enc` entry.
   - Regenerate the OpenAPI export and the TS client in this PR (`scripts/export-openapi.sh`), as the README requires for backend contract changes.
 
 - [ ] **Step 4: Run it — expect PASS**
 
-  Run: `./gradlew :api-app:test --tests 'NTF03RulesMutesIT'`
+  Run: `./gradlew :api-app:test --tests '*NTF03RulesMutesIT'`
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(api): notification rules, project mutes and emailMuted"`
 

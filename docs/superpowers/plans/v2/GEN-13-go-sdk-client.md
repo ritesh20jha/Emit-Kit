@@ -15,20 +15,20 @@
 ## Files
 
 - Create (module): `backend/generators/go-sdk/build.gradle.kts`, `backend/generators/go-sdk/src/main/java/dev/emitkit/gen/gosdk/{GoSdkGenerator,GoClientView,GoSecurity,package-info}.java`
-- Create (templates): `backend/generators/go-sdk/src/main/resources/templates/go-sdk/{go.mod,client.go,errors.go,custom-doc.go,README.md}.mustache`
-- Create (template docs, not rendered): `backend/generators/go-sdk/src/main/resources/templates/go-sdk/README.md` (GEN-30 format)
+- Create (templates): `backend/generators/go-sdk/src/main/resources/templates/go-sdk/{go.mod,client.go,errors.go,custom-doc.go,README.md}.mustache` (the last is the generated SDK's README)
+- Create (template docs, not rendered, GEN-30 format): `backend/generators/go-sdk/src/main/resources/templates/go-sdk/README.md` (no `.mustache` suffix, so it is a different file from the one above)
 - Create (test): `backend/generators/go-sdk/src/test/java/dev/emitkit/gen/gosdk/{GoSdkGeneratorTest,GoTemplateReadmeTest}.java`; goldens under `backend/generators/go-sdk/src/test/resources/golden/{fixture}/`
 - Modify: `backend/settings.gradle.kts` (add `"generators:go-sdk"` to `include`, after `"generators:java-sdk"`)
 - Modify: `backend/worker-app/build.gradle.kts` (add `implementation(project(":generators:go-sdk"))`)
 - Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/steps/GeneratorRegistry.java` (add `new GoSdkGenerator()` to the no-argument constructor's list)
-- Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/steps/SyntaxCheckStep.java` (`languagesOf`: `sdk/go/` → `go`), `backend/worker-app/src/test/java/dev/emitkit/worker/steps/WRK07SyntaxCheckTest.java` (one case)
+- Create (test): `backend/worker-app/src/test/java/dev/emitkit/worker/steps/GeneratorRegistryGoTest.java`
 - Modify: `backend/spec-engine/src/main/java/dev/emitkit/spec/naming/{Language,ReservedWords,NameStrategy}.java`, `backend/spec-engine/src/test/java/dev/emitkit/spec/naming/NameStrategyTest.java`
 
 ## Interfaces
 
 - **Consumes:** `Generator` (with GEN-30's default `templateName()` → `"go-sdk"` and `templateContractVersion()` → `1`; no override needed), `GeneratorContext`, `GeneratorId.GO_SDK` and `PackageNames.goModulePath()` (CFG-01), `Templates.forGenerator("go-sdk", ctx.templateOverrides())` (GEN-30; built per `generate` call, not held in a static field, because overrides come with the context), `TemplateReadme` (GEN-30 testFixtures), `GeneratedFile`, `FileKind`, `GoldenFiles`, `FixtureSpecs` (core test fixtures), `Operation.securityRequirements()` and `SecurityScheme` (spec-engine).
 - **Produces:**
-- `GoSdkGenerator implements Generator` (`dev.emitkit.gen.gosdk`), id `GO_SDK`, files under `{outputDir}sdk/go/` (the same `sdkRoot(outputDir)` helper as `JavaSdkGenerator`):
+- `GoSdkGenerator implements Generator` (`dev.emitkit.gen.gosdk`), id `GO_SDK`, files under `{outputDir}sdk/go/` (its own `sdkRoot(outputDir)`, a copy of `JavaSdkGenerator`'s package-private helper with `sdk/go/`):
 
   | Path | Kind | Content |
   |---|---|---|
@@ -38,7 +38,7 @@
   | `custom/doc.go` | CUSTOM_STUB | `package custom` with a doc comment saying the folder is user-owned |
   | `README.md` | GENERATED | install (`go get {goModulePath}`), a client example, the option list |
 
-- **Package name:** the last element of `goModulePath`, lowercased, with every character outside `[a-z0-9]` removed; if the result is empty or starts with a digit, `sdk` is prefixed. `github.com/acme/pets-sdk` → `petssdk`. Every generated `.go` file outside `custom/` uses it.
+- **Package name:** the last element of `goModulePath`, lowercased, with every character outside `[a-z0-9]` removed; if the result is empty or starts with a digit, `sdk` is prefixed; if it is a Go keyword (`NameStrategy.forLanguage(Language.GO).isReserved`), `sdk` is appended (`example.com/type` → `typesdk`). `github.com/acme/pets-sdk` → `petssdk`. Every generated `.go` file outside `custom/` uses it.
 - **Client name** `{Client}`: `NameStrategy.forLanguage(Language.GO).type(info.title)`, with `Client` appended unless the name already ends with it. `Petstore` → `PetstoreClient`, `Multi Tag` → `MultiTagClient`.
 - **`client.go`** (imports exactly the packages the rendered file uses; an unused import is a compile error under `go vet`):
   ```go
@@ -92,10 +92,10 @@
   ```
 - **Naming** (`NameStrategy.forLanguage(Language.GO)`; additive, the TypeScript, Python and Java results do not change):
   - `type` and `member` are PascalCase, so every type and field is exported and `encoding/json` can see it. A result that does not start with an upper-case letter (a digit, or a letter without case) gets the prefix `X` instead of the shared `_`: `2fa` → `X2fa`. Go keywords are all lower-case, so a PascalCase name never needs the `_` suffix.
-  - `file` is snake_case. A leading digit gets the prefix `x` (`go build` ignores files starting with `_`). When the stem contains `_` and its last segment is `test` or a GOOS or GOARCH value (`aix android darwin dragonfly freebsd hurd illumos ios js linux netbsd openbsd plan9 solaris wasip1 windows zos 386 amd64 arm arm64 loong64 mips mipsle mips64 mips64le ppc64 ppc64le riscv64 s390x wasm`), `_` is appended, so `pet_test` and `pet_windows` are not treated as test or build-constrained files.
+  - `file` is snake_case (`SnakeCase.join(words, "_")`) and nothing more: GEN-14 names its files `models.go` and `{file(tag)}_service.go`, so the `_test` and GOOS/GOARCH file-name suffix rules can never match a generated file.
   - `ReservedWords.of(GO)` is the 25 Go keywords (`break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var`). GEN-14 uses it for lower-case parameter names.
 - **Errors:** a null or blank `goModulePath` throws `IllegalStateException("goModulePath is required for go")`. CFG-01 rejects that config at save, so this only guards direct callers. The generator is pure; it does no I/O.
-- **Worker:** `SyntaxCheckStep.languagesOf` adds `go` for a path under `sdk/go/`, so the sandbox runs `gofmt` and `go vet` (GEN-19) on it.
+- **Worker:** only the registry. `SyntaxCheckStep.languagesOf` (`sdk/go/` → `go`) and the toolchain image bump belong to GEN-19, which ships them together; adding the mapping here would send `go` to the v1 image, which rejects it (exit 64). Until GEN-19 merges the Go files are not syntax-checked, which is harmless because `SDK_GO` is off.
 
 ## Tasks
 
@@ -113,13 +113,14 @@
   assertThat(go.member("2fa")).isEqualTo("X2fa");
   assertThat(go.type("2fa")).isEqualTo("X2fa");
 }
-@Test void goFilesAreSnakeCaseAndNeverIgnoredOrConstrained() {
+@Test void goFilesAreSnakeCase() {
   var go = NameStrategy.forLanguage(GO);
   assertThat(go.file("Pet Store")).isEqualTo("pet_store");
-  assertThat(go.file("2fa")).isEqualTo("x2fa");
-  assertThat(go.file("PetTest")).isEqualTo("pet_test_");
-  assertThat(go.file("pet_windows")).isEqualTo("pet_windows_");
-  assertThat(go.file("windows")).isEqualTo("windows");
+  assertThat(go.file("HTTPServer")).isEqualTo("http_server");
+}
+@Test void existingLanguagesAreUnchanged() {       // the v1 cases of NameStrategyTest stay as they are; this pins one per language
+  assertThat(NameStrategy.forLanguage(JAVA).file("pet store")).isEqualTo("PetStore");
+  assertThat(NameStrategy.forLanguage(TYPESCRIPT).member("2fa")).isEqualTo("_2fa");
 }
 @ParameterizedTest
 @CsvSource({"type, true", "func, true", "Type, false", "string, false"})
@@ -133,7 +134,7 @@ void goReservedWords(String name, boolean reserved) {
   Run: `cd backend && ./gradlew :spec-engine:test --tests 'dev.emitkit.spec.naming.NameStrategyTest'`
   Expected: compile error, `Language.GO` does not exist.
 
-- [ ] **Step 3: Implement**: add `GO` to `Language`; add `case GO ->` with the keyword set to `ReservedWords.of`; in `NameStrategy.forLanguage` add `case GO -> PascalCase.join(parts)` to `member`, a `case GO` branch to `file` for the file rule, and make `escape` use the `X` prefix for `GO` (a private `exportSafe` helper next to `digitSafe`). Keep every `switch` exhaustive and the existing cases byte-identical; `NameStrategyTest`'s existing cases are the regression check. Update the `member` and `file` Javadoc to name Go.
+- [ ] **Step 3: Implement**: add `GO` to `Language`; add `case GO ->` with the keyword set to `ReservedWords.of`; in `NameStrategy.forLanguage` add `case GO -> PascalCase.join(parts)` to `member`, `case GO -> SnakeCase.join(words(raw), "_")` to `file`, and make `escape` use the `X` prefix for `GO` (a private `exportSafe` helper next to `digitSafe`: the prefix is added when the first character is not an upper-case letter). Keep every `switch` exhaustive and the existing cases byte-identical; `NameStrategyTest`'s existing cases are the regression check. Update the `member` and `file` Javadoc to name Go.
 
 - [ ] **Step 4: Run it — expect PASS**
 
@@ -186,6 +187,9 @@ void matchesGolden(String fixture) {
   assertThat(client).contains("func WithBearerAuth(token string) Option", "func WithBasicAuth(username, password string) Option",
       "func WithHeaderKey(value string) Option", "func WithQueryKey(value string) Option", "func WithOauth(token string) Option");
 }
+@Test void packageNameThatIsAGoKeywordGetsASuffix() {
+  assertThat(content(ctxWithModule("example.com/type"), "petstore", ROOT + "client.go")).contains("\npackage typesdk\n");
+}
 @Test void customStubIsMarked() {
   assertThat(files("petstore")).filteredOn(f -> f.path().equals(ROOT + "custom/doc.go"))
       .singleElement().extracting(GeneratedFile::kind).isEqualTo(FileKind.CUSTOM_STUB);
@@ -194,20 +198,20 @@ void matchesGolden(String fixture) {
   assertThatThrownBy(() -> generator.generate(FixtureSpecs.load("petstore"), ctxWithModule(null)))
       .isInstanceOf(IllegalStateException.class).hasMessage("goModulePath is required for go");
 }
-// content(fixture, path) / files(fixture): generate with ctx() and pick the file, as JavaSdkGeneratorTest does.
+// content(fixture, path) / content(ctx, fixture, path) / files(fixture): generate and pick the file, as JavaSdkGeneratorTest does.
 
 // generators/go-sdk/src/test/java/dev/emitkit/gen/gosdk/GoTemplateReadmeTest.java
 @Test void readmeDocumentsEveryTemplateVariableAndTheContractVersion() {
   var readme = TemplateReadme.parse(resource("templates/go-sdk/README.md"));
   assertThat(readme.contractVersion()).isEqualTo(new GoSdkGenerator().templateContractVersion());
-  for (String template : List.of("go.mod", "client.go", "errors.go", "custom-doc.go", "README.md")) {
+  for (String template : TemplateReadme.templateNames("go-sdk")) {      // every *.mustache under templates/go-sdk/
     assertThat(readme.documentedVariables())
         .containsAll(TemplateReadme.tagNames(resource("templates/go-sdk/" + template + ".mustache")));
   }
 }
 
-// worker-app/src/test/java/dev/emitkit/worker/steps/WRK07SyntaxCheckTest.java (add, same shape as languagesOfJavaCliAndMcpFiles_areListed)
-@Test void languagesOfGoFiles_areListed() { /* a file at generated/sdk/go/client.go → runner.sent contains Tars.LANGUAGES "go" */ }
+// worker-app/src/test/java/dev/emitkit/worker/steps/GeneratorRegistryGoTest.java (new)
+@Test void defaultRegistry_hasTheGoGenerator() { assertThat(new GeneratorRegistry().require(GeneratorId.GO_SDK)).isInstanceOf(GoSdkGenerator.class); }
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
@@ -218,15 +222,15 @@ void matchesGolden(String fixture) {
 - [ ] **Step 3: Implement**
   - `settings.gradle.kts`: `include` the module. `build.gradle.kts` copies `generators/java-sdk/build.gradle.kts` (`id("emitkit.java-conventions")`, `api(project(":generators:core"))`, `implementation(project(":spec-engine"))` if java-sdk declares it, `testImplementation(testFixtures(project(":generators:core")))`).
   - `GoSdkGenerator.generate`: check `goModulePath`, build a `GoClientView` (package, client name, module path, default base URL, security options, version) and render each template with `Templates.forGenerator(templateName(), ctx.templateOverrides())`. Every `.go` file starts with `// Code generated by EmitKit. DO NOT EDIT.` (the standard marker Go tools recognise), except `custom/doc.go`. Output order is fixed (the table order), so goldens are byte-stable.
-  - Templates follow the Interfaces. Write them already `gofmt`-clean (tabs for indentation, aligned struct fields as `gofmt` aligns them), so the sandbox's `gofmt -w` changes nothing and the committed output equals the golden.
+  - Templates follow the Interfaces. Mustache reads `{{` as a tag, and Go composite literals such as `[][]string{{"a"}}` contain it: build those literals in the view (`securityLiteral`, `defaultBaseUrlLiteral`, emitted with `{{{ }}}`) and keep `{{` out of the template text. Write them already `gofmt`-clean (tabs for indentation, aligned struct fields as `gofmt` aligns them), so the sandbox's `gofmt -w` changes nothing and the committed output equals the golden.
   - `templates/go-sdk/README.md`: the GEN-30 layout, `Template contract version: 1`, one row per template, one row per context variable (including loop-local ones such as the scheme fields inside `securityOptions`).
-  - `worker-app`: add the dependency, `new GoSdkGenerator()` in `GeneratorRegistry`, and in `SyntaxCheckStep.languagesOf` an `else if (rel.startsWith("sdk/go/")) languages.add("go");` branch. SRC-04 also edits `languagesOf`; whichever merges second keeps both changes.
+  - `worker-app`: add the dependency and `new GoSdkGenerator()` in `GeneratorRegistry` (GEN-15 and GEN-17 add their generators to the same list; whichever merges later keeps the others).
   - Golden files: run once with `-Dgolden.update=true`, then read every golden file in the diff before committing.
-  - Check the output compiles before committing: for `petstore` and `bookshelf`, copy the generated `sdk/go/` to a temp dir and run `gofmt -l . && go vet ./...` with Go 1.23 (or the GEN-19 image: `docker run --rm -v "$PWD:/w" -w /w emitkit/toolchain:2 sh -c 'gofmt -l . && go vet ./...'`). `gofmt -l` must print nothing.
+  - Check the output compiles before committing, for `petstore`, `auth-schemes` and `reserved-words`: copy the generated `sdk/go/` to a temp dir and run `gofmt -l . && go vet ./...` with a local Go 1.23 (`GOFLAGS=-mod=readonly GOPROXY=off`, as the GEN-19 image sets them). `gofmt -l` must print nothing. GEN-20 later repeats this in the toolchain image for every fixture.
 
 - [ ] **Step 4: Run it — expect PASS**
 
-  Run: `cd backend && ./gradlew :generators:go-sdk:test :worker-app:test --tests 'dev.emitkit.worker.steps.WRK07SyntaxCheckTest' :worker-app:compileJava`
+  Run: `cd backend && ./gradlew :generators:go-sdk:test :worker-app:test --tests 'dev.emitkit.worker.steps.GeneratorRegistryGoTest'`
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(gen): go sdk: module, client, errors"`
 

@@ -22,7 +22,7 @@
 - **Consumes (from NTF-04, package `dev.emitkit.worker.notify`):**
   - `interface NotificationSender { NotificationChannelKind kind(); void send(NotificationMessage message, String target, List<String> recipients); }`. `target` is the decrypted `target_enc` (the webhook URL); the deliverer decrypts it. `recipients` is an empty list for Slack and Discord and is ignored.
   - `TransientSendException` (retried on `notifications.retry.*`) and `PermanentSendException` (no retry; the deliverer records `last_error`). Both are unchecked and take `(String message)`.
-  - `record NotificationMessage(String title, String body, String link, String orgId, String projectId)` and `NotificationContent.of(DomainEvent event, String publicUrl)`. `link` is an absolute URL or `null`.
+  - `record NotificationMessage(String title, String body, String link, String orgId, String projectId)` and `NotificationContent.of(DomainEvent event, String webBaseUrl)`. The base is `emitkit.web.base-url` (env `EMITKIT_WEB_BASE_URL`), which NTF-04 adds to the worker; `link` is an absolute `{webBaseUrl}/runs/{id}` or `{webBaseUrl}/projects/{id}/versions` URL, or `null`. This ticket does not touch `application.yml`.
   - `NotificationChannelKind {EMAIL, SLACK, DISCORD}` in `dev.emitkit.domain` (NTF-03).
   - Event records from NTF-01 (`dev.emitkit.common.events`).
 - **Produces:**
@@ -149,7 +149,7 @@
   Run: `./gradlew :worker-app:test --tests 'SlackSenderTest'`
 
 - [ ] **Step 3: Implement**
-  - `WebhookPost` (package-private, `final`): `static void post(String kind, String target, Object body)`. Serialise with a static `tools.jackson.databind.json.JsonMapper` (Jackson 3, as `CalcVersionStep` does). Build the request with `HttpRequest.newBuilder(URI.create(target)).timeout(Duration.ofSeconds(10)).header("Content-Type", "application/json").POST(...)`. Map outcomes with the table in **Produces**.
+  - `WebhookPost` (package-private, `final`): `static void post(String kind, String target, Object body)`. Serialise with a static `tools.jackson.databind.json.JsonMapper` (Jackson 3, as `BreakingGateStep` does). Build the request with `HttpRequest.newBuilder(URI.create(target)).timeout(Duration.ofSeconds(10)).header("Content-Type", "application/json").POST(...)`. Map outcomes with the table in **Produces**.
   - `SlackSender`: build the body with `LinkedHashMap`/`List` (no Block Kit library), applying the limits in **Produces**, then call `WebhookPost.post("slack", target, body)`.
 
 - [ ] **Step 4: Run it — expect PASS**

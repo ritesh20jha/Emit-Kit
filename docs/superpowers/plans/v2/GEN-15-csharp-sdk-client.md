@@ -14,68 +14,74 @@
 
 ## Files
 
-- Create (module): `backend/generators/csharp-sdk/build.gradle.kts`, `backend/generators/csharp-sdk/src/main/java/dev/emitkit/gen/csharpsdk/{CSharpSdkGenerator,CSharpClientView,package-info}.java`
-- Create (templates): `backend/generators/csharp-sdk/src/main/resources/templates/csharp-sdk/{project.csproj,client.cs,client-options.cs,api-exception.cs,transport.cs,custom-client.cs,README.md}.mustache`
-- Create (test): `backend/generators/csharp-sdk/src/test/java/dev/emitkit/gen/csharpsdk/CSharpSdkGeneratorTest.java`; goldens under `src/test/resources/golden/{fixture}/`
-- Modify: `backend/settings.gradle.kts` (add `"generators:csharp-sdk"`), `backend/worker-app/build.gradle.kts` (add the dependency), `backend/worker-app/src/main/java/dev/emitkit/worker/steps/GeneratorRegistry.java` (add `new CSharpSdkGenerator()`)
-- Modify: `backend/spec-engine/src/main/java/dev/emitkit/spec/naming/Language.java` (add `CSHARP`), `ReservedWords.java` (C# keywords), `NameStrategy.java` (C# cases; escape with `@`), `backend/spec-engine/src/test/java/dev/emitkit/spec/naming/NameStrategyTest.java`
+- Create (module): `backend/generators/csharp-sdk/build.gradle.kts`, `backend/generators/csharp-sdk/src/main/java/dev/emitkit/gen/csharpsdk/{CSharpSdkGenerator,CSharpClientView,CSharpNames,package-info}.java`
+- Create (templates): `backend/generators/csharp-sdk/src/main/resources/templates/csharp-sdk/{project.csproj,client.cs,client-options.cs,api-exception.cs,transport.cs,custom-client.cs,README.md}.mustache` (the last is the generated SDK's README)
+- Create (template docs, not rendered, GEN-30 format): `backend/generators/csharp-sdk/src/main/resources/templates/csharp-sdk/README.md`
+- Create (test): `backend/generators/csharp-sdk/src/test/java/dev/emitkit/gen/csharpsdk/{CSharpSdkGeneratorTest,CSharpTemplateReadmeTest}.java`; goldens under `src/test/resources/golden/{fixture}/`; `backend/worker-app/src/test/java/dev/emitkit/worker/steps/GeneratorRegistryCSharpTest.java`
+- Modify: `backend/settings.gradle.kts` (add `"generators:csharp-sdk"`), `backend/worker-app/build.gradle.kts` (add the dependency), `backend/worker-app/src/main/java/dev/emitkit/worker/steps/GeneratorRegistry.java` (add `new CSharpSdkGenerator()`; GEN-13 and GEN-17 edit the same list, so whichever merges later keeps the others)
+- Modify (additive only): `backend/spec-engine/src/main/java/dev/emitkit/spec/naming/Language.java` (add `CSHARP`), `ReservedWords.java` (C# keywords and the `case CSHARP` of `of`), `NameStrategy.java` (`CSHARP` in the `member` and `file` switches; `@` prefix in `escape`), `backend/spec-engine/src/test/java/dev/emitkit/spec/naming/NameStrategyTest.java`. Adding an enum value breaks every exhaustive `switch (language)`, so all three switches are edited in this PR and the v1 cases stay byte-identical.
 
 ## Interfaces
 
-- **Consumes:** `Generator`, `GeneratorContext`, `GeneratorId.CSHARP_SDK`, `PackageNames.nugetPackageId()` (CFG-01), `GeneratorContext.version()`, `TemplateResolver` (GEN-30, same shape as `Templates`), `GeneratedFile`, `FileKind`, `GoldenFiles`, `FixtureSpecs`, `NameStrategy.forLanguage(Language.CSHARP)`.
+- **Consumes:** `Generator` (GEN-30 default `templateName()` → `"csharp-sdk"`, `templateContractVersion()` → 1; no override), `GeneratorContext` (with `templateOverrides()`), `GeneratorId.CSHARP_SDK` and `PackageNames.nugetPackageId()` (CFG-01), `Templates.forGenerator("csharp-sdk", ctx.templateOverrides())` (GEN-30, built per `generate` call), `TemplateReadme` (GEN-30 testFixtures), `GeneratedFile`, `FileKind`, `GoldenFiles`, `FixtureSpecs`, `Operation.securityRequirements()`, `SecurityScheme`, `NameStrategy.forLanguage(Language.CSHARP)`.
 - **Produces:**
-- `CSharpSdkGenerator implements Generator`, id `CSHARP_SDK`, files under `{outputDir}sdk/csharp/`:
+- `CSharpSdkGenerator implements Generator` (`dev.emitkit.gen.csharpsdk`), id `CSHARP_SDK`, files under `{outputDir}sdk/csharp/` (its own `sdkRoot(outputDir)`, the same normalisation as `JavaSdkGenerator`'s):
 
   | Path | Kind | Content |
   |---|---|---|
-  | `{PackageId}.csproj` | GENERATED | `Microsoft.NET.Sdk`, `net8.0`, `Nullable` and `ImplicitUsings` enabled, `PackageId`, `Version` = `ctx.version()` |
-  | `{Api}Client.cs` | GENERATED | `public sealed class {Api}Client` |
+  | `{PackageId}.csproj` | GENERATED | `Microsoft.NET.Sdk`, `net8.0`, `Nullable` and `ImplicitUsings` enabled, `PackageId`, `AssemblyName`, `RootNamespace`, `Version` = `ctx.version()`, no `PackageReference` (System.Text.Json ships with net8.0, so the offline restore needs nothing) |
+  | `{Client}.cs` | GENERATED | `public sealed class {Client}` |
   | `ClientOptions.cs` | GENERATED | `public sealed record ClientOptions` |
   | `ApiException.cs` | GENERATED | `public class ApiException : Exception` |
-  | `Internal/Transport.cs` | GENERATED | `internal` JSON and request helpers, see below |
-  | `Custom/CustomClient.cs` | CUSTOM_STUB | `namespace {PackageId}.Custom;` with an empty `internal static class CustomExtensions` |
-  | `README.md` | GENERATED | GEN-30 README format |
+  | `Internal/Transport.cs` | GENERATED | `internal static class Transport`: the JSON options and `Format` |
+  | `Custom/CustomClient.cs` | CUSTOM_STUB | `namespace {Namespace}.Custom;` with an empty `internal static class CustomExtensions` |
+  | `README.md` | GENERATED | install (`dotnet add package {PackageId}`) and a client example |
 
-- **Namespace:** `{PackageId}` verbatim (the NuGet package ID is also the root namespace).
-- **Client name:** `NameStrategy.forLanguage(Language.CSHARP).type(info.title)` with `Client` appended once.
+- **Namespace** `{Namespace}` = `CSharpNames.namespaceOf(packageId)`: each `.`-separated segment with every character outside `[A-Za-z0-9_]` replaced by `_`, a `_` prefix when it starts with a digit, and an `@` prefix when it is a C# keyword (`Acme.Pets-Sdk` → `Acme.Pets_Sdk`; CFG-01 allows `-` after the first segment). The `.csproj` file name and `PackageId` stay the raw package ID. Every generated `.cs` file uses `namespace {Namespace};` (or `{Namespace}.Models` / `.Resources` in GEN-16).
+- **Client name** `{Client}`: `NameStrategy.forLanguage(Language.CSHARP).type(info.title)` with `Client` appended once.
 - **`ClientOptions`:**
   ```csharp
   public sealed record ClientOptions {
-      public Uri BaseUrl { get; init; }                       // default: first server URL
-      public string? BearerToken { get; init; }               // Authorization: Bearer
+      public Uri BaseUrl { get; init; } = new("https://api.bookshelf.example.com/v1");  // first absolute http(s) server URL without '{'; otherwise `required` and no initialiser
+      public string? BearerToken { get; init; }               // every bearer, oauth2 and openIdConnect scheme
       public string? BasicUsername { get; init; }
       public string? BasicPassword { get; init; }
-      public IReadOnlyDictionary<string, string> ApiKeys { get; init; }  // keyed by scheme name
-      public IReadOnlyDictionary<string, string> Headers { get; init; }  // sent on every request
+      public IReadOnlyDictionary<string, string> ApiKeys { get; init; } = new Dictionary<string, string>();  // keyed by scheme name
+      public IReadOnlyDictionary<string, string> Headers { get; init; } = new Dictionary<string, string>();  // sent on every request
   }
   ```
-  Basic credentials are sent when both username and password are set. An API key is sent in the header, query string or cookie that its scheme names.
 - **Client constructor and transport:**
   ```csharp
   public sealed class PetstoreClient {
-      public PetstoreClient(ClientOptions options, HttpClient? httpClient = null);
+      public PetstoreClient(ClientOptions options, HttpClient? httpClient = null);   // a null HttpClient is created and owned by the client
       // GEN-16 adds one public property per tag here, e.g. public PetsApi Pets { get; }
       internal Task<TResponse?> SendAsync<TResponse>(HttpMethod method, string path,
           IEnumerable<KeyValuePair<string, string?>> query,
           IEnumerable<KeyValuePair<string, string>> headers,
+          IReadOnlyList<IReadOnlyList<string>> security,       // Operation.securityRequirements(), as a literal
           object? body, CancellationToken cancellationToken);
-      internal Task SendAsync(HttpMethod method, string path,
-          IEnumerable<KeyValuePair<string, string?>> query,
-          IEnumerable<KeyValuePair<string, string>> headers,
-          object? body, CancellationToken cancellationToken);
+      internal Task SendAsync(HttpMethod method, string path, /* same parameters */ CancellationToken cancellationToken);
+  }
+  internal static class Transport {
+      internal static readonly JsonSerializerOptions Json;   // DefaultIgnoreCondition = WhenWritingNull
+      internal static string Format(object value);           // invariant culture: bool "true"/"false", DateTimeOffset "O", DateOnly "yyyy-MM-dd", else Convert.ToString(value, CultureInfo.InvariantCulture)
   }
   ```
-  Both overloads serialise `body` with `System.Text.Json` (camelCase is not applied; property names come from the models), send through the `HttpClient`, throw `ApiException` for any non-success status, and deserialise the body into `TResponse` when it is non-empty.
+  - **URL:** `options.BaseUrl.AbsoluteUri.TrimEnd('/') + path` plus `?` and the query pairs (value not null) as `Uri.EscapeDataString(name)=Uri.EscapeDataString(value)` joined by `&`. Never `new Uri(baseUri, path)`: a path starting with `/` would drop the `/v1` of a base URL such as `https://api.bookshelf.example.com/v1`. `path` arrives already expanded and escaped by GEN-16.
+  - **Request:** `body` is serialised with `Transport.Json` and sent as `application/json` when not null; `Accept: application/json`; `options.Headers`, then the call's `headers`.
+  - **Security** (the same selection rule as the Go SDK): the first alternative in `security` whose schemes all have a credential is applied and nothing else; an empty alternative is satisfied at once and sends nothing; when none is satisfied no credential is sent. A scheme's credential: bearer, oauth2 and openIdConnect → `Authorization: Bearer {BearerToken}`; `http` basic → `Authorization: Basic ...` when both username and password are set; `apiKey` → `ApiKeys[schemeName]` in the header, query string (appended to the query pairs) or `Cookie` header that the scheme's `in` names.
+  - **Response:** a non-success status throws `ApiException` with the body read in full; otherwise a non-empty body is deserialised into `TResponse` (`null` for an empty one).
 - **`ApiException`:**
   ```csharp
   public class ApiException : Exception {
       public int StatusCode { get; }
       public string Body { get; }
-      public ApiException(int statusCode, string body) : base($"HTTP {statusCode}") { }
+      public ApiException(int statusCode, string body) : base($"HTTP {statusCode}") { StatusCode = statusCode; Body = body; }
   }
   ```
-- **Errors:** a null `nugetPackageId` throws `IllegalStateException("nugetPackageId is required for csharp")`. No I/O.
-- **Naming:** `Language.CSHARP`: type, member and file are PascalCase. C# keywords are reserved; `escape` prefixes them with `@` (for example a camelCase parameter named `class` is emitted as `@class`).
+- **Errors:** a null or blank `nugetPackageId` throws `IllegalStateException("nugetPackageId is required for csharp")`. No I/O.
+- **Naming** (additive; the TypeScript, Python and Java results do not change): `Language.CSHARP` type, member and file are PascalCase. The 77 C# keywords are reserved; `escape` prefixes a reserved name with `@`. PascalCase names never match a (lower-case) keyword, so the `@` only fires for the camelCase parameter names that GEN-16 builds (`class` → `@class`).
+- **Type-name clashes** (`CSharpNames.safeTypeName(name, taken)`, used by GEN-16): a schema, tag-resource or enum name that equals one the generated code uses (`Task`, `CancellationToken`, `Uri`, `List`, `Dictionary`, `KeyValuePair`, `DateTimeOffset`, `DateOnly`, `HttpMethod`, `HttpClient`, `Exception`, `JsonNode`, `Object`, `String`, `ApiException`, `ClientOptions`, `Transport`, the client name, or an already taken name) gets `Model` appended, repeated until free. `taken` is filled in schema-map order, so the result is stable.
 
 ## Tasks
 
@@ -90,6 +96,14 @@
   assertThat(cs.member("pet_id")).isEqualTo("PetId");
   assertThat(cs.type("list-pets")).isEqualTo("ListPets");
 }
+@Test void csharpEscapesKeywordsWithAt() {
+  assertThat(NameStrategy.forLanguage(CSHARP).member("class")).isEqualTo("Class");   // Pascal, never a keyword
+  assertThat(NameStrategy.forLanguage(CSHARP).type("2fa")).isEqualTo("_2fa");
+}
+@Test void existingLanguagesAreUnchangedByCsharp() {
+  assertThat(NameStrategy.forLanguage(JAVA).member("pet_id")).isEqualTo("petId");
+  assertThat(NameStrategy.forLanguage(PYTHON).file("PetStore")).isEqualTo("pet_store");
+}
 @ParameterizedTest
 @CsvSource({"CSHARP, class, true", "CSHARP, string, true", "CSHARP, Class, false", "CSHARP, Task, false"})
 void csharpKeywords(Language language, String name, boolean reserved) {
@@ -101,7 +115,7 @@ void csharpKeywords(Language language, String name, boolean reserved) {
 
   Run: `cd backend && ./gradlew :spec-engine:test --tests 'dev.emitkit.spec.naming.NameStrategyTest'`
 
-- [ ] **Step 3: Implement**: add `CSHARP` to `Language`, the C# keyword set (abstract as base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach goto if implicit in int interface internal is lock long namespace new null object operator out override params private protected public readonly ref return sbyte sealed short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using virtual void volatile while) to `ReservedWords`, `case CSHARP` in `member`, `type` and `file` (Pascal), and an `@` prefix in `escape` for C#. Add `generators:csharp-sdk` to `settings.gradle.kts` and create the module (`build.gradle.kts` as in GEN-13).
+- [ ] **Step 3: Implement**: add `CSHARP` to `Language`, the C# keyword set (abstract as base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach goto if implicit in int interface internal is lock long namespace new null object operator out override params private protected public readonly ref return sbyte sealed short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using virtual void volatile while) to `ReservedWords`, `case CSHARP -> PascalCase.join(parts)` in `member`, `case CSHARP -> type(raw)` in `file`, and the `@` prefix in `escape` for C# (the digit prefix `_` stays). Add `generators:csharp-sdk` to `settings.gradle.kts` and create the module (`build.gradle.kts` as in GEN-13).
 
 - [ ] **Step 4: Run it — expect PASS**
 
@@ -127,12 +141,27 @@ void matchesGolden(String fixture) {
 @Test void idIsCSHARP_SDK() { assertThat(generator.id()).isEqualTo(GeneratorId.CSHARP_SDK); }
 @Test void csprojTargetsNet8AndCarriesThePackageId() {
   assertThat(content("petstore", ROOT + "Acme.PetsSdk.csproj"))
-      .contains("<TargetFramework>net8.0</TargetFramework>")
-      .contains("<PackageId>Acme.PetsSdk</PackageId>")
-      .contains("<Nullable>enable</Nullable>");
+      .contains("<TargetFramework>net8.0</TargetFramework>", "<PackageId>Acme.PetsSdk</PackageId>",
+          "<Nullable>enable</Nullable>", "<Version>1.0.0</Version>")
+      .doesNotContain("PackageReference");
 }
 @Test void namespaceIsThePackageId() {
   assertThat(content("petstore", ROOT + "PetstoreClient.cs")).contains("namespace Acme.PetsSdk;");
+}
+@Test void namespaceReplacesCharactersThatAreNotIdentifiers() {
+  assertThat(CSharpNames.namespaceOf("Acme.Pets-Sdk")).isEqualTo("Acme.Pets_Sdk");
+  assertThat(CSharpNames.namespaceOf("Acme.2fa")).isEqualTo("Acme._2fa");
+  assertThat(CSharpNames.namespaceOf("Acme.event")).isEqualTo("Acme.@event");
+}
+@Test void baseUrlKeepsItsPathAndDefaultsToTheFirstServer() {
+  assertThat(content("bookshelf", ROOT + "ClientOptions.cs")).contains("new(\"https://api.bookshelf.example.com/v1\")");
+  assertThat(content("bookshelf", ROOT + "BookshelfApiClient.cs")).contains("TrimEnd('/') + path");
+}
+@Test void everySchemeHasACredentialPath_apiKeysAreKeyedBySchemeName() {
+  assertThat(content("auth-schemes", ROOT + "ClientOptions.cs")).contains("BearerToken", "BasicUsername", "ApiKeys");
+}
+@Test void securityIsSelectedPerOperation() {
+  assertThat(content("auth-schemes", ROOT + "AuthSchemesClient.cs")).contains("IReadOnlyList<IReadOnlyList<string>> security");
 }
 @Test void clientIsTitleCasedAndSuffixedOnce() {
   assertThat(content("petstore", ROOT + "PetstoreClient.cs")).contains("public sealed class PetstoreClient");
@@ -141,15 +170,21 @@ void matchesGolden(String fixture) {
   assertThat(content("petstore", ROOT + "ApiException.cs"))
       .contains("public int StatusCode { get; }", "public string Body { get; }");
 }
-@Test void customStubIsMarked() { /* Custom/CustomClient.cs is CUSTOM_STUB */ }
-@Test void missingPackageIdFailsWithAClearMessage() { /* IllegalStateException, "nugetPackageId is required" */ }
+@Test void customStubIsMarked() { /* Custom/CustomClient.cs has kind CUSTOM_STUB, as JavaSdkGeneratorTest checks custom/package-info.java */ }
+@Test void missingPackageIdFailsWithAClearMessage() { /* IllegalStateException, message "nugetPackageId is required for csharp" */ }
+@Test void typeNameClashGetsModelSuffix() {
+  assertThat(CSharpNames.safeTypeName("Task", Set.of())).isEqualTo("TaskModel");
+  assertThat(CSharpNames.safeTypeName("Pet", Set.of("Pet"))).isEqualTo("PetModel");
+}
+// ctx(): new GeneratorContext(".emitkit/", "1.0.0", new PackageNames(null, "pets", null, null, null, null, "Acme.PetsSdk", null, null), List.of("csharp"), Optional.empty())
+// CSharpTemplateReadmeTest: the same three checks as GoTemplateReadmeTest (GEN-13) for "csharp-sdk".
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
 
   Run: `cd backend && ./gradlew :generators:csharp-sdk:test`
 
-- [ ] **Step 3: Implement** `CSharpSdkGenerator` and `CSharpClientView` (namespace, client name, server URL, security schemes, tags). Templates follow the Interfaces. `Transport` is the only place that calls `HttpClient`; it builds the query string with `Uri.EscapeDataString` and sets headers and cookies from `ClientOptions`. Golden files: run with `-Dgolden.update=true`, then read every golden file in the diff.
+- [ ] **Step 3: Implement** `CSharpSdkGenerator`, `CSharpClientView` (namespace, client name, default server URL literal, security literal) and `CSharpNames`. Templates follow the Interfaces; build C# literals such as the `security` argument in the view and keep `{{` out of template text (Mustache reads it as a tag). The client's `SendAsync` is the only place that calls `HttpClient`. Golden files: run with `-Dgolden.update=true`, then read every golden file in the diff. Compile the output for `petstore`, `auth-schemes` and `reserved-words` before committing: copy `sdk/csharp/` to a temp dir and run `dotnet build -nologo` with a local .NET 8 SDK (GEN-20 repeats it for every fixture in the toolchain image).
 
 - [ ] **Step 4: Run it — expect PASS**
 
@@ -162,21 +197,21 @@ void matchesGolden(String fixture) {
 - [ ] **Step 1: Write the failing test**
 
 ```java
-// worker-app/src/test/java/dev/emitkit/worker/steps/GeneratorSelectionV2Test.java (add to GEN-13's list)
+// worker-app/src/test/java/dev/emitkit/worker/steps/GeneratorRegistryCSharpTest.java (new)
 @Test void csharpGeneratorIsRegistered() {
-  assertThat(new GeneratorRegistry().get(GeneratorId.CSHARP_SDK)).isInstanceOf(CSharpSdkGenerator.class);
+  assertThat(new GeneratorRegistry().require(GeneratorId.CSHARP_SDK)).isInstanceOf(CSharpSdkGenerator.class);
 }
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
 
-  Run: `cd backend && ./gradlew :worker-app:test --tests 'dev.emitkit.worker.steps.GeneratorSelectionV2Test'`
+  Run: `cd backend && ./gradlew :worker-app:test --tests 'dev.emitkit.worker.steps.GeneratorRegistryCSharpTest'`
 
 - [ ] **Step 3: Implement**: add `implementation(project(":generators:csharp-sdk"))` to `worker-app/build.gradle.kts` and `new CSharpSdkGenerator()` to `GeneratorRegistry`'s default list.
 
 - [ ] **Step 4: Run it — expect PASS**
 
-  Run: `cd backend && ./gradlew :worker-app:test --tests 'dev.emitkit.worker.steps.*'`
+  Run: `cd backend && ./gradlew :worker-app:test --tests 'dev.emitkit.worker.steps.GeneratorRegistryCSharpTest' :worker-app:compileJava`
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(worker): register csharp sdk generator"`
 
@@ -187,4 +222,4 @@ void matchesGolden(String fixture) {
 - [ ] All tasks above are committed on `ticket/gen-15`.
 - [ ] CI is green, including `scripts/pr-size.sh` (≤ 1000 counted lines) and the v1 suite.
 - [ ] The feature is off by default behind `SDK_CSHARP` and on when the flag is on.
-- [ ] PR description lists what this ticket **Produces**: the file list, `ClientOptions` fields, the `Transport` `SendAsync` signatures, `ApiException` members, and the namespace rule for GEN-16.
+- [ ] PR description lists what this ticket **Produces**: the file list, `ClientOptions` fields, the `SendAsync` signatures (including `security`), `Transport.Json` and `Transport.Format`, `ApiException` members, `CSharpNames.namespaceOf` / `safeTypeName`, and the namespace rule for GEN-16. Note that `SyntaxCheckStep.languagesOf` for `sdk/csharp/` is GEN-19's, not this ticket's.

@@ -25,10 +25,11 @@
 - Modify: `backend/domain/src/main/java/dev/emitkit/domain/NotificationRuleRepository.java` (matching-channel query) and `NotificationMuteRepository.java` (muted-email query), both created by NTF-03
 - Modify (only if FLAG-01 did not already register it in the worker): `backend/worker-app/src/main/java/dev/emitkit/worker/config/WorkerPersistenceConfig.java` (`@Import(FeatureFlags.class)`; the worker does not scan `dev.emitkit.domain`)
 - Create: `backend/worker-app/src/main/resources/templates/notifications/event-email.html`
-- Modify: `backend/worker-app/src/main/resources/application.yml` (`spring.mail.*`, `emitkit.worker.notifications.mail-from`, `emitkit.public-url`)
-- Modify: `backend/gradle/libs.versions.toml` (add `spring-boot-starter-mail`, `spring-boot-starter-thymeleaf`, `greenmail-junit5` at a release at least two weeks old)
+- Modify: `backend/worker-app/src/main/resources/application.yml` (`spring.mail.*`, `emitkit.worker.notifications.mail-from`; the SPA base URL is the existing `emitkit.web.base-url`)
+- Modify: `deploy/compose/docker-compose.prod.yml` (worker `environment`: `EMITKIT_WEB_BASE_URL: https://${EMITKIT_SITE_ADDRESS}` as on the api service, which the worker lacks today, plus `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD`, `EMITKIT_MAIL_FROM` read from `.env.prod` with empty or sensible defaults) and `deploy/compose/.env.prod.example` (document the five mail variables). With no SMTP host set, sends fail as transient errors and show up as the channel's last error
+- Modify: `backend/gradle/libs.versions.toml` (add `spring-boot-starter-mail` and `spring-boot-starter-thymeleaf` with no version, as the other Boot starters in the catalog, and `greenmail-junit5 = com.icegreen:greenmail-junit5` pinned to an exact 2.1.x release at least two weeks old)
 - Modify: `backend/worker-app/build.gradle.kts` (add the two starters and `testImplementation(libs.greenmail.junit5)`)
-- Test: `backend/worker-app/src/test/java/dev/emitkit/worker/notify/NTF04DispatcherIT.java` (GreenMail, Testcontainers Postgres and RabbitMQ, a fake `NotificationSender` bean for retry tests)
+- Test: `backend/worker-app/src/test/java/dev/emitkit/worker/notify/NTF04DispatcherIT.java` (`@SpringBootTest` with the properties and `@ActiveProfiles("test")` of `messaging/RabbitTopologyIT`, Testcontainers Postgres and RabbitMQ the same way, plus a `redis:8.10.3-alpine` `GenericContainer` with `@ServiceConnection(name = "redis")` for the claim, GreenMail, a fake `NotificationSender` bean for retry tests)
 
 ## Interfaces
 
@@ -91,6 +92,10 @@ public interface DirectNotificationHandler {
 5. Map to a `NotificationEvent` (table above). No mapping: ack and stop.
 6. Matching rules: rows where `org_id = event.orgId()` and `event` matches and (`project_id IS NULL` or `project_id = event.projectId()`). Keep only enabled channels. For each distinct channel, publish `NotificationDeliveryJob(eventJson, channelId, 0)` to `notifications.deliver`.
 
+**Listener settings.** The worker's `application.yml` sets `spring.rabbitmq.listener.simple.acknowledge-mode: manual`, `prefetch: 1` and `concurrency: 4` for every listener. Both new listeners override that on the annotation: `@RabbitListener(queues = ..., ackMode = "AUTO", concurrency = "2")`. With `AUTO`, returning normally acks, and a listener that catches every exception therefore acks always, so nothing falls into the broker's requeue loop. Neither listener takes a `Channel` or a delivery tag. The dispatcher catches any `RuntimeException` (database or Redis down), logs ERROR with the event id and type, and acks: that event is dropped, which matches the at-most-once rule below.
+
+**Delivery guarantee.** Per (event, channel) the send is at most once: the claim is taken before the send, so a worker that dies between the claim and the send loses that notification, and a redelivered job is never sent twice. This is the chosen trade; the pinned test is `redeliveredEvent_sentOnce`.
+
 **Deliverer flow** (`notifications.deliver`). The listener catches every exception itself and always acks, so nothing falls into the broker's requeue loop.
 
 Direct jobs (`channelId == null`):
@@ -131,16 +136,16 @@ Exceptions (both unchecked, extending `RuntimeException`): `TransientSendExcepti
 public void sendHtml(List<String> to, String subject, String html);
 ```
 
-`send(message, target, recipients)` renders `notifications/event-email` with `TemplateEngine` (variables `title`, `body`, `link`) and calls `sendHtml(recipients, message.title(), html)`. The subject is `message.title()`. It sends with `JavaMailSender`, one message to all recipients. From address: `emitkit.worker.notifications.mail-from`, default `EmitKit <no-reply@emitkit.local>`. Failure classification:
+`send(message, target, recipients)` renders `notifications/event-email` with `TemplateEngine` (variables `title`, `body`, `link`) and calls `sendHtml(recipients, message.title(), html)`. The subject is `message.title()` with every CR and LF replaced by a space (a repository name or version string must not be able to inject a header). It sends with `JavaMailSender`, one message to all recipients. From address: `emitkit.worker.notifications.mail-from`, default `EmitKit <no-reply@emitkit.local>`. Failure classification:
 - `PermanentSendException`: `MailAuthenticationException`, `MailParseException`, or a `MailSendException` where any failed-address status is 5xx.
 - `TransientSendException`: everything else, including connection errors and 4xx.
 
 `NotificationMessage` (record): `String title, String body, String link, String orgId, String projectId`.
 
-`NotificationContent` builds title, body and link from the event. `publicUrl` is `emitkit.public-url`, the same key and env var as the API (`EMITKIT_PUBLIC_URL`).
-- Run events (`RunFinished`, `ApprovalRequested`): link `{publicUrl}/runs/{runId}`.
+`NotificationContent` builds title, body and link from the event. Links point at the web app, so the base is `emitkit.web.base-url` (env `EMITKIT_WEB_BASE_URL`), the key `CommitOutputStep` already reads in the worker. Do not use `emitkit.public-url`: that is the API's webhook address (a tunnel URL in local dev), not the SPA's.
+- Run events (`RunFinished`, `ApprovalRequested`): link `{webBaseUrl}/runs/{runId}`.
 - `PrOpened`: link is `prUrl`.
-- `ReleaseTagged`, `PublishFinished`: link `{publicUrl}/projects/{projectId}`.
+- `ReleaseTagged`, `PublishFinished`: link `{webBaseUrl}/projects/{projectId}/versions`.
 - Title examples: `Run succeeded: acme/petstore-sdk`, `Approval required: acme/petstore-sdk`.
 
 **Security.** The target (email list or webhook URL) never appears in a log line, in `last_error`, or in an exception message. Check this in the tests.
@@ -161,7 +166,7 @@ public void sendHtml(List<String> to, String subject, String html);
 
 - [ ] **Step 2: Run it — expect FAIL**
 
-  Run (from `backend/`): `./gradlew :worker-app:test --tests 'NTF04DispatcherIT'`
+  Run (from `backend/`): `./gradlew :worker-app:test --tests '*NTF04DispatcherIT'`
 
 - [ ] **Step 3: Implement**
 
@@ -170,7 +175,7 @@ public void sendHtml(List<String> to, String subject, String html);
 
 - [ ] **Step 4: Run it — expect PASS**
 
-  Run: `./gradlew :worker-app:test --tests 'NTF04DispatcherIT'`
+  Run: `./gradlew :worker-app:test --tests '*NTF04DispatcherIT'`
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(worker): notification dispatch, deliver and retry topology"`
 
@@ -196,7 +201,7 @@ public void sendHtml(List<String> to, String subject, String html);
 
 - [ ] **Step 2: Run it — expect FAIL**
 
-  Run: `./gradlew :worker-app:test --tests 'NTF04DispatcherIT'`
+  Run: `./gradlew :worker-app:test --tests '*NTF04DispatcherIT'`
 
 - [ ] **Step 3: Implement**
 
@@ -207,7 +212,7 @@ public void sendHtml(List<String> to, String subject, String html);
 
 - [ ] **Step 4: Run it — expect PASS**
 
-  Run: `./gradlew :worker-app:test --tests 'NTF04DispatcherIT'`
+  Run: `./gradlew :worker-app:test --tests '*NTF04DispatcherIT'`
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(worker): notification dispatcher matches rules per channel"`
 
@@ -234,6 +239,8 @@ public void sendHtml(List<String> to, String subject, String html);
 @Test void emailTemplate_rendersTitleBodyAndLink() { }
 // The GreenMail body contains the title, the body text and the link href from NotificationContent.
 @Test void smtpAuthFailure_permanent_noRetry() { }
+@Test void subjectWithLineBreak_isSanitised() { }   // title containing "\r\nBcc: x@evil.test" arrives as one header line, no Bcc
+@Test void claimHeldByAnotherDelivery_noSend() { }
 @Test void directJob_callsHandlerOnce_redeliveryClaimed() { }
 @Test void directJob_transientFailure_retriedThenSucceeds() { }
 @Test void directJob_allRetriesFail_fourAttempts_warnNoChannelWrite() { }
@@ -241,7 +248,7 @@ public void sendHtml(List<String> to, String subject, String html);
 
 - [ ] **Step 2: Run it — expect FAIL**
 
-  Run: `./gradlew :worker-app:test --tests 'NTF04DispatcherIT'`
+  Run: `./gradlew :worker-app:test --tests '*NTF04DispatcherIT'`
 
 - [ ] **Step 3: Implement**
 
@@ -249,7 +256,7 @@ public void sendHtml(List<String> to, String subject, String html);
   - Use `StringRedisTemplate` for the claim. Use `SecretCipher.decrypt(target_enc, new SecretContext("notification_channels", "target_enc", channelId))`.
   - Group senders into a `Map<NotificationChannelKind, NotificationSender>` from the injected list.
   - `EmailSender`: add `JavaMailSender` and `TemplateEngine`. Classify exceptions as listed in **Produces**.
-  - `NotificationContent`: a pure class, one method `NotificationMessage of(DomainEvent event, String publicUrl)`.
+  - `NotificationContent`: a pure class, one method `NotificationMessage of(DomainEvent event, String webBaseUrl)`.
   - Template `notifications/event-email.html`: one page with `th:text="${title}"`, `th:text="${body}"` and `<a th:href="${link}">`. No inline script.
   - Configuration in `application.yml`:
 
@@ -261,16 +268,16 @@ public void sendHtml(List<String> to, String subject, String html);
         username: ${SPRING_MAIL_USERNAME:}
         password: ${SPRING_MAIL_PASSWORD:}
     emitkit:
-      public-url: ${EMITKIT_PUBLIC_URL:http://localhost:8080}
       worker:
         notifications:
           mail-from: ${EMITKIT_MAIL_FROM:EmitKit <no-reply@emitkit.local>}
     ```
+    Merge these under the existing `spring:` and `emitkit.worker:` blocks. `emitkit.web.base-url` already exists. Inject it with `@Value("${emitkit.web.base-url}")`.
   - Add the catalog entries and build lines from **Files**.
 
 - [ ] **Step 4: Run it — expect PASS**
 
-  Run: `./gradlew :worker-app:test --tests 'NTF04DispatcherIT'`
+  Run: `./gradlew :worker-app:test --tests '*NTF04DispatcherIT'`
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(worker): email delivery with retries, mutes and last error"`
 

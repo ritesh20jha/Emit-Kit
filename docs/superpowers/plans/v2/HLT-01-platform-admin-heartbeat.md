@@ -29,7 +29,8 @@
 - Create: `backend/worker-app/src/main/java/dev/emitkit/worker/sandbox/SandboxSlots.java` (interface)
 - Create: `backend/worker-app/src/main/java/dev/emitkit/worker/sandbox/SandboxSlotSnapshot.java` (record)
 - Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/sandbox/DockerSandboxRunner.java` (implements `SandboxSlots`)
-- Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/pipeline/CancellationRegistry.java` (`activeRunIds()`)
+- Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/pipeline/CancellationRegistry.java` (`begin(runId)`, `activeRunIds()`; `release` also forgets the active run)
+- Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/pipeline/PipelineRunner.java` (`run` calls `cancellation.begin(runId)` first; its existing `finally` already calls `cancellation.release(runId)`)
 - Test: `backend/domain/src/test/java/dev/emitkit/domain/HLT01PlatformAdminIT.java` (extends `PostgresIT`)
 - Test: `backend/api-app/src/test/java/dev/emitkit/api/admin/HLT01PlatformAdminGuardIT.java`
 - Test: `backend/worker-app/src/test/java/dev/emitkit/worker/heartbeat/HLT01HeartbeatIT.java` (Testcontainers Redis, same container setup as `WRK02RunLoggerIT`)
@@ -62,7 +63,7 @@
     ```
     `instanceId` = `host + "-" + ULID`, generated once at startup by `WorkerInstanceId`. `host` = `InetAddress.getLocalHost().getHostName()`, or `"unknown"` on failure.
   - `SandboxSlots` interface: `SandboxSlotSnapshot snapshot()`. `SandboxSlotSnapshot(int used, int total, int waiting)` where `used = total - permits.availablePermits()`, `total = maxConcurrent`, `waiting = permits.getQueueLength()`.
-  - `CancellationRegistry.activeRunIds()`: `Set<String>` copy of the runs added with `add(runId)` and not yet `release(runId)`.
+  - `CancellationRegistry.begin(String runId)` and `activeRunIds()`: `Set<String>` copy of the runs that were `begin`-ed and not yet `release`-d. Do not use `add(runId)` for this: it records a cancel request, not a running run. The registry is a bean only when `emitkit.worker.pipeline.enabled=true`.
 
 ## Tasks
 
@@ -163,7 +164,7 @@
   assertThat(v.get("sandboxSlotsTotal").asInt()).isEqualTo(4);
 }
 @Test void heartbeatListsInFlightRunIds() {
-  registry.add("01JRUNA"); registry.add("01JRUNB");
+  registry.begin("01JRUNA"); registry.begin("01JRUNB");
   heartbeat.beat();
   assertThat(readValue().get("inFlightRunIds")).extracting(JsonNode::asText)
       .containsExactlyInAnyOrder("01JRUNA", "01JRUNB");
@@ -175,6 +176,8 @@
   assertThat(v.get("sandboxSlotsUsed").asInt()).isEqualTo(1);
   assertThat(v.get("checksWaitingForSlot").asInt()).isEqualTo(2);
 }
+@Test void releasedRun_leavesTheInFlightList() { /* begin then release: activeRunIds() is empty; a cancel-only add() never appears */ }
+@Test void noPipelineBean_reportsEmptyInFlightList() { /* pipeline disabled: no CancellationRegistry bean, heartbeat still written */ }
 @Test void noSandboxBean_reportsZeroSlots() {
   // context without SandboxSlots bean
   heartbeat.beat();
@@ -195,8 +198,8 @@
   - `WorkerInstanceId`: a `@Component` holding `value` = `host + "-" + Ids.newUlid()`, computed once in the constructor. `host` comes from `InetAddress.getLocalHost().getHostName()`, falling back to `"unknown"` on `UnknownHostException`. Keep `startedAt` = `Instant.now()` at construction.
   - `SandboxSlots` and `SandboxSlotSnapshot` as in **Produces**. `DockerSandboxRunner implements SandboxSlots` and returns the snapshot from its `permits` semaphore and `properties.maxConcurrent()`.
   - `CancellationRegistry.activeRunIds()`: keep a `Set<String> active = ConcurrentHashMap.newKeySet()`, updated in `add` and `release`. Return `Set.copyOf(active)`.
-  - `WorkerHeartbeat` `@Component`, gated like `PipelineRunner` (`@ConditionalOnProperty(prefix = "emitkit.worker.heartbeat", name = "enabled", havingValue = "true", matchIfMissing = true)`). Constructor takes `StringRedisTemplate`, `WorkerInstanceId`, `CancellationRegistry`, `ObjectProvider<SandboxSlots>`, `ObjectMapper`, `InstantSource`. `@Scheduled(fixedRate = 10_000)` method `beat()`:
-    1. Build the JSON fields in **Produces**. With no `SandboxSlots` bean, use `0, 0, 0`.
+  - `WorkerHeartbeat` `@Component`, gated like `PipelineRunner` (`@ConditionalOnProperty(prefix = "emitkit.worker.heartbeat", name = "enabled", havingValue = "true", matchIfMissing = true)`). Constructor takes `StringRedisTemplate`, `WorkerInstanceId`, `ObjectProvider<CancellationRegistry>`, `ObjectProvider<SandboxSlots>`, `ObjectMapper` (the worker's Jackson 3 `tools.jackson` one; check which `ObjectMapper`/`JsonMapper` bean the worker has). There is no `InstantSource` bean in the worker: use `Instant.now()` for `heartbeatAt`. `@Scheduled(fixedRate = 10_000)` method `beat()`:
+    1. Build the JSON fields in **Produces**. With no `SandboxSlots` bean, use `0, 0, 0`; with no `CancellationRegistry` bean, `inFlightRunIds` is `[]`.
     2. `redis.opsForValue().set("emitkit:workers:" + id, json, Duration.ofSeconds(30))`.
     3. On `DataAccessException`, log a WARN and return. The heartbeat must never fail the worker.
   - `@EnableScheduling` is already on `SandboxConfig` in the worker sandbox package, so no change is needed there.

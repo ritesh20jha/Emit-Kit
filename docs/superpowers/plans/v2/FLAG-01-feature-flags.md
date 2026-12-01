@@ -24,7 +24,7 @@
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/flags/FeatureFlagWebConfig.java` (registers the interceptor and the `FeatureFlags` bean)
 - Create: `backend/worker-app/src/main/java/dev/emitkit/worker/config/WorkerFlagsConfig.java` (the `FeatureFlags` bean for the worker)
 - Create: `docs/runbooks/feature-flags.md`
-- Create: `frontend/src/lib/features/flags.ts`, `useFeature.ts`, `Feature.tsx`, `index.ts`
+- Create: `frontend/src/lib/features/flags.ts`, `queries.ts`, `useFeature.ts`, `Feature.tsx`, `index.ts`
 - Modify: `backend/api-app/src/main/java/dev/emitkit/api/me/MeResponse.java` (adds `features`)
 - Modify: `backend/api-app/src/main/java/dev/emitkit/api/me/MeController.java` (reads `orgId`, fills `features`)
 - Modify: `backend/api-app/src/main/resources/application.yml` (`spring.flyway.out-of-order: true`)
@@ -35,6 +35,7 @@
 - Test: `backend/domain/src/test/java/dev/emitkit/domain/FeatureFlagsIT.java` (extends `PostgresIT`)
 - Test: `backend/api-app/src/test/java/dev/emitkit/api/flags/FLAG01FlagsIT.java` and `FlagTestController.java` (test tree)
 - Test: `backend/api-app/src/test/java/dev/emitkit/api/flags/RequiresFlagRouteCheckTest.java`
+- Test: `backend/api-app/src/test/java/dev/emitkit/api/flags/FlagTestSupport.java` (shared by every later ticket's IT that needs a flag on; see Interfaces)
 - Test: `backend/worker-app/src/test/java/dev/emitkit/worker/WRK12WiringIT.java` (extend: one assertion)
 - Test: `frontend/src/lib/features/useFeature.test.tsx`
 
@@ -68,7 +69,7 @@
        | `{vid}` | SDK version | `sdk_versions` join `projects` |
        | `{sid}` | spec source | `spec_sources` join `projects` (table from SRC-01; no route uses `{sid}` before SRC-01 merges, so the query never runs earlier) |
 
-       A ticket that adds a flagged route keyed by another variable adds one line to `FlagOrgResolver.ORG_QUERIES` (for example `tid` → `api_tokens`, `iid` → `org_invites`, `jid` → `publish_jobs`). A known variable whose row is missing gives 404, the same as the flag being off.
+       A ticket that adds a flagged route keyed by another variable adds one `Map.entry(...)` line to `FlagOrgResolver.ORG_QUERIES` (for example `tid` → `api_tokens`, `jid` → `publish_jobs`; `Map.ofEntries` has no size limit, unlike `Map.of`). A known variable whose row is missing gives 404, the same as the flag being off.
     4. `RequiresFlagRouteCheck` runs at startup and **fails the context** (`IllegalStateException` listing every bad route) when a `global = false` route has neither `{orgId}` nor exactly one known variable. A forgotten resolver entry therefore fails that ticket's own ITs, never production.
   - `GET /api/v1/me?orgId={orgId}` (`orgId` optional). `MeResponse` gains one last field:
     `"features": ["ANALYTICS", ...]` (array of `FeatureFlag` names, sorted by enum ordinal, `[]` when none are on).
@@ -76,15 +77,30 @@
     - With a membership `orgId`: `enabledFor(orgId)`.
     - The OpenAPI component `FeatureFlag` is an enum of the 21 names (`ModelResolver.enumsAsRef` is already on in `OpenApiConfig`).
 
+  - **Test support for later tickets** (`api-app` test tree, `dev.emitkit.api.flags.FlagTestSupport`, a `@TestConfiguration`). An IT that needs a flag on adds `@Import(FlagTestSupport.class)` and `@Autowired FlagSwitch flags;`. It declares a `MutableClock`, a `@Primary` bean `testFeatureFlags` (`new FeatureFlags(jdbc, clock)`; the name differs from `featureFlags` because bean overriding is off) and a `FlagSwitch` bean:
+    ```java
+    public void set(FeatureFlag flag, boolean enabled);          // UPDATE feature_flags SET enabled = ?, org_allowlist = NULL, updated_at = now() WHERE key = ?; then clock.advance(31 s)
+    public void allowOrgs(FeatureFlag flag, String... orgIds);   // enabled = false, org_allowlist = the ids as a JSON array; then advance 31 s
+    public void resetAll();                                       // every row enabled = false, org_allowlist = NULL; then advance 31 s. Call it in @BeforeEach.
+    ```
+    Flag rows are shared state in the test database, so call `resetAll()` first in each test class.
 - **Produces (frontend)** in `frontend/src/lib/features/`:
   - `export type FeatureFlag = components["schemas"]["FeatureFlag"];` (`flags.ts`).
   - `export type FeatureStatus = "pending" | "on" | "off";`
-  - `export function useFeatureStatus(flag: FeatureFlag, orgId?: string): FeatureStatus` (`useFeature.ts`). `orgId` undefined → reads `useMe().data?.features`. `orgId` given → `useQuery` on `qk.features(orgId)`, which calls `GET /me?orgId=` and returns `features`. `"pending"` while loading, `"off"` on error.
+  - `export function featuresQueryOptions(orgId: string)` (`queries.ts`, a TanStack `queryOptions({ queryKey: qk.features(orgId), queryFn })`; the queryFn calls `GET /me?orgId={orgId}` and returns `FeatureFlag[]`). **Route guards use this** in `beforeLoad`, because hooks cannot run there:
+    ```ts
+    beforeLoad: async ({ context, params }) => {
+      const features = await context.queryClient.ensureQueryData(featuresQueryOptions(params.orgId));
+      if (!features.includes("ANALYTICS")) throw notFound();
+    },
+    ```
+    ANL-04 and any other org-scoped route guard must call this instead of defining their own query. For a global flag (`OPS_HEALTH`, `IN_APP_FEED`) a guard reads `meQuery` and checks `me.features`.
+  - `export function useFeatureStatus(flag: FeatureFlag, orgId?: string): FeatureStatus` (`useFeature.ts`). `orgId` undefined → reads `useMe().data?.features`. `orgId` given → `useQuery(featuresQueryOptions(orgId))`. `"pending"` while loading, `"off"` on error.
   - `export function useFeature(flag: FeatureFlag, orgId?: string): boolean` → `useFeatureStatus(...) === "on"`. Use it to hide links and controls.
   - `export function Feature({ flag, orgId, fallback = null, children }: { flag: FeatureFlag; orgId?: string; fallback?: ReactNode; children: ReactNode }): ReactNode` (`Feature.tsx`). Children when on, `fallback` otherwise (also while pending).
   - **Page gates** (a whole route behind a flag) use `useFeatureStatus`: `"pending"` → the page's loading skeleton; `"off"` → the not-available behaviour the page's ticket names; `"on"` → the page. Never redirect on `useFeature(...) === false`, because that is also true while loading.
   - **Which org to pass:** on any page under `/orgs/$orgId` pass that `orgId`; under `/projects/$id` and `/runs/$runId` pass the project's `orgId` (`ProjectDetail.orgId`). Omit it only for flags that have no org (`OPS_HEALTH`, `IN_APP_FEED`).
-  - `index.ts` re-exports `FeatureFlag`, `FeatureStatus`, `useFeatureStatus`, `useFeature`, `Feature`.
+  - `index.ts` re-exports `FeatureFlag`, `FeatureStatus`, `featuresQueryOptions`, `useFeatureStatus`, `useFeature`, `Feature`.
   - `qk.features(orgId: string) = ["me", "features", orgId]`. It sits under `qk.me` (`["me"]`), so invalidating `qk.me` refreshes it too.
 
 ## Tasks
@@ -93,7 +109,7 @@
 
 - [ ] **Step 1: Write the failing test**
 
-`backend/domain/src/test/java/dev/emitkit/domain/FeatureFlagsIT.java` extends `PostgresIT` (real Flyway migrations). Build the service by hand: `new FeatureFlags(jdbcClient, clock)` with `@Autowired JdbcClient` and a mutable test clock (a small `Clock` subclass with `advance(Duration)`). Flip rows with `jdbcClient.sql("UPDATE feature_flags SET ...")`.
+`backend/domain/src/test/java/dev/emitkit/domain/FeatureFlagsIT.java` extends `PostgresIT` (real Flyway migrations). Build the service by hand: `new FeatureFlags(jdbcClient, clock)` with `@Autowired JdbcClient` (if the `@DataJpaTest` slice does not auto-configure it, use `JdbcClient.create(dataSource)`; every test runs in the slice's rolled-back transaction, which also undoes the `ALTER TABLE` below) and a mutable test clock (a small `Clock` subclass with `advance(Duration)`). Flip rows with `jdbcClient.sql("UPDATE feature_flags SET ...")`.
 
 ```java
 @Test void seededFlags_oneRowPerEnumValue_allOff() { }    // SELECT key, enabled, org_allowlist: 21 rows, keys == FeatureFlag names, all false/null
@@ -158,7 +174,7 @@ class FlagTestController {
 }
 ```
 
-`FLAG01FlagsIT.java`: `@SpringBootTest` + `@AutoConfigureMockMvc`, with the same properties, `@Import({RedisTestConfig.class, PostgresTestConfig.class})` and nested `MockMvcBuilderCustomizer` (`springSecurity()`) as `MembersControllerIT`; sign in with the same `signedInAs(user)` helper (an `authentication(OAuth2AuthenticationToken)` post-processor). Seed orgs `A`, `B` and `C`, a project in `A`, and a run of that project; the caller is a member of `A` and `B` only. Flip flags with `JdbcClient`. The 30 s cache would hide each flip, so a nested `@TestConfiguration` declares a `@Primary FeatureFlags` built with the mutable test clock; each test advances it 31 s after flipping.
+`FLAG01FlagsIT.java`: `@SpringBootTest` + `@AutoConfigureMockMvc`, with the same properties, `@Import({RedisTestConfig.class, PostgresTestConfig.class})` and nested `MockMvcBuilderCustomizer` (`springSecurity()`) as `MembersControllerIT`; sign in with the same `signedInAs(user)` helper (an `authentication(OAuth2AuthenticationToken)` post-processor). Seed orgs `A`, `B` and `C`, a project in `A`, and a run of that project; the caller is a member of `A` and `B` only. The class imports `FlagTestSupport` and flips flags with `FlagSwitch` (`set`, `allowOrgs`, `resetAll` in `@BeforeEach`); the 30 s cache never hides a flip, because each call advances the mutable clock 31 s. Write `FlagTestSupport` first (Step 3 of this task); the other tests in this class are written against it.
 
 ```java
 @Test void flagOff_returns404NotFoundProblem() { }        // GET /api/v1/test/flags/orgs/{A}: 404, $.code "NOT_FOUND", $.detail "Not found."
@@ -195,12 +211,12 @@ Run: `cd backend && ./gradlew :api-app:test --tests 'dev.emitkit.api.flags.*'`
 2. `FlagOrgResolver` (`@Component`, takes `JdbcClient`):
    ```java
    /** Path variable -> SQL that returns the owning org id. Tickets add their own variables here. */
-   static final Map<String, String> ORG_QUERIES = Map.of(
-       "id", "SELECT org_id FROM projects WHERE id = ?",
-       "projectId", "SELECT org_id FROM projects WHERE id = ?",
-       "runId", "SELECT p.org_id FROM generation_runs r JOIN projects p ON p.id = r.project_id WHERE r.id = ?",
-       "vid", "SELECT p.org_id FROM sdk_versions v JOIN projects p ON p.id = v.project_id WHERE v.id = ?",
-       "sid", "SELECT p.org_id FROM spec_sources s JOIN projects p ON p.id = s.project_id WHERE s.id = ?");
+   static final Map<String, String> ORG_QUERIES = Map.ofEntries(   // one entry per line: later tickets add a line
+       Map.entry("id", "SELECT org_id FROM projects WHERE id = ?"),
+       Map.entry("projectId", "SELECT org_id FROM projects WHERE id = ?"),
+       Map.entry("runId", "SELECT p.org_id FROM generation_runs r JOIN projects p ON p.id = r.project_id WHERE r.id = ?"),
+       Map.entry("vid", "SELECT p.org_id FROM sdk_versions v JOIN projects p ON p.id = v.project_id WHERE v.id = ?"),
+       Map.entry("sid", "SELECT p.org_id FROM spec_sources s JOIN projects p ON p.id = s.project_id WHERE s.id = ?"));
    static boolean knows(String variable) { return "orgId".equals(variable) || ORG_QUERIES.containsKey(variable); }
    /** The org that owns the route's resource; empty when that row does not exist. */
    Optional<String> orgOf(Map<String, String> pathVariables)
@@ -209,7 +225,8 @@ Run: `cd backend && ./gradlew :api-app:test --tests 'dev.emitkit.api.flags.*'`
 3. `RequiresFlagInterceptor implements HandlerInterceptor` (`@Component`, takes `FeatureFlags`, `FlagOrgResolver`). `preHandle`: skip unless `handler instanceof HandlerMethod`; annotation = `AnnotatedElementUtils.findMergedAnnotation(method)` else on `getBeanType()`; none → `true`. `global` → `orgId = null`. Else read `HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE` (`Map<String, String>`), `orgId = resolver.orgOf(vars).orElseThrow(notFound)`. `!flags.isEnabled(value, orgId)` → throw `new AppException(ErrorCode.NOT_FOUND, "Not found.")`. Exceptions from `preHandle` reach `ProblemDetailsAdvice`, so the body is Problem Details.
 4. `RequiresFlagRouteCheck` (`@Component implements SmartInitializingSingleton`, takes `ApplicationContext`). In `afterSingletonsInstantiated`, for every `RequestMappingHandlerMapping` bean and every handler method with an effective `@RequiresFlag`, collect `info.getPatternValues()`; call `static List<String> problems(RequiresFlag flag, Set<String> patterns)`; throw `IllegalStateException` with all problems joined when any exist. `problems`: for `global = false`, a pattern is fine when its variables (regex `\{\*?(\w+)[^}]*\}`) contain `orgId`, or contain exactly one name `FlagOrgResolver.knows`. Message: `"@RequiresFlag route <pattern> has no org: add {orgId}, add its variable to FlagOrgResolver.ORG_QUERIES, or set global = true"`.
 5. `FeatureFlagWebConfig implements WebMvcConfigurer` (`@Configuration(proxyBeanMethods = false)`): `@Bean FeatureFlags featureFlags(JdbcClient jdbc)`; `addInterceptors`: `registry.addInterceptor(interceptor).addPathPatterns("/api/v1/**")`. Take the interceptor through an `ObjectProvider` (or a `@Lazy` parameter) so the bean it needs is not built inside the MVC config cycle.
-6. `WorkerFlagsConfig` (`@Configuration(proxyBeanMethods = false)`, worker `config` package): `@Bean FeatureFlags featureFlags(JdbcClient jdbc) { return new FeatureFlags(jdbc, Clock.systemUTC()); }`. In `WRK12WiringIT` add `@Test void featureFlags_wiredAndAllOff()`: `context.getBean(FeatureFlags.class).enabledFor(null)` is empty.
+6. `FlagTestSupport` (test tree), as in Interfaces.
+7. `WorkerFlagsConfig` (`@Configuration(proxyBeanMethods = false)`, worker `config` package): `@Bean FeatureFlags featureFlags(JdbcClient jdbc) { return new FeatureFlags(jdbc, Clock.systemUTC()); }`. In `WRK12WiringIT` add `@Test void featureFlags_wiredAndAllOff()`: `context.getBean(FeatureFlags.class).enabledFor(null)` is empty.
 
 - [ ] **Step 4: Run it — expect PASS**
 
@@ -254,6 +271,7 @@ it("orgScoped: reads GET /me?orgId= and ignores the global list", async () => { 
 // MSW /api/v1/me returns features ["ANALYTICS"] only when searchParams.get("orgId") === "org1"; global me has [].
 // ("ANALYTICS","org1") -> "on"; ("ANALYTICS","org2") -> "off"
 it("orgScoped: off when the request fails", async () => { });   // 500 -> "off"
+it("featuresQueryOptions: ensureQueryData returns the org's flags and caches them under qk.features(orgId)", async () => { }); // MSW returns ["AUDIT_LOG"] for ?orgId=org1; after the call queryClient.getQueryData(qk.features("org1")) equals it
 it("Feature renders fallback when off and while pending", () => { }); // <Feature flag="AUDIT_LOG" fallback={<p>off</p>}>on</Feature> -> "off"
 it("Feature renders children when on", () => { });
 ```
@@ -266,19 +284,23 @@ Run (from `frontend/`, Node 22): `pnpm vitest run src/lib/features/useFeature.te
 
 1. `flags.ts`: the `FeatureFlag` and `FeatureStatus` types.
 2. `queryKeys.ts`: `features: (orgId: string) => ["me", "features", orgId],` next to `me`.
-3. `useFeature.ts`:
+3. `queries.ts`:
    ```ts
-   export function useFeatureStatus(flag: FeatureFlag, orgId?: string): FeatureStatus {
-     const global = useMe();
-     const scoped = useQuery({
-       queryKey: qk.features(orgId ?? ""),
-       enabled: orgId !== undefined,
+   export const featuresQueryOptions = (orgId: string) =>
+     queryOptions({
+       queryKey: qk.features(orgId),
        queryFn: async (): Promise<FeatureFlag[]> => {
          const { data, error, response } = await api.GET("/me", { params: { query: { orgId } } });
          if (!response.ok) throw toAppError(response, error);
          return (data as Me).features;
        },
      });
+   ```
+   `useFeature.ts`:
+   ```ts
+   export function useFeatureStatus(flag: FeatureFlag, orgId?: string): FeatureStatus {
+     const global = useMe();
+     const scoped = useQuery({ ...featuresQueryOptions(orgId ?? ""), enabled: orgId !== undefined });
      const q = orgId === undefined ? global : scoped;
      if (q.isPending) return "pending";
      if (q.isError) return "off";
@@ -288,7 +310,7 @@ Run (from `frontend/`, Node 22): `pnpm vitest run src/lib/features/useFeature.te
    export const useFeature = (flag: FeatureFlag, orgId?: string) => useFeatureStatus(flag, orgId) === "on";
    ```
 4. `Feature.tsx`: `return useFeature(flag, orgId) ? children : fallback;`
-5. `index.ts`: re-export.
+5. `index.ts`: re-export (including `featuresQueryOptions`).
 6. Add `features: []` to `defaultMe` in `frontend/src/test/msw/handlers/me.ts` and to each `MeResponse` literal in the test files listed under Files. Run `pnpm tsc --noEmit` to find any missed literal.
 
 - [ ] **Step 4: Run it — expect PASS**

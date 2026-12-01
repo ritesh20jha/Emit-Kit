@@ -99,7 +99,7 @@
 - **Cross-field rules** (all in `ConfigValidator`, all collected, `400 VALIDATION_FAILED` with `errors[]` of `{field, message}`):
   - `REACT_QUERY` in `outputs` requires `typescript` in `sdkLanguages` → field `outputs`, message `React Query hooks need the TypeScript SDK.`
   - Missing required package field → field named in the table, message `goModulePath is required for go.`, `nugetPackageId is required for csharp.`, `kotlinGroupId is required for kotlin.`, `kotlinArtifactId is required for kotlin.` (the pattern of the existing `pypiName is required for python.`).
-  - Format checks (only when the field is non-blank; each message names the field): `goModulePath` matches `^[A-Za-z0-9.\-_~]+(/[A-Za-z0-9.\-_~]+)*$` (`goModulePath must be a module path such as github.com/acme/pets-sdk.`); `nugetPackageId` matches `^[A-Za-z0-9_]+(\.[A-Za-z0-9_\-]+)*$` (`nugetPackageId must be a NuGet ID such as Acme.Pets.`); `kotlinGroupId` matches `^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$` and `kotlinArtifactId` matches `^[A-Za-z0-9_.\-]+$` (`… must contain only letters, digits, '.', '-' or '_'.`). These values end up in generated source and file paths (`go.mod`, `.csproj`, Kotlin `package`), so quotes, spaces, `..` segments and newlines are rejected here. CFG-02 mirrors the same patterns.
+  - Format checks (only when the field is non-blank; each message names the field): `goModulePath` matches `^[A-Za-z0-9.\-_~]+(/[A-Za-z0-9.\-_~]+)*$` (`goModulePath must be a module path such as github.com/acme/pets-sdk.`; also rejected when any `/`-separated segment is `.` or `..`, same message); `nugetPackageId` matches `^[A-Za-z0-9_]+(\.[A-Za-z0-9_\-]+)*$` (`nugetPackageId must be a NuGet ID such as Acme.Pets.`); `kotlinGroupId` matches `^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$` (`kotlinGroupId must be a package name such as com.acme.`) and `kotlinArtifactId` matches `^[A-Za-z0-9][A-Za-z0-9_.\-]*$` (`kotlinArtifactId must contain only letters, digits, '.', '-' or '_'.`). These values end up in generated source and file paths (`go.mod`, `.csproj`, Kotlin `package`), so quotes, spaces, `..` segments and newlines are rejected here. CFG-02 mirrors the same patterns.
 - **Worker mapping:** `sdkLanguages` `go`→`GO_SDK`, `csharp`→`CSHARP_SDK`, `kotlin`→`KOTLIN_SDK`; `outputs` `POSTMAN`→`POSTMAN`, `MOCK`→`MOCK`, `REACT_QUERY`→`REACT_QUERY`, `DOCS_SITE`→`DOCS_SITE`.
 - `GeneratorRegistry.require(GeneratorId id) → Generator`: throws `AppException(GENERATOR_ERROR, "no generator is registered for " + id)` when no generator is registered. `RunGeneratorsStep` calls `require` instead of `get`, so the run fails with `GENERATOR_ERROR` when a flag is turned on before its generator merged.
 - `ConfigValidator.check(ConfigRequest request, Set<FeatureFlag> enabled)` replaces the one-argument form (its only caller is `ConfigService.save`). `ConfigService` passes `flags.enabledFor(project.getOrgId())`.
@@ -198,11 +198,20 @@
   var e = catchThrowable(() -> ConfigValidator.check(go("github.com/acme/\"x"), Set.of(SDK_GO)));
   assertFieldError(e, "goModulePath", "goModulePath must be a module path such as github.com/acme/pets-sdk.");
 }
+@Test void goModulePath_withDotDotSegment_rejected() {
+  var e = catchThrowable(() -> ConfigValidator.check(go("github.com/../x"), Set.of(SDK_GO)));
+  assertFieldError(e, "goModulePath", "goModulePath must be a module path such as github.com/acme/pets-sdk.");
+}
+@Test void kotlinArtifactId_startingWithDot_rejected() {
+  var e = catchThrowable(() -> ConfigValidator.check(kotlin("com.acme", "..x"), Set.of(SDK_KOTLIN)));
+  assertFieldError(e, "kotlinArtifactId", "kotlinArtifactId must contain only letters, digits, '.', '-' or '_'.");
+}
 @Test void v1Request_noFlags_accepted() {        // every flag off: a v1 config still saves
   assertThatCode(() -> ConfigValidator.check(req(sdk(), "typescript"), Set.of())).doesNotThrowAnyException();
 }
 // helpers: req/reqOutputs/kotlin/go/docsSite build a ConfigRequest with the 19 components;
-// assertFieldError reads ((AppException) e).details().get("errors") and asserts one {field, message}.
+// assertFieldError reads ((AppException) e).extra().get("errors") (a List<Map<String,String>>) and asserts it
+// holds exactly one entry equal to {field, message}.
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
@@ -213,7 +222,7 @@
   - Change `ConfigValidator.check` to take `Set<FeatureFlag> enabled`. Keep the existing v1 rules unchanged.
   - Language table: `typescript`, `python`, `java` always allowed; `go`, `csharp`, `kotlin` allowed only when their flag is in `enabled`. Any other language, or a disabled one, adds a `sdkLanguages` error (`<language> is not available.` for disabled ones, the existing `Unknown SDK language` for others).
   - Output table: for each of `POSTMAN, MOCK, REACT_QUERY, DOCS_SITE` in `request.outputs()`, add an `outputs` error `<KIND> is not available.` when its flag is not enabled.
-  - Add the required-field, length and format checks from Interfaces, using the existing `checkLength` helper for the 255 limit, `isBlank` for presence and `error(errors, field, message)` to add each one. Precompile the four patterns as `static final Pattern`s.
+  - Add the required-field, length and format checks from Interfaces. Run a language's required-field and format checks only when that language is in `enabled`, so a flag-off `go` reports `go is not available.` once and no `goModulePath` error. Use the existing `checkLength` helper for the 255 limit, `isBlank` for presence and `error(errors, field, message)` to add each one. Precompile the four patterns as `static final Pattern`s.
   - `docsSiteBasePath`: when non-blank, must start with `/` (message `docsSiteBasePath must start with a slash.`).
   - Keep the single `throw` at the end of `check` so every violation is returned together.
 
@@ -291,16 +300,25 @@
 // worker-app/src/test/java/dev/emitkit/worker/pipeline/WRK01PipelineRunnerTest.java (new test in the
 // RunGeneratorsStep group, which records every GeneratorContext in `contexts`)
 @Test void generatorOptions_comeFromConfigAndSdkTestsFlag() {
-  when(flags.isEnabled(FeatureFlag.SDK_TESTS, ORG_ID)).thenReturn(true);
-  configure(c -> { c.setDocsSiteBasePath("/pets/"); c.setGoModulePath("github.com/acme/pets"); });
-  runToCompletion();
+  when(flags.isEnabled(eq(FeatureFlag.SDK_TESTS), any())).thenReturn(true);
+  configure(List.of(OutputKind.CLI), List.of(), null);
+  ProjectConfig config = configs.findById(reload().getConfigId()).orElseThrow();
+  config.setDocsSiteBasePath("/pets/");
+  config.setGoModulePath("github.com/acme/pets");
+  configs.saveAndFlush(config);
+  runner().run(runId);
   GeneratorContext ctx = contexts.getFirst();
   assertThat(ctx.options()).isEqualTo(new GeneratorOptions("/pets/", true));
   assertThat(ctx.names().goModulePath()).isEqualTo("github.com/acme/pets");
 }
-@Test void generateTests_falseWhileSdkTestsFlagOff() { /* flag stub false → ctx.options().generateTests() false */ }
+@Test void generateTests_falseWhileSdkTestsFlagOff() {      // the mock's default answer is false
+  configure(List.of(OutputKind.CLI), List.of(), null);
+  runner().run(runId);
+  assertThat(contexts.getFirst().options().generateTests()).isFalse();
+}
+@Test void generateTests_falseWhenConfigTurnsItOff() { /* flag on, config.setGenerateTests(false) → false */ }
 ```
-(Use the class's existing helpers for editing the stored config and running the pipeline; the names above stand for them.)
+(Both new tests go in the `WRK06RunGenerators` nested class, which owns `contexts`, `configure(outputs, languages, aiKey)`, `runner()` and `runId`. Declare `private final FeatureFlags flags = mock(FeatureFlags.class);` there and pass it from `runner()`.)
 
 - [ ] **Step 2: Run it — expect FAIL**
 

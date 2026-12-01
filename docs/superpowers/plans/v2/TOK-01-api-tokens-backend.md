@@ -17,14 +17,14 @@
 - Create: `backend/domain/src/main/resources/db/migration/V13__api_tokens.sql`
 - Create: `backend/domain/src/main/java/dev/emitkit/domain/ApiToken.java`, `ApiTokenRepository.java`
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/tokens/TokenScope.java`, `TokenGenerator.java`, `TokenService.java`, `TokensController.java`, `CreateTokenRequest.java`, `TokenResponse.java`, `CreateTokenResponse.java`
-- Test: `backend/domain/src/test/java/dev/emitkit/domain/TOK01ApiTokenSchemaIT.java` (extends `PostgresIT`), `backend/api-app/src/test/java/dev/emitkit/api/tokens/TokenGeneratorTest.java`, `backend/api-app/src/test/java/dev/emitkit/api/tokens/TOK01TokensIT.java`
-- Modify: none. Task 4 regenerates `frontend/openapi.json` and `frontend/src/lib/api/generated/schema.d.ts`.
+- Test: `backend/domain/src/test/java/dev/emitkit/domain/TOK01ApiTokenSchemaIT.java` (extends `PostgresIT`), `backend/api-app/src/test/java/dev/emitkit/api/tokens/TokenGeneratorTest.java`, `backend/api-app/src/test/java/dev/emitkit/api/tokens/TOK01TokensIT.java` (same annotations, `RedisTestConfig`/`PostgresTestConfig` imports and nested `MockMvcBuilderCustomizer` as `orgs/MembersControllerIT`)
+- Modify: `backend/api-app/src/main/java/dev/emitkit/api/flags/FlagOrgResolver.java` (one `Map.entry("tid", "SELECT org_id FROM api_tokens WHERE id = ?")` line in `ORG_QUERIES`, so the flag check on `DELETE /api/v1/tokens/{tid}` finds the token's org). Task 4 regenerates `frontend/openapi.json` and `frontend/src/lib/api/generated/schema.d.ts`.
 
 ## Interfaces
 
 - **Consumes:**
-  - `AuditRecorder` and `@Audited` from [AUD-01](AUD-01-audit-core.md). Actions `token.create`, `token.revoke`.
-  - `FeatureFlag.API_TOKENS` and `@RequiresFlag` from [FLAG-01](FLAG-01-feature-flags.md).
+  - `@Audited(action, targetType, target, org, metadata)` from [AUD-01](AUD-01-audit-core.md): `org` is a required SpEL, the aspect runs after return inside the method's transaction. Actions `token.create`, `token.revoke`.
+  - `FeatureFlag.API_TOKENS` (`dev.emitkit.common.flags`) and `@RequiresFlag` (`dev.emitkit.api.flags`) from [FLAG-01](FLAG-01-feature-flags.md). On `/api/v1/orgs/{orgId}/tokens` the org is the path `{orgId}`; on `/api/v1/tokens/{tid}` it comes from the `tid` entry this ticket adds to `FlagOrgResolver.ORG_QUERIES`.
   - `OrgAccessService.require(orgId, Permission.MEMBER_ROLE_EDIT)` returning `Membership` (existing, `dev.emitkit.api.access`).
   - `BaseEntity` (existing; ULID id, `@PrePersist` fills the id).
   - `AppException(ErrorCode, String)` (existing).
@@ -81,7 +81,7 @@
         org_id       varchar(26)  NOT NULL REFERENCES organizations (id),
         name         varchar(80)  NOT NULL,
         token_hash   varchar(64)  NOT NULL UNIQUE,
-        prefix       char(8)      NOT NULL,
+        prefix       varchar(8)   NOT NULL,
         scopes       jsonb        NOT NULL,
         created_by   varchar(26)  NOT NULL REFERENCES users (id),
         created_at   timestamptz  NOT NULL,
@@ -89,12 +89,13 @@
         expires_at   timestamptz,
         revoked_at   timestamptz,
         CONSTRAINT api_tokens_scopes_check
-            CHECK (jsonb_typeof(scopes) = 'array' AND jsonb_array_length(scopes) > 0)
+            CHECK (jsonb_typeof(scopes) = 'array' AND jsonb_array_length(scopes) > 0),
+        CONSTRAINT api_tokens_prefix_check CHECK (char_length(prefix) = 8)
     );
     CREATE INDEX api_tokens_prefix_idx ON api_tokens (prefix);
     CREATE INDEX api_tokens_org_id_idx ON api_tokens (org_id);
     ```
-    `prefix` is not unique on purpose: `TOK-02` looks up candidates by prefix and compares hashes.
+    The spec says `CHAR(8)`; the column is `varchar(8)` plus a length check because Hibernate's schema validation (`ddl-auto=validate`, see `PostgresIT`) rejects `bpchar` for a `String` field. `prefix` is not unique on purpose: `TOK-02` looks up candidates by prefix and compares hashes.
   - `ApiToken extends BaseEntity` (`dev.emitkit.domain`), table `api_tokens`. Fields map to the columns above. `scopes` is `List<String>` with `@JdbcTypeCode(SqlTypes.JSON)`. `created_at` uses `@CreationTimestamp`, or is set in the constructor. Constructor: `ApiToken(String id, String orgId, String name, String tokenHash, String prefix, List<String> scopes, String createdBy, Instant createdAt, Instant expiresAt)`. `revoke(Instant now)` sets `revokedAt` only when it is still null.
   - `ApiTokenRepository` with the two finder methods in Produces.
 
@@ -158,7 +159,7 @@
 - [ ] **Step 1: Write the failing test**
 
 ```java
-// TOK01TokensIT (extends the api-app IT base with Postgres, Redis, a logged-in ADMIN, an EDITOR and an org)
+// TOK01TokensIT (@SpringBootTest + MockMvc as MembersControllerIT; users ADMIN, EDITOR and a member of another org; flag API_TOKENS switched on through the feature_flags table)
 @Test void create_returns201_withPlaintextOnce() {
   // POST {"name":"ci","scopes":["runs:trigger"]} → 201, body.token matches ek_[0-9A-Za-z]{8}_[0-9A-Za-z]{32}
 }
@@ -181,7 +182,8 @@
   // audit_events: action 'token.create' target_id = response id, metadata has keys name and scopes only
   // action 'token.revoke' target_id = tid
 }
-@Test void flagOff_returns404() { }
+@Test void flagOff_returns404() { }          // GET list and DELETE /tokens/{tid} both 404 while API_TOKENS is off
+@Test void flagAllowlistedForOtherOrg_returns404() { }   // allowlist [orgB] only: orgA's list is 404
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
@@ -192,14 +194,15 @@
 
   - `CreateTokenRequest(@NotBlank @Size(max = 80) String name, @NotEmpty List<String> scopes, @Future Instant expiresAt)`.
   - `TokenService`:
-    - `@Transactional @Audited(action = "token.create", target = "#result.id") CreateTokenResponse create(String orgId, String createdBy, CreateTokenRequest request)`. Maps each scope with `TokenScope.fromWire`, de-duplicates the scopes, generates the token with `TokenGenerator.generate()`, saves `ApiToken`, and returns the response with the plaintext.
-    - `@Transactional @Audited(action = "token.revoke", target = "#tokenId") void revoke(String tokenId)`. Loads the token and calls `revoke(Instant.now())`. A missing row is a 404 `NOT_FOUND` ("token not found"). An already-revoked row is a no-op.
+    - `@Transactional @Audited(action = "token.create", targetType = "api_token", target = "#result.id()", org = "#orgId", metadata = "{'name': #result.name(), 'scopes': #result.scopes()}") CreateTokenResponse create(String orgId, String createdBy, CreateTokenRequest request)`. Maps each scope with `TokenScope.fromWire`, de-duplicates the scopes, generates the token with `TokenGenerator.generate()`, saves `ApiToken`, and returns the response with the plaintext.
+    - `@Transactional @Audited(action = "token.revoke", targetType = "api_token", target = "#tokenId", org = "#orgId") void revoke(String orgId, String tokenId)`. Loads the token, requires `token.getOrgId().equals(orgId)` (else 404 `NOT_FOUND` "token not found"), and calls `revoke(Instant.now())`. An already-revoked row is a no-op and still returns normally.
     - `List<TokenResponse> list(String orgId)`: calls `findByOrgIdAndRevokedAtIsNullOrderByCreatedAtDesc`.
   - `TokensController` annotated `@RequiresFlag(FeatureFlag.API_TOKENS)`:
     - `GET /api/v1/orgs/{orgId}/tokens`: `orgAccess.require(orgId, MEMBER_ROLE_EDIT)` then `list`.
     - `POST /api/v1/orgs/{orgId}/tokens`: `@ResponseStatus(CREATED)`. `Membership m = orgAccess.require(orgId, MEMBER_ROLE_EDIT)`, then `create(orgId, m.userId(), body)`.
-    - `DELETE /api/v1/tokens/{tid}`: `@ResponseStatus(NO_CONTENT)`. Load the token by id (missing: 404), call `orgAccess.require(token.getOrgId(), MEMBER_ROLE_EDIT)` (non-member: 404 from `OrgAccessService`), then `revoke`.
-  - Do not put the plaintext in logs, exceptions, or `toString()`.
+    - `DELETE /api/v1/tokens/{tid}`: `@ResponseStatus(NO_CONTENT)`. Load the token by id (missing: 404), call `orgAccess.require(token.getOrgId(), MEMBER_ROLE_EDIT)` (non-member: 404 from `OrgAccessService`), then `tokens.revoke(token.getOrgId(), tid)`.
+  - Do not put the plaintext in logs, exceptions, or `toString()`. `CreateTokenResponse` overrides `toString()` to omit `token`.
+  - Add the `tid` entry to `FlagOrgResolver.ORG_QUERIES`.
 
 - [ ] **Step 4: Run it — expect PASS**
 

@@ -28,14 +28,16 @@
 - Modify: `backend/vcs/src/main/java/dev/emitkit/vcs/ratelimit/RateLimitedVcsClient.java`
 - Modify: `backend/vcs/src/testFixtures/java/dev/emitkit/vcs/fake/InMemoryVcsClient.java`
 - Modify: `frontend/openapi.json` and `frontend/src/lib/api/generated/schema.d.ts` (regenerated, `scripts/export-openapi.sh`)
+- Modify: `frontend/src/features/project-overview/format.ts` (`TRIGGER_LABEL` is a `Record<RunTrigger, string>`, so the two new values must be added or `tsc` fails: `SCHEDULE: "Schedule"`, `PR_PREVIEW: "PR preview"`)
+- Modify (fixtures that build `RunSummary` / `RunDetail` objects; add `sourceRef: null, previewPrNumber: null`): `frontend/src/test/msw/handlers/projects.ts`, `frontend/src/features/run/run.test.tsx`, `frontend/src/features/project-overview/overview.test.tsx`; `pnpm tsc --noEmit` lists any other
 - Test: `backend/domain/src/test/java/dev/emitkit/domain/GenerationRunV2IT.java`
 - Test: `backend/vcs/src/test/java/dev/emitkit/vcs/github/GitHubVcsClientCommentsTest.java`
-- Test: `backend/vcs/src/test/java/dev/emitkit/vcs/fake/InMemoryVcsClientTest.java` (extend)
-- Test: `backend/vcs/src/test/java/dev/emitkit/vcs/ratelimit/RateLimitedVcsClientTest.java` (extend)
+- Test: `backend/vcs/src/test/java/dev/emitkit/vcs/fake/InMemoryVcsClientTest.java` (extend; `fake.comments(repo, pr)` keeps returning bodies, so its existing assertion and `WRK09CommitOutputTest` / `WRK12PipelineE2EIT` keep passing)
+- Test: `backend/vcs/src/test/java/dev/emitkit/vcs/ratelimit/RateLimitedVcsClientTest.java` (extend `everyMethodExceptRateLimit_isGuarded` with the four new calls)
 
 ## Interfaces
 
-- **Consumes:** existing `GenerationRun`, `GenerationRunRepository`, `RunMapper`, `GitHubVcsClient` (uses the same GitHub API client it already uses for `comment` and `createTag`), `RateLimitedVcsClient`, `InMemoryVcsClient`.
+- **Consumes:** existing `GenerationRun`, `GenerationRunRepository`, `RunMapper`, `GitHubVcsClient` (package-private, built on kohsuke `org.kohsuke.github.GitHub` 1.330 as `comment` and `createTag` are), `RateLimitedVcsClient`, `InMemoryVcsClient`.
 - **Produces:**
   - **Migration `V10__run_model_v2.sql`**:
     ```sql
@@ -58,14 +60,16 @@
     ```java
     /** Comments on the pull request, oldest first. */
     List<IssueComment> listComments(String repo, int prNumber);
-    /** Replaces the body of comment {@code commentId}. Fails with not-found if it does not exist. */
-    void updateComment(String repo, long commentId, String body);
+    /** Replaces the body of comment {@code commentId} on pull request {@code prNumber}. Fails with not-found if the PR has no such comment. */
+    void updateComment(String repo, int prNumber, long commentId, String body);
     /** Sets the commit status {@code context} on {@code sha}. {@code targetUrl} may be null. */
     void setCommitStatus(String repo, String sha, String context, CommitState state, String description, @Nullable String targetUrl);
     /** Files changed by the pull request, across all pages. */
     List<PullRequestFile> listPullRequestFiles(String repo, int prNumber);
     ```
-  - `InMemoryVcsClient` (test fixture) stores comments and commit statuses in memory. Its `commitStatuses(String repo, String sha)` accessor returns the recorded `CommitState` list, in call order. `setPullRequestFiles(repo, prNumber, List<PullRequestFile>)` seeds files.
+  - **`updateComment` takes the PR number** (the brief's draft was `updateComment(repo, commentId, body)`). kohsuke 1.330 can only update a `GHIssueComment` it got from `GHIssue.getComments()`: it has no get-comment-by-id call, and its raw request builder is package-private. The caller (PRV-02 `PreviewReporter`) always knows the PR number, because it has just listed that PR's comments.
+  - `InMemoryVcsClient` (test fixture): `public static final String LOGIN = "emitkit-bot"`, the author of every comment made through `comment(...)` (PRV-02 only reads it). Comments move from `Map<Integer, List<String>>` to `Map<Integer, List<IssueComment>>` with ids from a counter starting at 1. `comments(repo, prNumber)` still returns the bodies. `addComment(String repo, int prNumber, String author, String body)` seeds a comment written by someone else (same PR-exists check, next id, no call recorded), so PRV-02 can prove it updates only EmitKit's own comment. `commitStatuses(String repo, String sha)` returns the recorded `CommitState` list in call order. `setPullRequestFiles(repo, prNumber, List<PullRequestFile>)` seeds files; `listPullRequestFiles` on an unseeded PR returns an empty list. Each new method records a call (`recordCall("listComments" | "updateComment" | "setCommitStatus" | "listPullRequestFiles", repo)`), so `failNext(method, ...)` and `calls(method)` work on them.
+  - **Frontend:** `TRIGGER_LABEL` in `frontend/src/features/project-overview/format.ts` gains `SCHEDULE: "Schedule"` and `PR_PREVIEW: "PR preview"`.
   - Any other class that `implements VcsClient` must also implement the four methods. Find them with `grep -rn "implements VcsClient" backend`.
 
 ## Tasks
@@ -99,7 +103,7 @@ Run: `cd backend && ./gradlew :domain:test --tests 'dev.emitkit.domain.Generatio
 
 - [ ] **Step 4: Run it — expect PASS**
 
-Run: `cd backend && ./gradlew :domain:test --tests 'dev.emitkit.domain.GenerationRunV2IT' :api-app:test --tests '*RunMapper*' --tests '*RunController*'`
+Run: `cd backend && ./gradlew :domain:test --tests 'dev.emitkit.domain.GenerationRunV2IT' :api-app:test --tests '*RunMapperStepsTest' --tests '*RUN01RunsIT'`
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(domain): run model v2 trigger values, source ref and preview PR number"`
 
@@ -107,17 +111,22 @@ Run: `cd backend && ./gradlew :domain:test --tests 'dev.emitkit.domain.Generatio
 
 - [ ] **Step 1: Write the failing test**
 
-`backend/vcs/src/test/java/dev/emitkit/vcs/fake/InMemoryVcsClientTest.java` (extend) and `backend/vcs/src/test/java/dev/emitkit/vcs/github/GitHubVcsClientCommentsTest.java` (WireMock-backed, same style as `GitHubVcsClientFilesTest`):
+`backend/vcs/src/test/java/dev/emitkit/vcs/fake/InMemoryVcsClientTest.java` (extend) and `backend/vcs/src/test/java/dev/emitkit/vcs/github/GitHubVcsClientCommentsTest.java` (WireMock-backed, same set-up as `GitHubVcsClientFilesTest`: `@WireMockTest`, stubs for `/user` and `/repos/acme/api`, `provider(wm, null).forUser("token")`; add stubs for `GET /repos/acme/api/issues/7`, `.../issues/7/comments`, `PATCH .../issues/comments/11`, `GET .../pulls/7` and `.../pulls/7/files`):
 
 ```java
 @Test void listComments_returnsIdBodyAuthorOldestFirst() { }   // 2 comments, ids 11 and 12: [IssueComment(11,...), IssueComment(12,...)]
-@Test void updateComment_changesBody() { }                      // updateComment("o/r", 11, "new"): listComments shows "new" for id 11
-@Test void updateComment_missing_throwsNotFound() { }           // comment id 999 -> VcsNotFoundException (existing vcs error type)
-@Test void setCommitStatus_postsContextStateAndDescription() { }  // state SUCCESS, context "emitkit/preview": POST /repos/o/r/statuses/{sha} body {"state":"success","context":"emitkit/preview","description":"d","target_url":"u"}
-@Test void setCommitStatus_nullTargetUrl_omitsField() { }       // body has no target_url
-@Test void listPullRequestFiles_returnsAllPages() { }           // page 1 has 100 files, page 2 has 1: 101 PullRequestFile entries
+@Test void updateComment_changesBody() { }                      // updateComment("acme/api", 7, 11, "new"): listComments("acme/api", 7) shows "new" for id 11 and the other comment unchanged
+@Test void updateComment_missing_throwsNotFound() { }           // comment id 999 on PR 7 -> VcsNotFoundException
+@Test void updateComment_commentOfOtherPr_throwsNotFound() { }  // id 11 lives on PR 7; updateComment("acme/api", 8, 11, "x") -> VcsNotFoundException, comment 11 unchanged
+@Test void setCommitStatus_postsContextStateAndDescription() { }  // state SUCCESS, context "emitkit/preview": POST /repos/acme/api/statuses/{sha} body {"state":"success","context":"emitkit/preview","description":"d","target_url":"u"}
+@Test void setCommitStatus_nullTargetUrl_sendsNoTargetUrl() { }  // the recorded request body has no non-null target_url (read it with WireMock findAll + Jackson; kohsuke may send null or omit it)
+@Test void setCommitStatus_allStates_mapOneToOne() { }          // PENDING, SUCCESS, FAILURE, ERROR -> "pending", "success", "failure", "error"
+@Test void listPullRequestFiles_returnsAllPages() { }           // page 1 has 100 files and a Link rel="next" header, page 2 has 1: 101 PullRequestFile entries, status strings as GitHub sends them
 @Test void inMemory_commitStatuses_recordedInCallOrder() { }    // PENDING then SUCCESS on the same sha -> [PENDING, SUCCESS]
-@Test void rateLimited_commentCallsCountAgainstQuota() { }      // RateLimitedVcsClientTest: each of the four methods takes one permit
+@Test void inMemory_commentAuthorIsLogin_idsIncrease() { }      // two comment(...) calls: ids 1 and 2, author InMemoryVcsClient.LOGIN, comments(repo, pr) still gives the two bodies
+@Test void inMemory_addComment_seedsOtherAuthorWithoutRecordingACall() { }  // addComment("acme/api", 1, "mallory", "hi"): listComments shows author "mallory"; calls("comment") is empty
+@Test void inMemory_failNextOnNewMethods_throws() { }
+@Test void rateLimited_newMethods_areGuarded() { }              // RateLimitedVcsClientTest.everyMethodExceptRateLimit_isGuarded gains listComments, updateComment, setCommitStatus and listPullRequestFiles: with the quota exhausted each throws VcsRateLimitException and the fake saw no call
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
@@ -128,9 +137,13 @@ Run: `cd backend && ./gradlew :vcs:test --tests '*GitHubVcsClientCommentsTest' -
 
 1. Add the three records and the enum in `dev.emitkit.vcs`. Each gets a one-line Javadoc.
 2. Add the four methods to `VcsClient` with the Javadoc in Interfaces.
-3. `GitHubVcsClient`: implement each method in the same style as `comment` (wrap `IOException | GHException` with `GitHubErrors.map`). `listComments` reads the issue's comments in order. `updateComment` finds the comment by id and updates its body. `setCommitStatus` calls the repository's commit-status API with the `GHCommitState` that matches `CommitState` (`PENDING`→pending, `SUCCESS`→success, `FAILURE`→failure, `ERROR`→error). `listPullRequestFiles` reads the PR's file list, which GitHub pages.
-4. `RateLimitedVcsClient`: each new method acquires one permit from the existing limiter before it delegates, the same as its neighbours.
-5. `InMemoryVcsClient`: a `Map<String, List<IssueComment>>` keyed by `repo#pr`, a `Map<String, List<CommitState>>` keyed by `repo@sha`, and a `Map<String, List<PullRequestFile>>` keyed by `repo#pr`. `updateComment` on an unknown id throws the same not-found exception the other fake methods throw.
+3. `GitHubVcsClient`: implement each method in the same style as `comment` (wrap `IOException | GHException` with `GitHubErrors.map`).
+   - `listComments`: `github.getRepository(repo).getIssue(prNumber).getComments()` (oldest first, all pages) mapped to `new IssueComment(c.getId(), c.getBody(), c.getUserName())`. Use `getUserName()` (it reads the login already in the payload; it is `@Deprecated`, so add `@SuppressWarnings("deprecation")` with a one-line reason); `getUser()` would make one extra API call per comment.
+   - `updateComment`: list the PR's comments, pick the one with `getId() == commentId`, call `update(body)` (one `PATCH /repos/{repo}/issues/comments/{id}`). No such id on that PR: `throw new VcsNotFoundException("comment not found: " + commentId)`.
+   - `setCommitStatus`: `github.getRepository(repo).createCommitStatus(sha, GHCommitState.valueOf(state.name()), targetUrl, description, context)` (the enum names match one to one).
+   - `listPullRequestFiles`: `getRepository(repo).getPullRequest(prNumber).listFiles().withPageSize(100)` mapped to `new PullRequestFile(f.getFilename(), f.getStatus())`, across all pages.
+4. `RateLimitedVcsClient`: each new method calls `guard()` and then delegates, the same as its neighbours (`guard()` checks the stored quota; it does not take a permit).
+5. `InMemoryVcsClient`: per `Repo`, `comments` becomes `Map<Integer, List<IssueComment>>` (keep the existing PR-exists check in `comment`), and add `Map<String, List<CommitState>>` keyed by sha and `Map<Integer, List<PullRequestFile>>` keyed by PR. `updateComment` on an unknown PR or comment id throws `VcsNotFoundException`, like the other fake methods. Replace the comment record in the list (`IssueComment` is immutable).
 
 - [ ] **Step 4: Run it — expect PASS**
 
@@ -142,7 +155,7 @@ Run: `cd backend && ./gradlew :vcs:test`
 
 - [ ] **Step 1: Write the failing test**
 
-Extend the existing OpenAPI snapshot test so it expects `RunSummary` and `RunDetail` to have `sourceRef` and `previewPrNumber`, and `RunTrigger` to list `SCHEDULE` and `PR_PREVIEW`.
+`OpenApiSnapshotTest` already compares the generated document with the committed `frontend/openapi.json`. After Task 1 it fails because `RunSummary` and `RunDetail` gained `sourceRef` and `previewPrNumber` and `RunTrigger` gained `SCHEDULE` and `PR_PREVIEW`. That failure is this step's test.
 
 - [ ] **Step 2: Run it — expect FAIL**
 
@@ -150,11 +163,11 @@ Run: `cd backend && ./gradlew :api-app:test --tests '*OpenApiSnapshotTest'`
 
 - [ ] **Step 3: Implement**
 
-Run `scripts/export-openapi.sh`. Commit the regenerated `frontend/openapi.json` and `frontend/src/lib/api/generated/schema.d.ts`. Run `cd frontend && pnpm tsc --noEmit` and fix any literal `RunSummary` or `RunDetail` objects in test fixtures (`grep -rln "trigger: \"" frontend/src`) by adding `sourceRef: null, previewPrNumber: null`.
+Run `scripts/export-openapi.sh`. Commit the regenerated `frontend/openapi.json` and `frontend/src/lib/api/generated/schema.d.ts`. Then, from `frontend/` (Node 22): add the two labels to `TRIGGER_LABEL` in `features/project-overview/format.ts`, add `sourceRef: null, previewPrNumber: null` to the `RunSummary` / `RunDetail` fixtures listed under Files, and run `pnpm tsc --noEmit` until it is clean. The Runs filter list `RUN_TRIGGERS` (`features/runs/schemas.ts`) is left as is: offering Schedule and PR preview as filters belongs with the UI of SCH-03 and PRV-03.
 
 - [ ] **Step 4: Run it — expect PASS**
 
-Run: `cd backend && ./gradlew :api-app:test --tests '*OpenApiSnapshotTest'` and `cd frontend && pnpm vitest run src/features/runs src/features/run`
+Run: `cd backend && ./gradlew :api-app:test --tests '*OpenApiSnapshotTest'` and `cd frontend && pnpm vitest run src/features/runs src/features/run src/features/project-overview && pnpm tsc --noEmit`
 
 - [ ] **Step 5: Commit**: `git commit -m "chore(api): regenerate OpenAPI and client for run model v2"`
 
@@ -165,4 +178,4 @@ Run: `cd backend && ./gradlew :api-app:test --tests '*OpenApiSnapshotTest'` and 
 - [ ] All tasks above are committed on `ticket/run-06`.
 - [ ] CI is green, including `scripts/pr-size.sh` (≤ 1000 counted lines) and the v1 suite. Existing run and webhook tests pass with the new trigger values.
 - [ ] Existing rows are unchanged: their `trigger` values still pass the new CHECK, and the new columns read as null.
-- [ ] PR description lists what this ticket **Produces** so dependent tickets can start: the `RunTrigger` values, the two entity fields and setters, the `VcsClient` methods with their signatures, and `CommitState`.
+- [ ] PR description lists what this ticket **Produces** so dependent tickets can start: the `RunTrigger` values, the two entity fields and setters, the `VcsClient` methods with their signatures (note `updateComment` takes the PR number), `CommitState`, and the fake's `LOGIN`, `addComment`, `commitStatuses` and `setPullRequestFiles`. Also list the `TRIGGER_LABEL` entries for `SCHEDULE` and `PR_PREVIEW` in `features/project-overview/format.ts`.

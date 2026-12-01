@@ -57,6 +57,7 @@ Expected: compilation error or assertion failure, because `GO_SDK` and the other
 
 In `CompileAllFixturesIT`:
 
+0. `backend/generators/compile-tests/build.gradle.kts`: add `testImplementation(project(":generators:go-sdk"))`, `":generators:csharp-sdk"` and `":generators:kotlin-sdk"` (the module names GEN-14, GEN-16 and GEN-18 create; check `backend/settings.gradle.kts`).
 1. Add imports: `dev.emitkit.gen.gosdk.GoSdkGenerator`, `dev.emitkit.gen.csharpsdk.CSharpSdkGenerator`, `dev.emitkit.gen.kotlinsdk.KotlinSdkGenerator`.
 2. Append to `GENERATORS`: `GeneratorId.GO_SDK, GeneratorId.CSHARP_SDK, GeneratorId.KOTLIN_SDK`.
 3. Add to `GENERATORS_BY_ID`: `GeneratorId.GO_SDK, new GoSdkGenerator(), GeneratorId.CSHARP_SDK, new CSharpSdkGenerator(), GeneratorId.KOTLIN_SDK, new KotlinSdkGenerator()`. `Map.of` accepts up to ten pairs; the map then has eight.
@@ -68,7 +69,7 @@ case CSHARP_SDK -> new Target("csharp", ".csproj");
 case KOTLIN_SDK -> new Target("kotlin", "build.gradle.kts");
 ```
 
-5. In `ctx()`, the language list becomes `List.of("typescript", "python", "java", "go", "csharp", "kotlin")`. Use the `PackageNames` constructor with the new ecosystem fields from CFG-01 (`goModulePath` = `"example.com/petstore"`, `nugetPackageId` = `"Acme.Petstore"`, `kotlinGroupId` = `"com.acme"`, `kotlinArtifactId` = `"petstore-sdk"`).
+5. In `ctx()`, the language list becomes `List.of("typescript", "python", "java", "go", "csharp", "kotlin")`. Use CFG-01's nine-argument `PackageNames` constructor, so the context becomes `new PackageNames("acme", "petstore-sdk", "petstore", "com.acme", "petstore-sdk", "example.com/petstore", "Acme.Petstore", "com.acme", "petstore-sdk")` (`goModulePath`, `nugetPackageId`, `kotlinGroupId`, `kotlinArtifactId` last). `GeneratorContext` keeps its five-argument constructor (CFG-01), so the `new GeneratorContext(...)` call only changes its language list.
 
 The Java and Kotlin SDK targets both use `build.gradle.kts` as the marker. That is safe here because `CompileAllFixturesIT` runs one generator per case. Do not add the two in one run.
 
@@ -94,7 +95,7 @@ docker build -t emitkit/toolchain:test deploy/docker/toolchain
 cd backend && ./gradlew :generators:compile-tests:test -Dcompile-tests.required=true
 ```
 
-Expected: failures for any fixture whose output does not compile. Each failure message names the tool, the directory and the tool output (from `ToolchainContainer`). Fix only generator output that is wrong. Do not weaken assertions.
+Expected: the first run is slow (one cold container per case; Go, .NET and Kotlin each take tens of seconds). Failures appear for any fixture whose output does not compile. Each failure message names the tool, the directory and the tool output (from `ToolchainContainer`). Fix only generator output that is wrong. Do not weaken assertions.
 
 - [ ] **Step 3: Implement**
 

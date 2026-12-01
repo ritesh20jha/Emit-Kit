@@ -35,7 +35,7 @@
     - `RunFinished` fires **once** per run, when the run moves to a terminal status (`SUCCESS`, `FAILED` or `CANCELLED`), at every site listed in **Files**, worker or API. It is written in the same transaction that saves the terminal status. A run that is already terminal does not fire it again: each site already skips terminal runs (`PipelineRunner.update`, `RunUpdates.ifRunning`, the status checks in `RunService` and `ProjectService`), so the publish goes inside that existing branch and no new guard is added.
     - `ApprovalRequested` fires once, in `BreakingGateStep.requestApproval`, inside the `if (approval.isEmpty())` branch that creates the `RunApproval`. Resuming a run after approval finds the approval and does not fire it again.
     - `PrOpened` fires only when the run had no PR yet: inside the `saveRun` consumer that sets `prUrl`/`prNumber`, publish only when `r.getPrNumber() == null` before the set. A redelivered job that gets the same PR back from `openPr` fires nothing.
-    - `ReleaseTagged` fires only when `VcsClient.createTag` returns `true`. A `false` return (tag already exists) fires nothing.
+    - `ReleaseTagged` fires once per tag that `VcsClient.createTag` returns `true` for, so a run with MCP output can fire two (`sdk/v1.2.0` and `mcp/v1.2.0`). A `false` return (tag already exists) fires nothing, which also makes a webhook redelivery after success silent. Known gap, accepted: if the process dies after `createTag` and before the event transaction commits, the redelivery finds the tag and the event is lost.
   - **Field values:**
     - `orgId` comes from `project.getOrgId()`. `projectId` and `repoFullName` come from the project.
     - `runId` is `GenerationRun.getId()`. `trigger` is the `RunTrigger` name.
@@ -45,7 +45,7 @@
     - `specSourceId` is `null` for now.
     - `breakingChangeCount` is `BreakingGateStep.Output.breakingChanges()`.
     - `prUrl` and `prNumber` are the values the commit step just got from the VCS.
-    - `tag` is the exact tag string passed to `createTag` (for example `sdk/v1.2.0`). `commitSha` is the merge commit SHA.
+    - `tag` is the exact tag string passed to `createTag` (for example `sdk/v1.2.0`). `commitSha` is the merge commit SHA. `prNumber` is `pull_request.number` from the webhook payload.
   - **Ids and time:** `id = Ids.newUlid()` and `occurredAt = Instant.now()`, both made once when the event is built. There is no `Clock` bean in either app. A redelivered job cannot create a second event, because the step's transaction either commits with its event or rolls back with it, and the terminal check skips the second write.
 
 ## Tasks
@@ -65,13 +65,14 @@
 @Test void retryGiveUp_publishesRunFinishedFailed() { }              // RetryRouter.giveUp
 @Test void internalFailure_publishesRunFinishedFailed() { }          // GenerationJobListener.failInternal
 @Test void alreadyTerminalRun_secondTerminalWrite_publishesNothing() { }
+@Test void durationMs_isNull_whenRunNeverStarted() { }
 @Test void publishFails_rollsBackRunStatusAndEvent() { }
 // Force DomainEventPublisher to throw. Run row stays RUNNING; zero outbox rows.
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
 
-  Run (from `backend/`): `./gradlew :worker-app:test --tests 'NTF02EventsIT'`
+  Run (from `backend/`): `./gradlew :worker-app:test --tests '*NTF02EventsIT'`
 
 - [ ] **Step 3: Implement**
 
@@ -82,11 +83,11 @@
     - `void releaseTagged(Project project, String tag, String commitSha, int prNumber)`
   - At each terminal site in **Files**, add one `runEvents.runFinished(run)` call inside the existing transactional consumer, right after the status write. Do not add transactions or guards; they already exist. Each class takes `RunEvents` as a new constructor argument (keep the existing test constructors, adding the argument).
   - Do not change any other worker or API behaviour.
-  - API sites are covered by `NTF02ApiRunEventsIT`: `jobPublishFailure_publishesRunFinishedFailed`, `cancelQueuedRun_publishesRunFinishedCancelled`, `rejectApproval_publishesRunFinishedCancelled`, `deleteProject_cancelsInFlight_publishesOnePerRun`. Write them in this task too and run them with `./gradlew :api-app:test --tests 'NTF02ApiRunEventsIT'`.
+  - API sites are covered by `NTF02ApiRunEventsIT`: `jobPublishFailure_publishesRunFinishedFailed`, `cancelQueuedRun_publishesRunFinishedCancelled`, `rejectApproval_publishesRunFinishedCancelled`, `deleteProject_cancelsInFlight_publishesOnePerRun`. Write them in this task too and run them with `./gradlew :api-app:test --tests '*NTF02ApiRunEventsIT'`.
 
 - [ ] **Step 4: Run it — expect PASS**
 
-  Run: `./gradlew :worker-app:test --tests 'NTF02EventsIT'`
+  Run: `./gradlew :worker-app:test --tests '*NTF02EventsIT'`
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(worker): emit RunFinished in the terminal status transaction"`
 
@@ -106,7 +107,7 @@
 
 - [ ] **Step 2: Run it — expect FAIL**
 
-  Run: `./gradlew :worker-app:test --tests 'NTF02EventsIT'`
+  Run: `./gradlew :worker-app:test --tests '*NTF02EventsIT'`
 
 - [ ] **Step 3: Implement**
 
@@ -115,7 +116,7 @@
 
 - [ ] **Step 4: Run it — expect PASS**
 
-  Run: `./gradlew :worker-app:test --tests 'NTF02EventsIT'`
+  Run: `./gradlew :worker-app:test --tests '*NTF02EventsIT'`
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(worker): emit ApprovalRequested and PrOpened"`
 
@@ -126,21 +127,22 @@
 ```java
 // backend/api-app/src/test/java/dev/emitkit/api/webhooks/NTF02ReleaseTaggedIT.java
 @Test void createTagReturnsTrue_publishesReleaseTagged() { }
+@Test void mcpOutput_twoTagsCreated_publishesTwoEvents() { }
 // data.tag == "sdk/v1.2.0"; data.commitSha == merge_commit_sha; data.prNumber == PR number.
 @Test void createTagReturnsFalse_publishesNothing() { }
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
 
-  Run (from `backend/`): `./gradlew :api-app:test --tests 'NTF02ReleaseTaggedIT'`
+  Run (from `backend/`): `./gradlew :api-app:test --tests '*NTF02ReleaseTaggedIT'`
 
 - [ ] **Step 3: Implement**
 
-  In `MergeTagHandler`, where `if (vcs.createTag(repo, tag, sha))` is true (around line 85), call `runEvents.releaseTagged(project, tag, sha, prNumber)` inside a `TransactionTemplate.executeWithoutResult` block with nothing else in it. `MergeTagHandler` has no state change of its own, and the VCS call must stay outside the transaction.
+  `MergeTagHandler` is a package-private `@Component` with no transaction. Add `RunEvents` and a `TransactionTemplate` (built from the `PlatformTransactionManager`) to its constructor. Read `int prNumber = pull.path("number").asInt()`. In the tag loop, where `vcs.createTag(repo, tag, sha)` returns `true`, call `runEvents.releaseTagged(project, tag, sha, prNumber)` inside `transactions.executeWithoutResult(...)` with nothing else in it. The VCS call stays outside the transaction. `RunEvents` is imported through `EventsRabbitConfig` (api-app), so the handler is wired by Spring as before. Update the `MergeTagHandler` construction in `HOOK02PushMergeIT`'s test configuration only if it builds the handler by hand (check first; it normally autowires).
 
 - [ ] **Step 4: Run it — expect PASS**
 
-  Run: `./gradlew :api-app:test --tests 'NTF02ReleaseTaggedIT'`
+  Run: `./gradlew :api-app:test --tests '*NTF02ReleaseTaggedIT'`
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(api): emit ReleaseTagged when a merge creates a tag"`
 

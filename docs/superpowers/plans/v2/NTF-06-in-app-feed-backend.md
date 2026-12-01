@@ -96,7 +96,7 @@
   - `POST /api/v1/me/notifications/read`, body `{"ids":["01J…"]}` or `{"all":true}`. Exactly one form; neither, both, or more than 100 ids → 400 `VALIDATION_FAILED`. Sets `read_at = now()` where `user_id` = caller and `read_at IS NULL`. Ids that are not the caller's are ignored (no 404, no change). Response 200 `{"unreadCount":2}`.
   - `GET /api/v1/me/notifications/stream` (`text/event-stream`). Frames: `event: feed`, `id: <seq>`, `data: {"seq":1764410400123,"unreadCount":3,"latest":<NotificationItem or null>}`. One frame on connect, then one per `changed` message. `seq` per stream is `max(System.currentTimeMillis(), lastSeq + 1)`, so it rises across reconnects (frontend `useEventStream` drops frames whose `seq` is not above the last). `latest` is the caller's newest row across orgs. A `: heartbeat` comment every 15 s. The emitter times out after 30 min.
   - Flag check (`FeedAccess.require(userId)`): the three endpoints return 404 `NOT_FOUND` unless `FeatureFlags.isEnabled(IN_APP_FEED, null)` is true or `isEnabled(IN_APP_FEED, orgId)` is true for at least one org in `OrgMemberRepository.findByUserId(userId)`.
-  - Retention: `NotificationRetentionJob` deletes rows with `created_at < now() - interval '30 days'`, `@Scheduled(cron = "0 15 3 * * *", zone = "UTC")` + `@SchedulerLock(name = "notificationRetention")`.
+  - Retention: `NotificationRetentionJob` deletes rows with `created_at < now() - interval '30 days'`, `@Scheduled(cron = "0 15 3 * * *", zone = "UTC")` + `@SchedulerLock(name = "notificationRetention", lockAtMostFor = "PT30M")` (as `RetentionJob`).
   - OpenAPI schema names: `NotificationItem`, `NotificationPage`, `MarkReadRequest`, `MarkReadResponse`, `FeedFrame` (the stream documented with `@ApiResponse` text, like `RunLogsController`).
 
 ## Tasks
@@ -164,7 +164,7 @@
 
 - [ ] **Step 3: Implement**
   - `NotificationFeedTopology` (`@Configuration(proxyBeanMethods = false)`): a `Declarables` bean with `new TopicExchange(Queues.EVENTS_EXCHANGE)` (same settings as NTF-01), the two queues and the five bindings in **Produces**.
-  - `NotificationFeedConsumer`: `@RabbitListener(queues = "notifications.feed", concurrency = "1")`, method `void onEvent(org.springframework.amqp.core.Message message)`.
+  - `NotificationFeedConsumer`: `@RabbitListener(queues = "notifications.feed", concurrency = "1", ackMode = "AUTO")` (explicit, so it holds even if a global listener setting is added later), method `void onEvent(org.springframework.amqp.core.Message message)`.
     1. `DomainEventCodec.fromJson(new String(message.getBody(), UTF_8))`. An `IllegalArgumentException` → log ERROR with `messageId` only and throw `AmqpRejectAndDontRequeueException` (→ DLQ). api-app has no listener ack settings, so any other exception also must be wrapped in `AmqpRejectAndDontRequeueException`, never left to the default requeue loop.
     2. `FeatureFlags.isEnabled(FeatureFlag.IN_APP_FEED, event.orgId())` false → return.
     3. `FeedContent` maps the event; no mapping → return.
@@ -207,7 +207,7 @@
   - `FeedAccess.require(String userId)` as in **Produces**; throws `AppException(ErrorCode.NOT_FOUND)`.
   - `NotificationFeedController`: `@RestController @RequestMapping("/api/v1/me/notifications")`; each method takes `@CurrentUser EmitKitUser` and calls `FeedAccess.require` first. `GET ""` (`cursor`, `limit` as `@RequestParam(required = false)`), `POST "/read"`. After a successful mark-read, publish `changed` on the caller's channel.
   - `FeedMessages`: the records in **Produces**.
-  - `NotificationRetentionJob`: as in **Produces**, calling `purgeOlderThan(clock.instant().minus(30, DAYS))`.
+  - `NotificationRetentionJob`: as in **Produces**, calling `purgeOlderThan(Instant.now().minus(30, ChronoUnit.DAYS))`.
   - Run `scripts/export-openapi.sh` and commit `frontend/openapi.json` and the regenerated `schema.d.ts` with this task.
 
 - [ ] **Step 4: Run it — expect PASS**

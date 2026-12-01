@@ -15,9 +15,9 @@
 ## Files
 
 - Modify: `frontend/src/features/versions/VersionsList.tsx` (render the publish button in the header, and the status chips in each row)
-- Modify: `frontend/src/features/versions/api.ts` (add `publishVersion`, `publishJobQuery`, `publishLogUrl`)
+- Modify: `frontend/src/features/versions/api.ts` (add `publishTargetsQuery`, `publishVersion`, `publishJobQuery`, `publishLogUrl`)
 - Modify: `frontend/src/features/versions/index.ts` (export the new pieces)
-- Modify: `frontend/src/lib/api/queryKeys.ts` (add `publishJob(jobId)`)
+- Modify: `frontend/src/lib/api/queryKeys.ts` (add `publishJob(jobId)`; add `publishTargets(projectId)` only if PUB-08 has not already, same key shape `["projects", projectId, "publish-targets"]`)
 - Create: `frontend/src/features/versions/PublishButton.tsx` (button, confirm dialog, target list)
 - Create: `frontend/src/features/versions/PublishStatusChips.tsx` (one chip per registry with polling)
 - Create: `frontend/src/features/versions/publishJobs.ts` (the polling hook: `usePublishJobs(jobIds)`)
@@ -27,17 +27,17 @@
 
 - **Consumes:**
   - From [PUB-07](PUB-07-publish-triggers.md):
-    - `VersionResponse.publishes: {registry: "NPM"|"PYPI"|"MAVEN_CENTRAL", status: "QUEUED"|"RUNNING"|"SUCCEEDED"|"FAILED"|"SKIPPED", jobId: string, registryUrl: string|null}[]` (newest per registry).
+    - `VersionResponse.id` (the `sdk_versions.id`, used as `{vid}`), `VersionResponse.specSourceId: string|null`, and `VersionResponse.publishes: {registry: "NPM"|"PYPI"|"MAVEN_CENTRAL", status: "QUEUED"|"RUNNING"|"SUCCEEDED"|"FAILED"|"SKIPPED", jobId: string, registryUrl: string|null}[]` (newest per registry).
     - `POST /api/v1/versions/{vid}/publish` body `{"targetIds"?: string[]}` → 202 `{"jobs": PublishJobResponse[]}`. Permission `RUN_TRIGGER`.
     - `GET /api/v1/publish-jobs/{jid}` → `PublishJobResponse {id, runId, targetId, generator, registry, status, registryUrl|null, createdAt, finishedAt|null}`. Permission `RUN_VIEW`.
     - `GET /api/v1/publish-jobs/{jid}/log` → `text/plain`.
-  - From [PUB-02](PUB-02-publish-targets.md): `GET /api/v1/projects/{id}/publish-targets` → each target has `specSourceId`, `generator`, `registry`, `mode`, `enabled`. The publish dialog lists the targets with `enabled = true` and `mode = MANUAL`, plus the ON_MERGE targets of the version's source (re-publish). The version's source is `VersionResponse`'s source, not present on the type today, so the dialog uses the targets of the source selected in the Versions tab (`?source=` from SRC-08).
+  - From [PUB-02](PUB-02-publish-targets.md): `GET /api/v1/projects/{id}/publish-targets` → each target has `specSourceId`, `generator`, `registry`, `mode`, `enabled`. The publish dialog lists the targets with `enabled = true` and `specSourceId = version.specSourceId`, both modes (MANUAL, and ON_MERGE for a re-publish). The API's own default for an absent `targetIds` is the same set.
   - Existing: `versionsQuery(projectId)`, `VersionResponse`, `changeTypeLabel`, `QueryBody`, `StatusPill`, `Badge`, `ConfirmDialog`, `EmptyState`, `toast` (`frontend/src/ui/toast.ts`), `usePermission("RUN_TRIGGER", orgId)` from `@/lib/auth/permissions`, `useFeature("DIRECT_PUBLISH")` from `@/lib/features`.
 - **Produces:**
-  - `PublishButton({ projectId, version })`: visible only when `useFeature("DIRECT_PUBLISH")` and `usePermission("RUN_TRIGGER", orgId)`. Opens `ConfirmDialog` titled "Publish {version}?" that lists the target registries as text ("npm, PyPI"). Confirm calls `publishVersion(version.id, targetIds)`. Targets: the MANUAL targets plus the ON_MERGE targets of the source, all enabled. Empty target list: the button is disabled with the text "No enabled publish targets".
+  - `PublishButton({ projectId, version })`: visible only when `useFeature("DIRECT_PUBLISH")` and `usePermission("RUN_TRIGGER", orgId)`. Opens `ConfirmDialog` titled "Publish {version}?" that lists the target registries as text ("npm, PyPI"). Confirm calls `publishVersion(version.id, targetIds)` (`version.id` is `VersionResponse.id`). Targets: the enabled targets of the version's source, both modes. Empty target list: the button is disabled with the text "No enabled publish targets".
   - `PublishStatusChips({ publishes, versionId })`: one chip per registry. Label: `npm`, `PyPI`, `Maven Central`. Status text: `Queued`, `Running`, `Published`, `Failed`, `Skipped`. `SKIPPED` is shown as "Skipped (already published)" and is not styled as an error.
-  - Polling: `usePublishJobs(jobIds)` polls each job with `refetchInterval` of 2 s while its status is `QUEUED` or `RUNNING`, and stops once it is `SUCCEEDED`, `FAILED` or `SKIPPED`. Polling stops when the component unmounts.
-  - Links, opened with `target="_blank" rel="noopener noreferrer"`: the registry link (`registryUrl`) when set, and "View log" → `publishLogUrl(jobId)`, which returns `${API_BASE}/publish-jobs/${jobId}/log`.
+  - Polling: `usePublishJobs(jobIds)` polls each job with `refetchInterval` of 2 s while its status is `QUEUED` or `RUNNING`, and stops once it is `SUCCEEDED`, `FAILED` or `SKIPPED`. Polling stops when the component unmounts. When a job turns terminal, invalidate `qk.versions(projectId)` once so a reload shows the stored result.
+  - Links, opened with `target="_blank" rel="noopener noreferrer"`: the registry link (`registryUrl`) when set, and "View log" → `publishLogUrl(jobId)`, which returns `` `${window.location.origin}/api/v1/publish-jobs/${jobId}/log` `` (the same base `lib/api/client.ts` uses; there is no `API_BASE` constant). The session cookie authenticates the link.
   - The row's chips start from `version.publishes`. A confirmed publish replaces them with the returned jobs, and polling then updates them.
 
 ## Tasks
@@ -52,7 +52,10 @@ test("publish button hidden with DIRECT_PUBLISH off", async () => { });
 test("publish button hidden without RUN_TRIGGER", async () => { });
 test("confirm dialog lists the targets before publishing", async () => { });
 test("no enabled targets: button disabled with the explanation", async () => { });
-test("confirm posts the target ids and shows queued chips", async () => { });
+test("confirm posts the target ids of the version's source and shows queued chips", async () => { });
+test("targets of another source are not listed", async () => { });
+test("a 400 or 404 from publish shows the error and keeps the dialog open", async () => { });
+test("a second click while the request is pending sends one request", async () => { });
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
@@ -60,7 +63,7 @@ test("confirm posts the target ids and shows queued chips", async () => { });
   Run: `cd frontend && pnpm vitest run src/features/versions/publish.test.tsx`
 
 - [ ] **Step 3: Implement**
-  - `api.ts`: `publishVersion(versionId, targetIds)` using `api.POST("/versions/{vid}/publish", …)`, and `publishLogUrl(jobId)`. Throw `toAppError` on failure, as the existing queries do.
+  - `api.ts`: `publishTargetsQuery(projectId)` (own copy; PUB-08's lives in `features/publishing`, which this ticket does not import), `publishVersion(versionId, targetIds)` using `api.POST("/versions/{vid}/publish", …)`, and `publishLogUrl(jobId)`. Throw `toAppError` on failure, as the existing queries do.
   - `PublishButton.tsx` and the header of `VersionsList.tsx`: the button sits beside the "Version history" heading, wrapped in `<Feature flag="DIRECT_PUBLISH">`.
 
 - [ ] **Step 4: Run it — expect PASS**

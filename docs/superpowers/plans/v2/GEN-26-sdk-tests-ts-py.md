@@ -19,10 +19,12 @@
 - Test: `backend/worker-app/src/test/java/dev/emitkit/worker/steps/WRK07SyntaxCheckTest.java` (add one case)
 - Create: `backend/generators/typescript-sdk/src/main/java/dev/emitkit/gen/typescriptsdk/TsTests.java`
 - Modify: `backend/generators/typescript-sdk/src/main/java/dev/emitkit/gen/typescriptsdk/TypeScriptSdkGenerator.java`
+- Modify: `backend/generators/typescript-sdk/src/main/java/dev/emitkit/gen/typescriptsdk/TsResources.java` (exposes the per-operation call plan, see Interfaces)
 - Modify: `backend/generators/typescript-sdk/src/main/resources/templates/typescript-sdk/package.json.mustache` (test script and devDependency, only when tests are on)
 - Create: `backend/generators/typescript-sdk/src/main/resources/templates/typescript-sdk/test-fake-transport.ts.mustache`, `.../test-resource.ts.mustache`
 - Create: `backend/generators/python-sdk/src/main/java/dev/emitkit/gen/pythonsdk/PyTests.java`
 - Modify: `backend/generators/python-sdk/src/main/java/dev/emitkit/gen/pythonsdk/PythonSdkGenerator.java`
+- Modify: `backend/generators/python-sdk/src/main/java/dev/emitkit/gen/pythonsdk/PyResources.java` (exposes the per-operation call plan, see Interfaces)
 - Modify: `backend/generators/python-sdk/src/main/resources/templates/python-sdk/pyproject.toml.mustache` (pytest extra and `testpaths`, only when tests are on)
 - Create: `backend/generators/python-sdk/src/main/resources/templates/python-sdk/conftest.py.mustache`, `.../test_resource.py.mustache`
 - Test: `backend/generators/typescript-sdk/src/test/java/dev/emitkit/gen/typescriptsdk/TypescriptSdkTestsTest.java`
@@ -33,6 +35,11 @@
 ## Interfaces
 
 - **Consumes:** `GeneratorContext`, `Templates`, `GeneratedFile`, `FileKind`, `GoldenFiles` (v1, core); `ApiModel` (spec-engine); `TsClientView`, `TsNames`, `TsResources` (typescript-sdk), `PyClientView`, `PyResources` (python-sdk); from CFG-01: `GeneratorOptions` with `generateTests()`, `GeneratorOptions.DEFAULTS` (generateTests false) and `GeneratorContext.withOptions(GeneratorOptions)`. Tests build contexts as `new GeneratorContext(".emitkit/", "1.2.3", names, List.of("typescript"), Optional.empty()).withOptions(<options with generateTests on/off>)`.
+- **Operation call plan (reuse, do not recompute).** The test must call each operation exactly as the generated resource method is declared, and that depends on naming rules in the resource generators (unique method names within a group, params keys renamed on collisions, reserved headers skipped, Python keyword names and shadow avoidance). So the tests take these from the resource generators instead of recomputing them:
+  - TypeScript: `TsResources` gains a package-private `record Call(Operation op, String method, List<Input> params)` (`Input` and `inputs(op)` become package-private) and `static List<Call> calls(Group group)`. `render` is changed to build its methods from `calls(group)`, so the names cannot drift. A call is `client.{group.member()}.{method}(params?, body?)`: `params` is one object keyed by `Input.key()` (omitted when the operation has no inputs), then `body` as the next positional argument (omitted when the operation has no request body).
+  - Python: `PyResources.Plan` gains `List<Arg> kwargs` (`record Arg(String pyName, @Nullable Parameter param, boolean isBody)`) and `PyResources` gains a package-private `static List<Call> calls(List<Operation> opsOfOneModule, ...)` built from the same `plan(...)` call that `module(...)` uses. A call is `client.{attribute}.{method}(pyName=value, ...)`, all keyword-only. A body value is `TypeAdapter({annotation}).validate_python({example})` using the annotation string the method signature uses, so a pydantic model is built from the example.
+  - Fake response: the first 2xx response of the operation. Body = the example value (below) of its JSON schema serialised as JSON, with that status and `content-type: application/json`; no body when the response has no schema or the status is 204. A fixed `{}` would fail pydantic validation in the Python tests, so the example is required.
+  - Credentials: a test constructs the client without credentials unless the operation has exactly one security alternative with exactly one scheme of type bearer, basic or header API key; then it passes the matching option (`bearerToken: "test-token"`, `basic: { username: "u", password: "p" }`, `apiKey: "test-key"` in TypeScript; `bearer_token=`, `basic=("u", "p")`, `api_key=` in Python) and asserts the resulting header (`authorization` equal to `Bearer test-token` or `Basic dTpw`, or the API key header named by the scheme equal to `test-key`). For every other operation it asserts no credential. The client's own choice among several alternatives is covered by v1 tests and is not re-tested here.
 - **Context:** this ticket adds no `GeneratorContext` component and changes no constructor. It reads `ctx.options().generateTests()` only.
 - **Note on GEN-30:** this ticket does not depend on [GEN-30](GEN-30-template-resolver.md). The new test templates render through the generator's existing `TEMPLATES` instance. If [GEN-31](GEN-31-template-overrides-pipeline.md) is already on main (it moves the v1 generators to `Templates.forGenerator(templateName(), ctx.templateOverrides())`), render the new templates through that same per-call instance instead.
 - **Produces:**
@@ -40,12 +47,12 @@
   - Worker rule: `SyntaxCheckStep` drops every manifest entry with `TestPaths.isTestFile` true before it builds `in.tar`. Generated tests are therefore never compiled, linted or formatted by the existing check. [GEN-29](GEN-29-sandbox-runs-sdk-tests.md) removes this filter when it runs the tests.
   - TypeScript files, emitted only when `ctx.options().generateTests()` is true, under `{outputDir}sdk/typescript/`:
     - `test/fake-transport.ts`: `export function fakeFetch(respond?: (call: RecordedCall) => Response): { fetch: typeof fetch; calls: RecordedCall[] }`, where `RecordedCall = { method: string; url: URL; headers: Headers; body: string | null }`.
-    - `test/{tag}.test.ts` per resource group, using `vitest` (`import { describe, it, expect } from "vitest"`). Each operation gets `it("{operationId} sends method, path, query, headers and body", ...)`.
+    - `test/{group.file()}.test.ts` per resource group, using `vitest` (`import { describe, it, expect } from "vitest"`). Each operation gets `it("{method} sends method, path, query, headers and body", ...)` where `{method}` is the resource method name from the call plan.
     - `package.json`: `"scripts"` gains `"test": "vitest run"` next to the existing scripts, and `devDependencies` gains `"vitest": "<TsTests.VITEST_VERSION>"`. Nothing else in `package.json` changes.
     - `tsconfig.json` is unchanged. Its `include` is `["src"]`, so `tsc` in the sandbox and `npm run build` never compile `test/`.
   - Python files, emitted only when `ctx.options().generateTests()` is true, under `{outputDir}sdk/python/`:
-    - `tests/conftest.py`: `def fake_transport(respond=None)` returns `(httpx.MockTransport, calls)`, where `calls` is a list of `RecordedCall` dataclasses (`method: str`, `url: str`, `headers: dict[str, str]`, `body: bytes | None`).
-    - `tests/test_{tag}.py` per tag. Each operation gets `def test_{operation_id}_sends_method_path_query_headers_body()`.
+    - `tests/conftest.py`: a pytest fixture `fake_transport` that returns a factory `make(respond=None) -> (httpx.MockTransport, calls)`, where `calls` is a list of `RecordedCall` dataclasses (`method: str`, `url: str`, `headers: dict[str, str]` with lower-case keys, `body: bytes | None`). Tests take it as an argument (`def test_x(fake_transport)`), so nothing imports from `conftest`.
+    - `tests/test_{module}.py` per resource module (the file name the resource generator uses). Each operation gets `def test_{method_name}_sends_method_path_query_headers_body(fake_transport)`.
     - `pyproject.toml`: `[project.optional-dependencies]` `test = ["pytest==<PyTests.PYTEST_VERSION>"]` and `[tool.pytest.ini_options]` `testpaths = ["tests"]`, `pythonpath = ["."]` (so `import {package}` works from `tests/`).
   - Pinned runner versions, owned by this ticket: `public static final String VITEST_VERSION = "3.2.4";` in `TsTests` and `public static final String PYTEST_VERSION = "8.4.1";` in `PyTests`. [GEN-29](GEN-29-sandbox-runs-sdk-tests.md) installs exactly these versions in the toolchain image.
   - Example values used by every generated test (GEN-28 reuses the same table so all six languages agree): string → `"x"`, integer → `1`, number → `1.5`, boolean → `true`, enum → its first value, `date` → `"2024-01-01"`, `date-time` → `"2024-01-01T00:00:00Z"`, `uuid` → `"00000000-0000-0000-0000-000000000001"`, array → one element, object → its required properties only. Path params use the same values (URL-encoded). This ticket does not use GEN-21's synthesizer (not a dependency).
@@ -104,6 +111,11 @@ void testsMatchGolden(String fixture) {
 @Test void everyOperationHasOneTest() {
   // petstore: count of "it(\"" lines across test/*.test.ts equals the operation count in FixtureSpecs.load("petstore")
 }
+@Test void testNamesFollowTheResourceMethodNames() {
+  // multi-tag and reserved-words fixtures: every generated call "client.{member}.{method}(" names a method that exists
+  // in the generated src/resources/{file}.ts (read the generated resource file and check method names), including
+  // the renamed params keys (headerLimit style) for colliding parameters
+}
 @Test void testNamesStateTheCheck() {
   // every it(...) title matches ^\w+ sends method, path, query, headers and body$
 }
@@ -133,17 +145,21 @@ void testsMatchGolden(String fixture) {
 - [ ] **Step 3: Implement**
   - `TsTests.VITEST_VERSION = "3.2.4"`, with a comment that GEN-29's toolchain image installs the same version.
   - `TsTests.files(ApiModel, TsClientView, TsNames, Templates)` returns `GeneratedFile`s for `test/fake-transport.ts` and one `test/{group.file()}.test.ts` per resource group.
-    - Each test renders one `it(...)` per operation. It builds the request with the client, through the `fetch` option, and checks `calls.get(0)`:
+    - Each test renders one `it(...)` per operation. It builds the client with `new {ClientClass}({ baseUrl: "https://api.example.test", fetch: fake.fetch })` and checks `calls[0]`:
       - `method` equals the spec method.
       - `url.pathname` equals the spec path with each `{param}` filled by the example value.
       - `url.searchParams` contains each query parameter.
-      - `headers` contains each header parameter and the auth header when the operation has a security requirement.
-      - `body` parses to the example body (JSON) when the operation has a request body.
+      - `headers` contains each header parameter (lower-case name) and, when the operation has a request body, `content-type: application/json`. Credentials follow the rule in Interfaces.
+      - `body` parses to the example body (JSON) when the operation has a request body, and is `null` otherwise.
+      - `calls` has length 1.
     - Example values come from the fixed table in **Produces**, computed in `TsTests` (Java) and passed to the template; the templates hold no example logic.
-    - The fake response is `new Response("{}", {status: 200, headers: {"content-type": "application/json"}})` (`204` with no body for operations without a success body), so the client's response parsing succeeds without network.
+    - The fake response is the one described under *Fake response* in Interfaces, so the client's response parsing succeeds without network.
   - `TypeScriptSdkGenerator.generate`: when `ctx.options().generateTests()` is true, append `TsTests.files(...)`. Otherwise add nothing.
   - `package.json.mustache`: add the `test` script and the `vitest` devDependency inside `{{#generateTests}}` sections. Keep the other keys unchanged.
   - Create the `golden/with-tests/` goldens with `-Dgolden.update=true`. Read every generated test file in the diff before committing.
+  - Templates are rendered with strict sections: a `{{#generateTests}}` section needs the `generateTests` key in that template's context, so add `generateTests` (boolean) to the context maps/views that render `package.json` and `pyproject.toml`, for both values.
+  - `ctx(boolean generateTests)` in the test classes is `new GeneratorContext(".emitkit/", "1.2.3", names, List.of("typescript"), Optional.empty()).withOptions(new GeneratorOptions(null, generateTests))`.
+  - `testFiles(fixture)` in the test class is `generator.generate(FixtureSpecs.load(fixture), ctx(true))` filtered to paths under `sdk/typescript/test/` plus `package.json`.
 
 - [ ] **Step 4: Run it — expect PASS**
 
@@ -159,8 +175,10 @@ void testsMatchGolden(String fixture) {
 @ParameterizedTest @ValueSource(strings = {"petstore", "auth-schemes", "pagination", "multi-tag"})
 void testsMatchGolden(String fixture) { /* GoldenFiles.assertMatches(Path.of("src/test/resources/golden/with-tests/" + fixture), testFiles(fixture)) */ }
 @Test void conftestDefinesFakeTransportWithoutNetwork() {
-  // conftest.py contains "httpx.MockTransport(" and does not contain "httpx.Client()" without transport
+  // conftest.py contains "httpx.MockTransport(" and "@pytest.fixture"; no generated test contains "httpx.Client()" without transport=
 }
+@Test void everyOperationHasOneTest() { /* petstore: count of "def test_" across tests/test_*.py equals the operation count */ }
+@Test void responsesAreValidForReturnType() { /* petstore golden: the fake response for listPets is a JSON array of Pet examples with the required properties */ }
 @Test void pyprojectGetsPytestExtraAndTestpaths() {
   // pyproject.toml contains "test = [\"pytest==" + PyTests.PYTEST_VERSION + "\"]", "testpaths = [\"tests\"]" and "pythonpath = [\".\"]"
 }
@@ -175,7 +193,7 @@ void testsMatchGolden(String fixture) { /* GoldenFiles.assertMatches(Path.of("sr
 
 - [ ] **Step 3: Implement**
   - `PyTests.PYTEST_VERSION = "8.4.1"`, same rule as TypeScript. Example values from the same table.
-  - `PyTests.files(...)` returns `tests/conftest.py` and `tests/test_{tag}.py` per tag. Each test function calls the client with `http_client=httpx.Client(transport=transport)` and asserts on the recorded `RecordedCall`.
+  - `PyTests.files(...)` returns `tests/conftest.py` and `tests/test_{module}.py` per resource module. Each test function builds `{ClientClass}(base_url="https://api.example.test", http_client=httpx.Client(transport=transport))`, calls the operation per the call plan, and asserts on `calls[0]` as in TypeScript (`len(calls) == 1`, method, `url.path`, query pairs, headers, `json.loads(body)` equal to the example). Only the sync client is tested; the async client shares the request code and is covered by v1 tests.
   - Wire into `PythonSdkGenerator.generate` behind `ctx.options().generateTests()`.
   - `pyproject.toml.mustache`: add the `test` extra and `testpaths` only under `{{#generateTests}}`.
 

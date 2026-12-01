@@ -23,12 +23,13 @@
 - Modify: `backend/api-app/src/main/java/dev/emitkit/api/runs/TriggerRunRequest.java` (optional `specSourceId`)
 - Modify: `backend/api-app/src/main/java/dev/emitkit/api/runs/VersionsController.java`, `VersionService.java` (`?specSource`)
 - Modify: `backend/api-app/src/main/java/dev/emitkit/api/runs/JobPublisher.java` (`publishAfterCommit(runId, specSourceId)`)
+- Modify: `backend/api-app/src/main/java/dev/emitkit/api/webhooks/PushHandler.java` (compile fix only: `runs.create(specSources.findDefault(project.getId()).orElseThrow(), RunTrigger.WEBHOOK, false, null, null)`; SRC-05 replaces this with the fan-out)
 - Modify: `backend/common/src/main/java/dev/emitkit/common/messaging/GenerationJob.java` (third component `specSourceId`, nullable)
 - Modify: `backend/common/src/main/java/dev/emitkit/common/error/ErrorCode.java` (add `SPEC_READ_ONLY(409)`)
 - Modify: `backend/domain/src/main/java/dev/emitkit/domain/GenerationRunRepository.java` (source filter on the list queries)
 - Modify: `backend/domain/src/main/java/dev/emitkit/domain/SpecSnapshotRepository.java` (`findFirstBySpecSourceIdOrderByCreatedAtDescIdDesc`)
 - Test: `backend/api-app/src/test/java/dev/emitkit/api/projects/SRC03SpecSourceScopeIT.java`
-- Test: update `backend/api-app/src/test/java/dev/emitkit/api/runs/JobPublisherTest.java` for the new signature
+- Test: update `backend/api-app/src/test/java/dev/emitkit/api/runs/JobPublisherTest.java` for the new signature, and the four `runs.create(projectId, ...)` calls in `RUN01RunsIT` (lines ~208, 224, 234, 396) to pass the project's default source (`specSources.findDefault(projectId).orElseThrow()`)
 - Contract: regenerate `frontend/openapi.json` and `frontend/src/lib/api/generated/schema.d.ts` (`scripts/export-openapi.sh`)
 
 ## Interfaces
@@ -100,7 +101,7 @@
     2. If `kind == URL`, throw `AppException(SPEC_READ_ONLY, "this spec source is read-only")`.
     3. Otherwise keep the v1 order: `RUN_TRIGGER` check when `generate`, size check, `putFile(repo, source.getSpecPath(), …)`, and `startRun(source, userId, …)`.
   - Replace `project.getSpecPath()` in `SpecService` with the source's path everywhere. `readSpec` takes the path as a parameter.
-  - Add `SPEC_READ_ONLY(409)` to `ErrorCode`. `ErrorCodeTest` in `common` may pin the list; update it.
+  - Add `SPEC_READ_ONLY(409)` to `ErrorCode`. `ErrorCodeTest` does not pin the list of codes, so it needs no change; add `specReadOnlyIs409` to it.
 
 - [ ] **Step 4: Run it — expect PASS**
 

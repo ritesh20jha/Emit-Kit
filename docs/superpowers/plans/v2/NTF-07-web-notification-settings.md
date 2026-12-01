@@ -24,6 +24,7 @@
   - `frontend/src/features/notification-settings/RulesMatrix.tsx` (event × channel grid, with a project scope select)
   - `frontend/src/features/notification-settings/ProjectMuteToggle.tsx`
 - Modify:
+  - `frontend/src/routeTree.gen.ts` (regenerated, not hand-edited)
   - `frontend/src/lib/api/queryKeys.ts` (add `qk.notifications`)
   - `frontend/src/features/project-overview/ProjectOverview.tsx` (mount `ProjectMuteToggle`; the route file `routes/_app/projects/$id/index.tsx` stays unchanged)
 - Test:
@@ -86,7 +87,7 @@ test("flagOff_pageShowsNotFound_noRequest", async () => {});    // features: [] 
   - `api.ts`: `channelsQuery(orgId)` with `queryOptions` and `api.GET("/orgs/{orgId}/notification-channels", { params: { path: { orgId } } })`, `if (!response.ok) throw toAppError(response, error)`; mutations `useDeleteChannel`, `useTestChannel` that invalidate `qk.notifications.channels(orgId)` (delete also invalidates `qk.notifications.rules(orgId)`, since rules cascade).
   - `ChannelList.tsx`: `ResponsiveTable` with columns kind label (`Email`, `Slack`, `Discord`), name, target (as returned), an `Enabled`/`Disabled` `Badge`, and `lastError` with its relative time when set. Loading → `Skeleton` rows; empty → `EmptyState` with "Add channel"; error → `ErrorState` with retry; 403 → `NoAccessState`. Delete opens `ConfirmDialog`. Errors toast via `failureFeedback`.
   - `NotificationSettingsPage({ orgId })`: if `!useFeature("NOTIFICATIONS", orgId)`, render `EmptyState` with title "Page not found" (as the root `notFoundComponent` in `routes/__root.tsx` does) and make no request. Otherwise: an "Add channel" button, `ChannelList`, `ChannelDialog`, and `RulesMatrix` in two `Panel`s ("Channels", "Rules").
-  - Route file `settings/notifications.tsx`: `createFileRoute("/_app/orgs/$orgId/settings/notifications")`, reads `orgId`, renders the page.
+  - Route file `settings/notifications.tsx`: `createFileRoute("/_app/orgs/$orgId/settings/notifications")`, reads `orgId`, renders the page. The page renders no `PageHeader` (SHELL-01's `SettingsLayout` owns it). Regenerate `frontend/src/routeTree.gen.ts` (`pnpm tsr generate` or the dev server) and commit it.
 
 - [ ] **Step 4: Run it — expect PASS**
 
@@ -107,7 +108,7 @@ test("addEmail_trimsCommaSeparatedList", async () => {});        // " a@x.com , 
 test("invalidEmail_showsFieldError_noPost", async () => {});
 test("elevenEmails_showsFieldError_noPost", async () => {});
 test("slackUrlWrongHost_showsFieldError_noPost", async () => {});
-test("editWebhook_targetShowsSetState_neverTheUrl", async () => {}); // SecretField shows "set"; no input with the old URL
+test("editWebhook_targetShowsSetState_neverTheUrl", async () => {}); // SecretField shows "Key set" with a Replace button; no input holds the old URL
 test("editWithoutReplacingTarget_patchesNameOnly", async () => {});  // PATCH body {name:"new"} with no target key
 test("editKindSelect_isDisabled", async () => {});
 test("server400_showsErrorToast_dialogStaysOpen", async () => {});
