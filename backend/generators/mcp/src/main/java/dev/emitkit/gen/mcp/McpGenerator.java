@@ -5,6 +5,8 @@ import dev.emitkit.gen.core.GeneratedFile;
 import dev.emitkit.gen.core.Generator;
 import dev.emitkit.gen.core.GeneratorContext;
 import dev.emitkit.gen.core.GeneratorId;
+import dev.emitkit.gen.core.Json;
+import dev.emitkit.gen.core.JsonSchemaRenderer;
 import dev.emitkit.gen.core.Templates;
 import dev.emitkit.spec.model.ApiModel;
 import dev.emitkit.spec.model.Operation;

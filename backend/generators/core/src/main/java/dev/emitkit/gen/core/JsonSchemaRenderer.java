@@ -1,4 +1,4 @@
-package dev.emitkit.gen.mcp;
+package dev.emitkit.gen.core;
 
 import dev.emitkit.spec.model.AllOfSchema;
 import dev.emitkit.spec.model.ArraySchema;
@@ -18,13 +18,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Converts model schemas to JSON Schema (draft 2020-12) value trees. {@code $ref}s are inlined. A
  * reference to a schema that is already being expanded higher on the same path is a cycle, and
  * renders as {@code {}} so recursive schemas stay finite. Keys follow model order.
  */
-final class JsonSchemaRenderer {
+public final class JsonSchemaRenderer {
 
   private static final Pattern INTEGER = Pattern.compile("-?\\d+");
   private static final Pattern NUMBER = Pattern.compile("-?\\d+(\\.\\d+)?([eE][+-]?\\d+)?");
@@ -32,12 +33,12 @@ final class JsonSchemaRenderer {
   private final Map<String, Schema> schemas;
   private final Set<String> expanding = new HashSet<>();
 
-  JsonSchemaRenderer(Map<String, Schema> schemas) {
+  public JsonSchemaRenderer(Map<String, Schema> schemas) {
     this.schemas = schemas;
   }
 
   /** {@code schema} as a value tree, with {@code description} replacing its own when non-null. */
-  Map<String, Object> render(Schema schema, String description) {
+  public Map<String, Object> render(Schema schema, @Nullable String description) {
     Map<String, Object> out = node(schema);
     if (description != null) {
       out.put("description", description);
