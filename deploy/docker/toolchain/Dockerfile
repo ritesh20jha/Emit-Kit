@@ -63,14 +63,13 @@ RUN ln -s /opt/node/lib/node_modules /node_modules \
           /usr/bin/apt* /usr/bin/dpkg* \
  && mkdir -p /work && chown 10001:10001 /work
 
-# .NET keeps the files behind its named mutexes (NuGet's first-run migrations) under $XDG_RUNTIME_DIR. The image has
-# no /run/user/10001, so the first restore fails without this. /work is the per-run writable directory in the sandbox.
+# .NET keeps the files behind its named mutexes under $XDG_RUNTIME_DIR. The image has no /run/user/10001, so check.sh
+# sets XDG_RUNTIME_DIR to a per-run dir under its $TMP in the csharp block, not to a value baked into the image.
 ENV JAVA_HOME=/opt/java/openjdk \
     NODE_PATH=/opt/node/lib/node_modules \
     VIRTUAL_ENV=/opt/venv \
     HOME=/work \
     XDG_CONFIG_HOME=/etc/xdg \
-    XDG_RUNTIME_DIR=/work \
     GOROOT=/opt/go \
     GOTOOLCHAIN=local \
     GOPROXY=off \

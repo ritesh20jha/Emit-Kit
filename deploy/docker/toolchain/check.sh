@@ -144,6 +144,8 @@ fi
 
 if [ "$want_cs" -eq 1 ]; then
   export DOTNET_CLI_HOME="$TMP/dotnet" NUGET_PACKAGES="$TMP/nuget"
+  export XDG_RUNTIME_DIR="$TMP/xdg"
+  mkdir -m 700 "$XDG_RUNTIME_DIR"
   dirs_with '*.csproj' > "$TMP/dirs"
   [ -s "$TMP/dirs" ] || no_project "dotnet build" csharp '*.csproj'
   while IFS= read -r d; do
@@ -152,7 +154,7 @@ if [ "$want_cs" -eq 1 ]; then
     run_tool "dotnet build" "$d" dotnet build --no-restore -nologo -m:1 -nodeReuse:false -p:UseSharedCompilation=false
     rm -rf "$SRC/$d/bin" "$SRC/$d/obj" # build output stays out of out.tar
   done < "$TMP/dirs"
-  rm -rf "$TMP/dotnet" "$TMP/nuget"
+  rm -rf "$TMP/dotnet" "$TMP/nuget" "$TMP/xdg"
 fi
 
 if [ "$want_kt" -eq 1 ]; then
