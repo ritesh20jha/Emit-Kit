@@ -21,7 +21,9 @@ import org.jspecify.annotations.Nullable;
 /**
  * Builds a deterministic sample value for a schema, so every generator that shows an example
  * produces the same bytes for the same spec. A spec's own example always wins over a synthesized
- * one. Refs expand at most three levels deep; a deeper ref is {@code {}}.
+ * one. Refs expand at most three levels deep; a deeper ref is {@code {}}, except a ref to a
+ * primitive or enum schema, which always expands because a leaf cannot recurse. A oneOf sample
+ * carries its first option's discriminator value.
  */
 public final class ExampleSynthesizer {
 
@@ -65,11 +67,11 @@ public final class ExampleSynthesizer {
   }
 
   /** {@code value} as pretty-printed JSON, with a trailing newline. */
-  public static String toJson(Object value) {
+  public static String toJson(@Nullable Object value) {
     return Json.write(value) + "\n";
   }
 
-  private Object sample(Schema schema, int refDepth) {
+  private @Nullable Object sample(Schema schema, int refDepth) {
     return switch (schema) {
       case PrimitiveSchema p -> primitive(p);
       case EnumSchema e -> e.values().isEmpty() ? null : enumValue(e);
@@ -80,15 +82,73 @@ public final class ExampleSynthesizer {
       }
       // singletonList, not List.of: the item may be null (an empty enum), and List.of rejects null.
       case ArraySchema a -> Collections.singletonList(sample(a.items(), refDepth));
-      case RefSchema r -> {
-        @Nullable Schema target = schemas.get(r.name());
-        yield target == null || refDepth >= MAX_REF_DEPTH
-            ? new LinkedHashMap<String, Object>()
-            : sample(target, refDepth + 1);
-      }
-      case OneOfSchema o -> o.options().isEmpty() ? null : sample(o.options().getFirst(), refDepth);
+      case RefSchema r -> refSample(r, refDepth);
+      case OneOfSchema o -> oneOfSample(o, refDepth);
       case AllOfSchema a -> merge(a.parts(), refDepth);
     };
+  }
+
+  /**
+   * A ref expands its target. Past the depth cut only a leaf still expands: a primitive or enum
+   * cannot recurse, so it is never cut.
+   */
+  private Object refSample(RefSchema r, int refDepth) {
+    @Nullable Schema target = schemas.get(r.name());
+    if (target == null) {
+      return new LinkedHashMap<String, Object>();
+    }
+    if (target instanceof PrimitiveSchema || target instanceof EnumSchema) {
+      return sample(target, refDepth);
+    }
+    return refDepth >= MAX_REF_DEPTH
+        ? new LinkedHashMap<String, Object>()
+        : sample(target, refDepth + 1);
+  }
+
+  /**
+   * The first option's sample. When that option is a ref under a discriminated oneOf, the sample
+   * carries the discriminator value that names the option.
+   */
+  private @Nullable Object oneOfSample(OneOfSchema o, int refDepth) {
+    if (o.options().isEmpty()) {
+      return null;
+    }
+    Schema first = o.options().getFirst();
+    @Nullable Object sampled = sample(first, refDepth);
+    @Nullable String discriminator = o.discriminator();
+    if (discriminator == null
+        || !(first instanceof RefSchema r)
+        || !(sampled instanceof Map<?, ?> map)) {
+      return sampled;
+    }
+    @Nullable String value = discriminatorValue(o.mapping(), discriminator, r);
+    if (value == null) {
+      return sampled;
+    }
+    var out = new LinkedHashMap<String, Object>();
+    map.forEach((k, v) -> out.put(String.valueOf(k), v));
+    out.put(discriminator, value);
+    return out;
+  }
+
+  /**
+   * The discriminator value that names one option: the first mapping key that maps to it, else the
+   * single value its target's discriminator enum allows (null, since the sample already holds it),
+   * else the schema name. Mirrors {@code JavaTypeRenderer.subtypeNames}.
+   */
+  private @Nullable String discriminatorValue(
+      Map<String, String> mapping, String discriminator, RefSchema r) {
+    for (var entry : mapping.entrySet()) {
+      if (entry.getValue().equals(r.name())) {
+        return entry.getKey();
+      }
+    }
+    if (schemas.get(r.name()) instanceof ObjectSchema target
+        && target.properties().get(discriminator) instanceof EnumSchema e
+        && e.values().size() == 1) {
+      return null;
+    }
+    return r.name();
   }
 
   /** The parts' samples merged in order; a later key overwrites an earlier one. */

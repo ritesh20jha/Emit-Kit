@@ -35,6 +35,43 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Pet'}
+    put:
+      operationId: updatePet
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Pet'}
+            examples:
+              first: {$ref: '#/components/examples/Spot'}
+              second: {value: {name: Other, age: 9}}
+      responses:
+        '204': {description: ok}
+    patch:
+      operationId: externalPet
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Pet'}
+            examples:
+              ext: {externalValue: 'https://example.com/pet.json'}
+      responses:
+        '204': {description: ok}
+  /pets/both:
+    post:
+      operationId: bothPet
+      parameters:
+        - {name: ratio, in: query, schema: {type: number}, example: 0.5}
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Pet'}
+            example: {name: A, age: 1}
+      responses:
+        '204': {description: ok}
 components:
   schemas:
     Pet:
@@ -42,3 +79,6 @@ components:
       properties:
         name: {type: string}
         age: {type: integer}
+  examples:
+    Spot:
+      value: {name: Spot, age: 5}

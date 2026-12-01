@@ -9,6 +9,7 @@ public record RequestBody(
   public RequestBody {
     Objects.requireNonNull(contentType, "contentType");
     Objects.requireNonNull(schema, "schema");
+    example = ExampleValues.freeze(example);
   }
 
   public RequestBody(boolean required, String contentType, Schema schema) {

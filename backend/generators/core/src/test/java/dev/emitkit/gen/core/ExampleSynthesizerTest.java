@@ -179,6 +179,115 @@ class ExampleSynthesizerTest {
     assertThat(ExampleSynthesizer.toJson(Map.of("a", 1))).isEqualTo("{\n  \"a\": 1\n}\n");
   }
 
+  @Test
+  void leafRefBeyondDepth_stillExpands() {
+    // A -> B -> C -> Code: the Code ref is the fourth ref, past the cut, but an enum is a leaf.
+    var a =
+        new ObjectSchema(Map.of("b", new RefSchema("B", false, null)), Set.of(), null, false, null);
+    var b =
+        new ObjectSchema(Map.of("c", new RefSchema("C", false, null)), Set.of(), null, false, null);
+    var c =
+        new ObjectSchema(
+            Map.of("d", new RefSchema("Code", false, null)), Set.of(), null, false, null);
+    var code = new EnumSchema(STRING, List.of("US"), false, null);
+    var out =
+        new ExampleSynthesizer(Map.of("A", a, "B", b, "C", c, "Code", code))
+            .synthesize(new RefSchema("A", false, null));
+    assertThat(ExampleSynthesizer.toJson(out))
+        .isEqualTo("{\n  \"b\": {\n    \"c\": {\n      \"d\": \"US\"\n    }\n  }\n}\n");
+  }
+
+  @Test
+  void oneOfDiscriminator_usesMappedValue() {
+    var dog =
+        new ObjectSchema(
+            Map.of("petType", prim(STRING, null), "bark", prim(BOOLEAN, null)),
+            Set.of(),
+            null,
+            false,
+            null);
+    var cat = new ObjectSchema(Map.of("petType", prim(STRING, null)), Set.of(), null, false, null);
+    var pet =
+        new OneOfSchema(
+            List.of(new RefSchema("Dog", false, null), new RefSchema("Cat", false, null)),
+            "petType",
+            false,
+            null,
+            Map.of("dog", "Dog"));
+    var out = new ExampleSynthesizer(Map.of("Dog", dog, "Cat", cat)).synthesize(pet);
+    assertThat(out).isEqualTo(Map.of("petType", "dog", "bark", true));
+  }
+
+  @Test
+  void oneOfDiscriminator_withoutMapping_usesSchemaName() {
+    var dog =
+        new ObjectSchema(
+            Map.of("petType", prim(STRING, null), "bark", prim(BOOLEAN, null)),
+            Set.of(),
+            null,
+            false,
+            null);
+    var cat = new ObjectSchema(Map.of("petType", prim(STRING, null)), Set.of(), null, false, null);
+    var pet =
+        new OneOfSchema(
+            List.of(new RefSchema("Dog", false, null), new RefSchema("Cat", false, null)),
+            "petType",
+            false,
+            null);
+    var out = new ExampleSynthesizer(Map.of("Dog", dog, "Cat", cat)).synthesize(pet);
+    assertThat(out).isEqualTo(Map.of("petType", "Dog", "bark", true));
+  }
+
+  @Test
+  void allOf_laterKeyOverwrites_nonMapPartIgnored() {
+    var s = new ExampleSynthesizer(Map.of());
+    var overwritten =
+        new AllOfSchema(
+            List.of(
+                new ObjectSchema(Map.of("a", prim(STRING, null)), Set.of(), null, false, null),
+                new ObjectSchema(Map.of("a", prim(INTEGER, null)), Set.of(), null, false, null)),
+            false,
+            null);
+    assertThat(s.synthesize(overwritten)).isEqualTo(Map.of("a", 1));
+
+    var withScalar =
+        new AllOfSchema(
+            List.of(
+                new ObjectSchema(Map.of("a", prim(STRING, null)), Set.of(), null, false, null),
+                prim(STRING, null)),
+            false,
+            null);
+    assertThat(s.synthesize(withScalar)).isEqualTo(Map.of("a", "string"));
+  }
+
+  @Test
+  void urlFormat_isExampleDotCom() {
+    assertThat(synth("url")).isEqualTo("https://example.com/");
+  }
+
+  @Test
+  void enumValues_parseAsTheirType() {
+    var s = new ExampleSynthesizer(Map.of());
+    assertThat(s.synthesize(new EnumSchema(NUMBER, List.of("2.5"), false, null))).isEqualTo(2.5);
+    assertThat(s.synthesize(new EnumSchema(BOOLEAN, List.of("true"), false, null))).isEqualTo(true);
+    assertThat(s.synthesize(new EnumSchema(INTEGER, List.of("9999999999"), false, null)))
+        .isEqualTo(9999999999L);
+  }
+
+  @Test
+  void nullablePrimitive_sameAsNonNullable() {
+    var nullable = new PrimitiveSchema(STRING, null, true, null);
+    assertThat(new ExampleSynthesizer(Map.of()).synthesize(nullable)).isEqualTo("string");
+  }
+
+  @Test
+  void shallowRef_resolvesToTargetSample() {
+    var pet = new ObjectSchema(Map.of("name", prim(STRING, null)), Set.of(), null, false, null);
+    var out =
+        new ExampleSynthesizer(Map.of("Pet", pet)).synthesize(new RefSchema("Pet", false, null));
+    assertThat(out).isEqualTo(Map.of("name", "string"));
+  }
+
   private static Object synth(@Nullable String format) {
     return new ExampleSynthesizer(Map.of()).synthesize(prim(STRING, format));
   }

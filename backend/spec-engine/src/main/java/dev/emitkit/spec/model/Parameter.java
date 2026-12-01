@@ -15,6 +15,7 @@ public record Parameter(
     Objects.requireNonNull(name, "name");
     Objects.requireNonNull(in, "in");
     Objects.requireNonNull(schema, "schema");
+    example = ExampleValues.freeze(example);
   }
 
   public Parameter(

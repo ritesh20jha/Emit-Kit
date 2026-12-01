@@ -1,6 +1,7 @@
 package dev.emitkit.spec.parse;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.emitkit.spec.diff.SpecDiffer;
 import dev.emitkit.spec.model.ApiModelJson;
@@ -45,6 +46,31 @@ class ExampleCaptureTest {
   }
 
   @Test
+  void localExampleRef_isResolved() {
+    assertThat(op("updatePet").requestBody().example()).isEqualTo(Map.of("name", "Spot", "age", 5));
+  }
+
+  @Test
+  void externalValue_isSkipped() {
+    assertThat(op("externalPet").requestBody().example()).isNull();
+  }
+
+  @Test
+  void numericExample_isNormalised() {
+    assertThat(op("bothPet").parameters().getFirst().example())
+        .isInstanceOf(Double.class)
+        .isEqualTo(0.5);
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void example_isUnmodifiable() {
+    var example = (Map<String, Object>) op("createPet").requestBody().example();
+    assertThatThrownBy(() -> example.put("name", "Other"))
+        .isInstanceOf(UnsupportedOperationException.class);
+  }
+
+  @Test
   void noExample_isNullEverywhere() {
     assertThat(op("getPet").responses().get("200").example()).isNull();
     assertThat(op("getPet").parameters().getFirst().example()).isNull();
@@ -67,6 +93,8 @@ class ExampleCaptureTest {
     assertThat(legacy.operations())
         .allSatisfy(o -> {
           if (o.requestBody() != null) assertThat(o.requestBody().example()).isNull();
+          o.parameters().forEach(p -> assertThat(p.example()).isNull());
+          o.responses().values().forEach(r -> assertThat(r.example()).isNull());
         });
   }
 
@@ -74,7 +102,13 @@ class ExampleCaptureTest {
   void exampleOnlyChange_isNotASpecDiff() {
     var before = new SpecParser().parse(Fixtures.read("examples.yaml")).model();
     var after =
-        new SpecParser().parse(Fixtures.read("examples.yaml").replace("Fido", "Spot")).model();
+        new SpecParser()
+            .parse(
+                Fixtures.read("examples.yaml")
+                    .replace("Fido", "Spot")
+                    .replace("example: 25}", "example: 26}")
+                    .replace("Rex", "Rax"))
+            .model();
     var diff = new SpecDiffer().diff(before, after);
     assertThat(diff.added()).isEmpty();
     assertThat(diff.removed()).isEmpty();

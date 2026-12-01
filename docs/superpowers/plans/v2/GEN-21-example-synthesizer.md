@@ -65,7 +65,7 @@
 | array | one item: `List.of(synthesize(items))` |
 | oneOf | the first option |
 | allOf | the maps of all parts, merged in part order, later keys overwrite |
-| ref | the target schema, expanded at most 3 refs deep on the current path. A ref beyond the third returns an empty map `{}` |
+| ref | the target schema, expanded at most 3 refs deep on the current path. A ref beyond the third returns an empty map `{}`, except a ref to a primitive or enum schema, which always expands |
 
 Nullable schemas yield the same sample as non-nullable ones.
 
