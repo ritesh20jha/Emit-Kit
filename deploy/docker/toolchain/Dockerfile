@@ -88,5 +88,17 @@ ENV JAVA_HOME=/opt/java/openjdk \
     KOTLIN_HOME=/opt/kotlin \
     PATH=/opt/go/bin:/opt/kotlin/bin:/opt/venv/bin:/opt/java/openjdk/bin:/opt/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
+# Seed a read-only Go build cache so check.sh's go vet starts warm. A cold vet of a fixture that imports net/http
+# compiles the stdlib first (~60 s at 1 CPU). This RUN builds the stdlib and vets a throwaway module that imports the
+# common stdlib packages, which also computes their vet facts. It runs after the ENV block above because the cache keys
+# depend on GOROOT, GOFLAGS, CGO_ENABLED and GOTOOLCHAIN. check.sh copies /opt/go-cache into each run's GOCACHE.
+RUN mkdir -p /tmp/warm && cd /tmp/warm \
+ && printf 'module warm\n\ngo 1.23\n' > go.mod \
+ && printf 'package warm\n\nimport (\n\t_ "context"\n\t_ "encoding/json"\n\t_ "mime/multipart"\n\t_ "net/http"\n\t_ "net/url"\n\t_ "time"\n)\n' > warm.go \
+ && GOCACHE=/opt/go-cache GOPATH=/tmp/gopath go build std \
+ && GOCACHE=/opt/go-cache GOPATH=/tmp/gopath go vet ./... \
+ && chmod -R a+rX /opt/go-cache \
+ && rm -rf /tmp/warm /tmp/gopath
+
 USER 10001
 ENTRYPOINT ["/usr/local/bin/check.sh"]

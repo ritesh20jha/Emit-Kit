@@ -8,6 +8,7 @@ set -u
 
 WORK_DIR=${WORK_DIR:-/work}
 VENDOR_DIR=${VENDOR_DIR:-/opt/vendor}
+GO_CACHE_SEED=${GO_CACHE_SEED:-/opt/go-cache}
 SRC=$WORK_DIR/src
 OUT_CAP=65536
 
@@ -135,6 +136,10 @@ if [ "$want_go" -eq 1 ]; then
   export GOCACHE="$TMP/go-build" GOPATH="$TMP/gopath" GOMODCACHE="$TMP/gopath/pkg/mod"
   dirs_with go.mod > "$TMP/dirs"
   [ -s "$TMP/dirs" ] || no_project "go vet" go go.mod
+  # Start from the image's warm stdlib cache (built at image build time) so go vet does not compile the stdlib cold.
+  if [ -d "$GO_CACHE_SEED" ]; then
+    cp -R "$GO_CACHE_SEED" "$GOCACHE" 2>/dev/null || mkdir -p "$GOCACHE"
+  fi
   while IFS= read -r d; do
     run_tool gofmt "$d" gofmt -l -w .
     run_tool "go vet" "$d" go vet ./...

@@ -22,6 +22,9 @@ run 'tsc -v && ruff --version && javac -version && prettier --version && google-
 echo "== offline node modules for the mock server"
 run 'cd /work && node --input-type=module -e "await import(\"hono\"); await import(\"@hono/node-server\"); await import(\"ajv\"); await import(\"ajv-formats\")"'
 
+echo "== go build cache seed is baked into the image"
+run 'test -d /opt/go-cache && test -n "$(ls -A /opt/go-cache)"'
+
 echo "== go and dotnet are locked offline"
 # dotnet writes its first-run state under DOTNET_CLI_HOME and XDG_RUNTIME_DIR, and /work is read-only in this run, so both point at a tmpfs /tmp.
 docker run --rm --network none --read-only --tmpfs /tmp -e DOTNET_CLI_HOME=/tmp -e XDG_RUNTIME_DIR=/tmp --entrypoint sh "$IMAGE" \
