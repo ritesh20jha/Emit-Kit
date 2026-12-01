@@ -190,6 +190,8 @@ make_v2_input() {
 @test "kotlin skips a build.gradle.kts dir with no .kt files" {
   make_v2_input kotlin
   run "$CHECK"
+  assert_status 0
+  [ "$(jq '[.results[] | select(.dir == "sdk/kotlin")] | length' "$WORK_DIR/report.json")" -eq 2 ]
   [ "$(jq '[.results[] | select(.dir == "sdk/java")] | length' "$WORK_DIR/report.json")" -eq 0 ]
 }
 
