@@ -34,7 +34,7 @@
   - From SRC-01: `SpecSource` (`getSpecPath()`, `getSlug()`, `getKind()`, `getPackageSuffix()`, `isDefault()`, `tagPrefix(String product)`), `SpecSourceRepository.findById`, `SpecSnapshotRepository.findBySpecSourceIdAndContentHash`, `GenerationRunRepository.findLastSuccessfulNonDryRunBySpecSourceId`, `SdkVersionRepository.findFirstBySpecSourceIdOrderByCreatedAtDescIdDesc` and `existsBySpecSourceIdAndVersion`, and the `setSpecSourceId` setters.
   - From SRC-03: runs and `GenerationJob.specSourceId` are set on creation, so every run row carries a non-null source id.
 - **Produces:**
-  - `OutputLayout` (package `dev.emitkit.worker.steps`), a `final` utility class:
+  - `OutputLayout` (package `dev.emitkit.worker.steps`), a `public final` utility class (PUB-04 uses it from `dev.emitkit.worker.publish`):
     - `static String outputDir(String configOutputDir, SpecSource source)`. For `default` it returns `configOutputDir` unchanged. For any other slug it returns `base + slug + "/"`, where `base` is `configOutputDir` with one trailing `/` added when missing. Example: `.emitkit/` and slug `billing` give `.emitkit/billing/`, and the generator writes `.emitkit/billing/sdk/typescript/...`.
   - `RunContext` gains a final constructor argument `SpecSource source`, with accessor `SpecSource source()`.
   - Package names, computed in `RunGeneratorsStep.names(project, config, source)`. Each name is the v1 value. When `source.getPackageSuffix()` is non-null, `-` and the suffix are appended to `npmName`, to `pypiName` when non-null, and to `mavenArtifactId` when non-null. `npmScope` and `mavenGroupId` are not changed.

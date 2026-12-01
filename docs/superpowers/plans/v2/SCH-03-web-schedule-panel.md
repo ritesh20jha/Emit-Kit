@@ -32,8 +32,8 @@
     - `DELETE /spec-sources/{sid}/schedule` → 204.
     - `GET /schedules/preview?cron=&timezone=` → `{fireTimes: string[]}` (5 UTC instants); 400 on an invalid or too-frequent expression.
     - The server stores and returns `cron` in **6 fields** (`0 0 9 * * *` for the 5-field `0 9 * * *`). The client sends 5 fields.
-  - From [SRC-08](SRC-08-web-source-switcher.md) (`@/features/spec-sources`): `selectedSourceSlug(search)` and `specSourcesQuery(projectId)` (`SpecSourceResponse[]` with `id`, `slug`, `kind`). `RunsPage` already receives the route `search` with `source` after SRC-08. The panel needs the source **id**: `id = sources.find(s => s.slug === slug)?.id`. `GET /projects/{id}/spec-sources` is behind `MULTI_SPEC` (SRC-02) and answers 404 when it is off, so the id cannot be resolved then. The panel therefore needs **both** `SCHEDULES` and `MULTI_SPEC` on for the org; with `MULTI_SPEC` off it is not rendered and no schedule or spec-source request is made.
-  - From FLAG-01: `useFeature("SCHEDULES", orgId)` and `useFeature("MULTI_SPEC", orgId)` (`@/lib/features`); always pass the project's `orgId`.
+  - From [SRC-08](SRC-08-web-source-switcher.md) (`@/features/spec-sources`): `selectedSourceSlug(search)` and `specSourcesQuery(projectId)` (`SpecSourceResponse[]` with `id`, `slug`, `kind`). `RunsPage` already receives the route `search` with `source` after SRC-08. The panel needs the source **id**: `id = sources.find(s => s.slug === slug)?.id`. `GET /projects/{id}/spec-sources` is **ungated** (SRC-02): with `MULTI_SPEC` off it returns only the default source, so the id of the `default` source (the only slug `selectedSourceSlug` yields then) resolves either way. The panel therefore needs only the `SCHEDULES` flag; `MULTI_SPEC` only decides whether more than one source exists to switch between.
+  - From FLAG-01: `useFeature("SCHEDULES", orgId)` (`@/lib/features`); always pass the project's `orgId`.
   - From `@/ui`: `Select`, `Switch`, `Checkbox`, `Input`, `Button`, `FormField`, `Skeleton`, `ErrorState`, `EmptyState`, `ConfirmDialog`, `toast`; `@/features/projects`: `Panel`; `@/lib/utils/dates`: `formatDate`; `@/lib/api/appError`: `toAppError`, `failureFeedback`, `AppError` (its `status` and `code`).
 - **Produces:**
   - `CronBuilder` (`frontend/src/ui/CronBuilder.tsx`):
@@ -58,7 +58,7 @@
     - 404: `EmptyState` "No schedule for {sourceSlug}" with "Set up schedule", which opens the form with defaults (`daily`, browser timezone, enabled, skip-if-unchanged checked).
     - Data/form: enable `Switch`, `CronBuilder`, "Skip if the spec has not changed" `Checkbox`, "Next runs" list of the 5 preview times shown with `formatDate` in the browser's zone (preview fetched 300 ms after the last edit via `useDebouncedValue`; a preview 400 shows its `detail` as the `CronBuilder` error and disables Save), "Save" (PUT, toast "Schedule saved"), "Remove schedule" (`ConfirmDialog`, then DELETE, toast "Schedule removed"). "Last run" shows `lastFiredAt` when set.
     - A PUT 400 shows the server `detail` under the expression.
-  - `RunsPage`: inside the `QueryBody` render, a child component calls `useFeature("SCHEDULES", detail.orgId)` and `useFeature("MULTI_SPEC", detail.orgId)` and, when both are on and the source id is resolved from `specSourcesQuery`, renders `<SchedulePanel sourceId={id} sourceSlug={slug} />` above the filters. With either flag off the Runs tab is exactly as before (no request to the schedule or spec-source endpoints). A failed spec-sources request (for example a 404 during a flag flip) renders nothing instead of an error, because the Runs page owns its own error states.
+  - `RunsPage`: inside the `QueryBody` render, a child component calls `useFeature("SCHEDULES", detail.orgId)` and, when it is on and the source id is resolved from `specSourcesQuery`, renders `<SchedulePanel sourceId={id} sourceSlug={slug} />` above the filters. With `SCHEDULES` off the Runs tab is exactly as before (no request to the schedule endpoints, and the panel adds no spec-sources request; the list is fetched only when the flag is on). `MULTI_SPEC` is not checked here. A failed spec-sources request (for example a 404 during a flag flip) renders nothing instead of an error, because the Runs page owns its own error states.
 
 ## Tasks
 
@@ -134,7 +134,7 @@ it("Remove schedule asks for confirmation, then sends DELETE", () => { });
 it("next runs are shown in the browser zone", () => { });
 it("a preview 400 shows its detail and disables Save", () => { });
 it("with the SCHEDULES flag off the panel is not rendered and no schedule request is sent", () => { });
-it("with MULTI_SPEC off the panel is not rendered and no spec-sources or schedule request is sent", () => { });
+it("with SCHEDULES on and MULTI_SPEC off the panel is rendered for the default source", () => { }); // list returns only [default]; GET /spec-sources/{defaultId}/schedule is sent
 it("switching ?source= loads that source's schedule", () => { }); // GET /spec-sources/src2/schedule after selecting slug "billing"
 ```
 
@@ -156,5 +156,5 @@ it("switching ?source= loads that source's schedule", () => { }); // GET /spec-s
 
 - [ ] All tasks above are committed on `ticket/sch-03`.
 - [ ] CI is green, including `scripts/pr-size.sh` (≤ 1000 counted lines) and the v1 suite. Run the frontend suite with Node 22 (`nvm use 22.23.2`), not Node 20.
-- [ ] The feature is off by default behind `SCHEDULES` and on when the flag is on for the org (the panel is hidden and no schedule request is made when it is off). It also needs `MULTI_SPEC`, because the source id comes from the spec-sources list.
+- [ ] The feature is off by default behind `SCHEDULES` and on when the flag is on for the org (the panel is hidden and no schedule request is made when it is off). It does not need `MULTI_SPEC`: the read-only spec-sources list is ungated and returns the default source when `MULTI_SPEC` is off.
 - [ ] PR description lists what this ticket **Produces** so dependent tickets can start.

@@ -19,7 +19,7 @@
 - Create: `frontend/src/routes/_app/orgs/$orgId/analytics.tsx` (route, ≤ 150 lines)
 - Create: `frontend/src/features/analytics/AnalyticsPage.tsx`
 - Create: `frontend/src/features/analytics/AnalyticsFilters.tsx` (project `Select` and 7/30/90 range toggle)
-- Create: `frontend/src/features/analytics/api.ts` (`analyticsQuery`, `analyticsGateQuery`)
+- Create: `frontend/src/features/analytics/api.ts` (`analyticsQuery`)
 - Create: `frontend/src/features/analytics/range.ts` (search params, UTC date math)
 - Create: `frontend/src/features/analytics/charts/RunsByStatusChart.tsx`, `SuccessRateChart.tsx`, `DurationChart.tsx`, `StepDurationChart.tsx`, `FailureCodesChart.tsx`, `BreakingChangesChart.tsx`, `VersionsReleasedChart.tsx`
 - Create: `frontend/src/features/analytics/index.ts`
@@ -36,7 +36,7 @@
 - **Consumes:**
   - `GET /api/v1/orgs/{orgId}/analytics?projectId&from&to` (ANL-02): the JSON in ANL-02 **Produces**, from the generated client `frontend/src/lib/api/generated/schema.d.ts`.
   - `ChartCard`, `ChartCardState`, `ChartTableColumn`, `seriesColors`, `seriesColor`, `runStatusColor` from `@/ui` (ANL-03).
-  - `useFeature`, `Feature`, `FeatureFlag` from `@/lib/features` (FLAG-01). `useFeature("ANALYTICS", orgId)`.
+  - From `@/lib/features` (FLAG-01): `featuresQueryOptions(orgId)` (exported from `queries.ts`; key `qk.features(orgId)`, resolves to `FeatureFlag[]`), used by the route guard; `useFeature`, `Feature`, `FeatureFlag`.
   - `usePermission` from `@/lib/auth/permissions`; `meQuery` from `@/lib/auth/session`.
   - `projectsQuery(orgId, search)` from `@/features/projects/api.ts` for the project list.
   - `NoAccessState`, `EmptyState`, `Select`, `SelectOption`, `Button`, `PageHeader`, `Skeleton` from `@/ui`.
@@ -49,7 +49,7 @@
     - Changing either writes the search params (`navigate({ search })`), so a reload or a shared link keeps the view.
   - `range.ts`: `rangeDates(range, today: Date): { from: string; to: string }` returns ISO dates `YYYY-MM-DD` in UTC, with `to = today` and `from = today - (range - 1) days`. The window is inclusive and matches the backend's day buckets.
   - `analyticsQuery(orgId, { projectId, from, to })`: `queryOptions` on `qk.analytics.report(orgId, projectId ?? "all", from, to)`.
-  - `analyticsGateQuery(orgId)`: `queryOptions` on `qk.features(orgId)` that calls `GET /me?orgId=` and returns `features`. It has the same key as `useFeature`'s internal query, so the two share one request. FLAG-01 does not export its query function, so this ticket keeps a six-line copy with the same key.
+  - The route guard uses FLAG-01's exported `featuresQueryOptions(orgId)`. This ticket defines no gate query of its own.
   - Query keys in `qk`: `analytics: { report: (orgId, projectId, from, to) => ["orgs", orgId, "analytics", projectId, from, to] }`.
   - Page behaviour per data view:
     - Flag off or no permission: the route guard throws `notFound()` when the flag is off. `NoAccessState` when the user is not a member (`usePermission` false).
@@ -127,7 +127,7 @@ Run (from `frontend/`, Node 22): `pnpm vitest run src/features/analytics/range.t
 
   - `permissions.ts`: add `"ANALYTICS_VIEW"` to the `Permission` union and to the `ADMIN`, `EDITOR` and `VIEWER` arrays. Keep the comment that says it is copied from the backend table.
   - `range.ts`: `rangeDates` as in **Produces**, computed in UTC with `Date.UTC` and `toISOString().slice(0, 10)`. Also `parseRange(value: unknown): 7 | 30 | 90` and `validateSearch`.
-  - `analytics.tsx` route: `createFileRoute("/_app/orgs/$orgId/analytics")({ validateSearch, beforeLoad: async ({ context, params }) => { const gate = await context.queryClient.ensureQueryData(analyticsGateQuery(params.orgId)); if (!gate.includes("ANALYTICS")) throw notFound(); }, component: AnalyticsRoute })`. `AnalyticsRoute` reads the search params and renders `<AnalyticsPage orgId range projectId />`. Keep the file under 150 lines.
+  - `analytics.tsx` route: `createFileRoute("/_app/orgs/$orgId/analytics")({ validateSearch, beforeLoad: async ({ context, params }) => { const features = await context.queryClient.ensureQueryData(featuresQueryOptions(params.orgId)); if (!features.includes("ANALYTICS")) throw notFound(); }, component: AnalyticsRoute })`. `AnalyticsRoute` reads the search params and renders `<AnalyticsPage orgId range projectId />`. Keep the file under 150 lines.
   - `AnalyticsPage` shows `NoAccessState` when `usePermission("ANALYTICS_VIEW", orgId)` is false.
 
 - [ ] **Step 4: Run it — expect PASS**
@@ -195,15 +195,14 @@ it("renders seven chart cards with their titles", async () => {
 });
 it("shows the empty state when the range has no runs", async () => {
   // MSW: every day has runs 0
-  expect(await screen.findAllByText("No runs in this range.")).toHaveLength(5);
+  expect(await screen.findAllByText("No runs in this range.")).toHaveLength(7);   // every card, including top failure codes
 });
 it("success rate table shows a dash for days without runs", async () => {
   await userEvent.click((await screen.findAllByRole("button", { name: "Show as table" }))[1]);
   expect(screen.getByRole("cell", { name: "–" })).toBeInTheDocument();
 });
-it("failure codes chart is empty when no failures", async () => {
-  // topFailureCodes []
-  expect(await screen.findByText("No runs in this range.", { exact: false })).toBeInTheDocument();
+it("failure codes card is empty when runs exist but none failed", async () => {
+  // days have runs, topFailureCodes [] -> only the Top failure codes card shows the empty message; the other six are ready
 });
 it("a 500 on the report shows an error with retry in every chart card", async () => {
   expect(await screen.findAllByRole("button", { name: "Retry" })).toHaveLength(7);
@@ -221,7 +220,7 @@ Run: `pnpm vitest run src/features/analytics/AnalyticsPage.test.tsx`
 
   - Each chart component takes `days: AnalyticsDay[]` (or `topFailureCodes`) and returns a `ChartCard` with `state` derived by the page: `loading` while the query is pending, `error` when it failed, `empty` when `days.every(d => d.runs === 0)` (for the failure chart, when `topFailureCodes.length === 0`), otherwise `ready`.
   - Each chart sets `ResponsiveContainer width="100%" height="100%"` inside the `chart` prop. Set axis and tooltip colours with the tokens (`var(--color-fg-muted)`, `var(--color-border)`), not palette classes.
-  - Use `Legend` only for multi-series charts. The `table` prop for each chart: columns `day` (formatted as `MMM d`), then one column per series. Pass a `format` for percent and seconds.
+  - Format the `day` label from the ISO string itself (`2026-11-27` → `Nov 27`), never through `new Date(...)` in the local zone, so a viewer west of UTC does not see the day shifted. Use `Legend` only for multi-series charts. The `table` prop for each chart: columns `day` (formatted as `MMM d`), then one column per series. Pass a `format` for percent and seconds.
   - `StepDurationChart` takes its steps from the union of `stepP95Ms` keys in the range, in `StepName` order (`FETCH_SPEC` ... `FINALIZE`).
   - `AnalyticsPage` renders the seven cards in a responsive grid: one column on phones, two on wide screens. Each card is one grid cell (no horizontal page scroll).
 

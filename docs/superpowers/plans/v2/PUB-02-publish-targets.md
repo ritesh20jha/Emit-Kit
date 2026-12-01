@@ -4,7 +4,7 @@
 
 **Goal:** Let a project publish a generator directly to its registry per spec source, and stop the Workflows generator from emitting the matching CI publish workflow.
 
-**Lane:** API · **Depends on:** [PUB-01](PUB-01-publish-schema-credentials.md), [SRC-01](SRC-01-spec-sources-schema.md) · **Size budget:** ~550 changed lines (hard limit 1000) · **Branch:** `ticket/pub-02`
+**Lane:** API · **Depends on:** [PUB-01](PUB-01-publish-schema-credentials.md), [SRC-01](SRC-01-spec-sources-schema.md), [CFG-01](CFG-01-config-v2-generators.md) · **Size budget:** ~550 changed lines (hard limit 1000) · **Branch:** `ticket/pub-02`
 
 **Spec:** v2 §6.4 (targets, mutual exclusion), §9 (`/projects/{id}/publish-targets`) · **Flag:** `DIRECT_PUBLISH`
 
@@ -15,29 +15,32 @@
 ## Files
 
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/publishing/PublishTargetController.java`, `PublishTargetService.java`, `PublishTargetRequest.java`, `PublishTargetResponse.java`
-- Modify: `backend/generators/core/src/main/java/dev/emitkit/gen/core/GeneratorContext.java` (add `directPublishGenerators`)
+- Modify: `backend/generators/core/src/main/java/dev/emitkit/gen/core/GeneratorOptions.java` (CFG-01's record gains `directPublishGenerators`; `GeneratorContext` itself is not touched)
+- Modify: `backend/domain/src/main/java/dev/emitkit/domain/ProjectPublishTargetRepository.java` (`findBySpecSourceIdAndEnabledTrue`) and `PublishJobRecordRepository.java` (`existsByTargetId`)
 - Modify: `backend/generators/workflows/src/main/java/dev/emitkit/gen/workflows/WorkflowsGenerator.java` (skip direct-published targets)
-- Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/steps/RunGeneratorsStep.java` (pass the enabled targets of the run's spec source)
-- Test: `backend/api-app/src/test/java/dev/emitkit/api/publishing/PUB02TargetsIT.java`, `backend/generators/workflows/src/test/java/dev/emitkit/gen/workflows/WorkflowsGeneratorTest.java` (new golden cases), `backend/worker-app/src/test/java/dev/emitkit/worker/steps/RunGeneratorsStepDirectPublishTest.java`
+- Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/steps/RunGeneratorsStep.java` (pass the enabled targets of the run's spec source through `GeneratorOptions`)
+- Test: `backend/api-app/src/test/java/dev/emitkit/api/publishing/PUB02TargetsIT.java`, `backend/generators/workflows/src/test/java/dev/emitkit/gen/workflows/WorkflowsGeneratorTest.java` (new golden cases), `backend/generators/core/src/test/java/dev/emitkit/gen/core/GeneratorContextOptionsTest.java` (one case, CFG-01's class), `backend/worker-app/src/test/java/dev/emitkit/worker/steps/RunGeneratorsStepDirectPublishTest.java`
 - Test resources: `backend/generators/workflows/src/test/resources/golden/direct-publish-typescript/` (expected output without `emitkit-publish-npm.yml`)
 
 ## Interfaces
 
-- **Consumes:** `ProjectPublishTarget`, `ProjectPublishTargetRepository`, `PublishCredential`, `PublishGenerator`, `PublishRegistry` (PUB-01); `spec_sources` (SRC-01); `Permission.CONFIG_EDIT`; `FeatureFlag.DIRECT_PUBLISH`.
+- **Consumes:** `ProjectPublishTarget`, `ProjectPublishTargetRepository`, `PublishCredential`, `PublishGenerator`, `PublishRegistry` (PUB-01); `SpecSourceRepository` (SRC-01); `Permission.CONFIG_EDIT`; `FeatureFlag.DIRECT_PUBLISH`, `@RequiresFlag` (the `{id}` project variable already resolves the org in `FlagOrgResolver`); from CFG-01: `GeneratorOptions(docsSiteBasePath, generateTests)`, `GeneratorOptions.DEFAULTS`, `GeneratorContext.options()` and `withOptions(...)`, and `RunGeneratorsStep`'s `new GeneratorOptions(...)` expression.
 - **Produces:**
   - **Endpoints** (`DIRECT_PUBLISH` flag, `CONFIG_EDIT`):
     - `GET /api/v1/projects/{id}/publish-targets` → 200 `{"targets":[TargetJson]}`
     - `PUT /api/v1/projects/{id}/publish-targets` body `{"targets":[{"specSourceId","generator","credentialId","mode","enabled"}]}` → 200 `{"targets":[…]}`. Full replace: rows are matched on `(specSourceId, generator)` and keep their id. Rows missing from the body are deleted.
     - `TargetJson` = `{"id","specSourceId","generator":"TYPESCRIPT","registry":"NPM","credentialId","mode":"ON_MERGE","enabled":true}`.
   - **Validation** (400 `VALIDATION_FAILED` unless noted):
-    - `specSourceId` must belong to the project, otherwise 404 `NOT_FOUND`.
+    - `specSourceId` must belong to the project (`SpecSourceRepository.findById` and the source's `projectId` equals the path id), otherwise 404 `NOT_FOUND`. The database also enforces that the source exists (PUB-01's foreign key).
     - `credentialId` must belong to the project's org, and its registry must equal `generator.registry()`.
     - Duplicate `(specSourceId, generator)` in one request → 400.
     - `mode` ∈ `ON_MERGE|MANUAL`; `generator` ∈ `TYPESCRIPT|PYTHON|JAVA|KOTLIN`.
-  - **GeneratorContext:** new component `Set<GeneratorId> directPublishGenerators` (last component). A five-argument constructor keeps the 14 existing call sites compiling and defaults it to `Set.of()`.
+    - Removing a target: a row missing from the body is deleted when it has no publish jobs; when it has jobs (the foreign key from `publish_jobs` cascades, so deleting would erase the version's publish history) it is kept with `enabled = false` instead and still returned. Adding the same `(specSourceId, generator)` later reuses that row and its id.
+    - The whole replace runs in one transaction; the project row is locked with `ProjectRepository.findByIdForUpdate` (or the project's config row, whichever v1 uses for settings writes) so two concurrent PUTs cannot interleave.
+  - **GeneratorOptions:** `GeneratorOptions(@Nullable String docsSiteBasePath, boolean generateTests, Set<GeneratorId> directPublishGenerators)`. The compact constructor copies the set (`Set.copyOf`, null rejected). The two-argument constructor CFG-01 tests use stays and passes `Set.of()`, and `GeneratorOptions.DEFAULTS` has an empty set. No `GeneratorContext` component or constructor changes: generators read `ctx.options().directPublishGenerators()`.
   - **Mapping for mutual exclusion** (`TYPESCRIPT→TS_SDK`, `PYTHON→PY_SDK`, `JAVA→JAVA_SDK`). `KOTLIN` maps to nothing because v1 has no Kotlin workflow file.
   - **Workflows:** a target whose generator is in `directPublishGenerators` is not emitted. Other workflow files are unchanged.
-  - **Run wiring:** `RunGeneratorsStep` sets `directPublishGenerators` from the enabled targets for the run's spec source (`generation_runs.spec_source_id`, or `default` when absent).
+  - **Run wiring:** `RunGeneratorsStep` passes the third `GeneratorOptions` argument: the `GeneratorId`s of the enabled targets of `run.getSpecSourceId()` (any mode: an enabled `MANUAL` target also owns publishing). A run without a source id (rollout window, before SRC-04) gets an empty set. The set is empty when `DIRECT_PUBLISH` is off for the org (`FeatureFlags.isEnabled`), so turning the flag off restores the workflow files.
 
 ## Tasks
 
@@ -47,12 +50,14 @@
 
 ```java
 @Test void directPublishTypescript_omitsNpmWorkflowOnly() {
-  // ctx with sdkLanguages [typescript, python, java], directPublish {TS_SDK}
+  // ctx = five-arg GeneratorContext(...).withOptions(new GeneratorOptions(null, false, Set.of(GeneratorId.TS_SDK))), sdkLanguages [typescript, python, java]
   // expects golden/direct-publish-typescript: publish-pypi.yml and publish-maven.yml only
 }
 @Test void directPublishNone_emitsAllWorkflows() { }        // existing golden unchanged
 @Test void directPublishJava_omitsMavenWorkflow() { }
 @Test void directPublishKotlinOnly_changesNothing() { }     // no v1 Kotlin workflow exists
+// GeneratorContextOptionsTest (CFG-01's class)
+@Test void twoArgOptions_haveNoDirectPublishGenerators() { } // new GeneratorOptions("/p/", true).directPublishGenerators() is empty; DEFAULTS too
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
@@ -60,8 +65,8 @@
   Run: `cd backend && ./gradlew :generators:workflows:test --tests '*WorkflowsGeneratorTest*'`
 
 - [ ] **Step 3: Implement**
-  - `GeneratorContext`: add the component, a compact check `directPublishGenerators = Set.copyOf(...)`, and the five-argument constructor.
-  - `WorkflowsGenerator.Target` gains a `GeneratorId generator` field. Skip the target when `ctx.directPublishGenerators().contains(target.generator())`.
+  - `GeneratorOptions`: add the third component and the two-argument constructor (see Interfaces).
+  - `WorkflowsGenerator.Target` gains a `GeneratorId generator` field. Skip the target when `ctx.options().directPublishGenerators().contains(target.generator())`. A language requested in `sdkLanguages` whose target is skipped still gets its SDK; only the workflow file is omitted.
 
 - [ ] **Step 4: Run it — expect PASS** (same command). Existing golden files must not change.
 
@@ -78,6 +83,11 @@
 @Test void credentialOfOtherOrg_400() { }
 @Test void specSourceOfOtherProject_404() { }
 @Test void duplicateGeneratorInBody_400() { }
+@Test void removingTargetWithJobs_disablesInsteadOfDeleting() { }   // job history kept; GET shows enabled=false
+@Test void removingTargetWithoutJobs_deletesRow() { }
+@Test void sameSourceAndGenerator_reAddedAfterDisable_reusesId() { }
+@Test void credentialIdUnknown_400() { }
+@Test void projectOfAnotherOrg_404() { }
 @Test void getTargets_returnsRegistryField() { }
 @Test void memberWithoutConfigEdit_403() { }
 @Test void flagOff_404() { }
@@ -88,8 +98,8 @@
   Run: `cd backend && ./gradlew :api-app:test --tests 'dev.emitkit.api.publishing.PUB02TargetsIT'`
 
 - [ ] **Step 3: Implement**
-  - `PublishTargetService.replace(projectId, request)`: load current rows, validate, then update, insert and delete in one transaction. Use `ProjectAccess` for `CONFIG_EDIT`.
-  - Check spec-source ownership with `SpecSourceRepository` (SRC-01). Do not add a foreign key (PUB-01 deliberately left it out).
+  - `PublishTargetService.replace(projectId, request)`: load current rows, validate, then update, insert and delete in one transaction. Use `ProjectAccess.require(projectId, Permission.CONFIG_EDIT)` for both routes (GET needs `PROJECT_VIEW`). The controller class carries `@RequiresFlag(FeatureFlag.DIRECT_PUBLISH)`; tests use `@Import(FlagTestSupport.class)` and `FlagSwitch`.
+  - Check spec-source ownership with `SpecSourceRepository` (SRC-01); the foreign key from PUB-01 is the backstop.
   - Controller follows `ProjectConfig` controllers. Route ≤ 150 lines.
 
 - [ ] **Step 4: Run it — expect PASS** (same command)
@@ -103,7 +113,9 @@
 ```java
 @Test void enabledTargetForSource_passedAsDirectPublish() { }
 @Test void disabledTarget_notPassed() { }
-@Test void noSpecSourceOnRun_usesDefaultSource() { }
+@Test void runWithoutSpecSourceId_passesEmptySet() { }
+@Test void flagOffForOrg_passesEmptySet() { }
+@Test void otherSourcesTargets_notPassed() { }
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
@@ -111,7 +123,7 @@
   Run: `cd backend && ./gradlew :worker-app:test --tests '*RunGeneratorsStepDirectPublishTest*'`
 
 - [ ] **Step 3: Implement**
-  - In `RunGeneratorsStep` (the `new GeneratorContext(` call at line ~87), load `ProjectPublishTargetRepository.findByProjectId(projectId)`, keep rows with `enabled` and the run's source id, map each row's `PublishGenerator` to its `GeneratorId` with the table in Interfaces (KOTLIN contributes nothing), and pass the set as the sixth argument.
+  - In `RunGeneratorsStep`, where CFG-01 builds `new GeneratorOptions(...)`, load `ProjectPublishTargetRepository.findBySpecSourceIdAndEnabledTrue(run.getSpecSourceId())` (only when `DIRECT_PUBLISH` is on for `project.getOrgId()`), map each row's `PublishGenerator` to its `GeneratorId` with the table in Interfaces (KOTLIN contributes nothing), and pass the set as the third argument. The step already holds `FeatureFlags` after CFG-01 (it was added there); this ticket only reads it.
 
 - [ ] **Step 4: Run it — expect PASS** (same command)
 

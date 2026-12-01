@@ -163,7 +163,7 @@ Run: `cd backend && ./gradlew :api-app:test --tests '*OpenApiSnapshotTest'`
 
 - [ ] **Step 3: Implement**
 
-Run `scripts/export-openapi.sh`. Commit the regenerated `frontend/openapi.json` and `frontend/src/lib/api/generated/schema.d.ts`. Then, from `frontend/` (Node 22): add the two labels to `TRIGGER_LABEL` in `features/project-overview/format.ts`, add `sourceRef: null, previewPrNumber: null` to the `RunSummary` / `RunDetail` fixtures listed under Files, and run `pnpm tsc --noEmit` until it is clean. The Runs filter list `RUN_TRIGGERS` (`features/runs/schemas.ts`) is left as is: offering Schedule and PR preview as filters belongs with the UI of SCH-03 and PRV-03.
+Run `scripts/export-openapi.sh`. Commit the regenerated `frontend/openapi.json` and `frontend/src/lib/api/generated/schema.d.ts`. Then, from `frontend/` (Node 22): add the two labels to `TRIGGER_LABEL` in `features/project-overview/format.ts`, add `sourceRef: null, previewPrNumber: null` to the `RunSummary` / `RunDetail` fixtures listed under Files, and run `pnpm tsc --noEmit` until it is clean. The Runs filter list `RUN_TRIGGERS` (`features/runs/schemas.ts`) is left as is: offering Schedule and PR preview as filters belongs to PRV-03.
 
 - [ ] **Step 4: Run it — expect PASS**
 

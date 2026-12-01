@@ -4,7 +4,7 @@
 
 **Goal:** When `generate_tests` is on, the Go, C# and Kotlin SDKs include tests in the same shape as the TypeScript and Python tests of [GEN-26](GEN-26-sdk-tests-ts-py.md): one test per operation that checks method, path, query, headers and body against a fake transport, with no network.
 
-**Lane:** GEN · **Depends on:** [GEN-14](GEN-14-go-sdk-models.md), [GEN-16](GEN-16-csharp-sdk-models.md), [GEN-18](GEN-18-kotlin-sdk-models.md), [GEN-26](GEN-26-sdk-tests-ts-py.md) · **Size budget:** ~850 changed lines (hard limit 1000) · **Branch:** `ticket/gen-28`
+**Lane:** GEN · **Depends on:** [GEN-14](GEN-14-go-sdk-models.md), [GEN-16](GEN-16-csharp-sdk-models.md), [GEN-18](GEN-18-kotlin-sdk-models.md), [GEN-26](GEN-26-sdk-tests-ts-py.md), [GEN-20](GEN-20-compile-tests-v2.md), [GEN-29](GEN-29-sandbox-runs-sdk-tests.md) · **Size budget:** ~850 changed lines (hard limit 1000) · **Branch:** `ticket/gen-28`
 
 **Spec:** v2 §6.2 (Generated tests row) · **Flag:** `SDK_TESTS` (with `SDK_GO` / `SDK_CSHARP` / `SDK_KOTLIN` gating the SDKs themselves), resolved by CFG-01 into `ctx.options().generateTests()`. Output with it false is unchanged.
 
@@ -25,7 +25,7 @@
 - Create: `backend/generators/kotlin-sdk/src/main/resources/templates/kotlin-sdk/ResourceTest.kt.mustache`
 - Modify: `backend/generators/kotlin-sdk/src/main/resources/templates/kotlin-sdk/build.gradle.kts.mustache` (test deps only when tests are on)
 - Test: `backend/generators/go-sdk/src/test/java/dev/emitkit/gen/gosdk/GoSdkTestsTest.java`, `backend/generators/csharp-sdk/src/test/java/dev/emitkit/gen/csharpsdk/CSharpSdkTestsTest.java`, `backend/generators/kotlin-sdk/src/test/java/dev/emitkit/gen/kotlinsdk/KotlinSdkTestsTest.java`
-- Test: golden sets `src/test/resources/golden/with-tests/{fixture}/` in each of the three modules, for `petstore`, `auth-schemes`, `pagination`, `multi-tag` (under `golden/`, not counted)
+- Test: golden sets `src/test/resources/golden/with-tests/{fixture}/` in each of the three modules, for `petstore`, `auth-schemes`, `pagination`, `multi-tag`, `polymorphism`, `enums` (under `golden/`, not counted)
 - Modify: `templates/{go-sdk,csharp-sdk,kotlin-sdk}/README.md` (GEN-13/15/17 created them in the GEN-30 format): add rows for `generateTests` and the new templates' tag names
 
 ## Interfaces
@@ -37,6 +37,12 @@
   - C#: `CSharpResourceRenderer` (GEN-16) records `(Operation op, String tagProperty, String method, List<Arg> args)` for `{Op}Async(...)` (path params, required query, optional params left as default `null` except those with an example, body, `cancellationToken` omitted). Typed arguments (bodies and model-typed parameters) are built with `JsonSerializer.Deserialize<T>("<example json>")!`.
   - Kotlin: `KotlinResourceRenderer` (GEN-18) records `(Operation op, String property, String method, List<Arg> args)`. Typed arguments are built with `Json.decodeFromString<T>("<example json>")` (`kotlinx.serialization.json.Json`).
   Each plan is covered by one test that the generated call names a method present in the generated resource file (as in GEN-26).
+- **Union round-trip (all three languages).** Beyond the per-operation checks, each language's test file for the `polymorphism` fixture includes one test `{Union}_roundTripsDiscriminatedUnion` that decodes a JSON object of a discriminated `oneOf` and encodes it back to an equal JSON value (compare as parsed JSON, not as text):
+  - Go (GEN-14 wrapper struct with `UnmarshalJSON` / `MarshalJSON`): `json.Unmarshal` into the wrapper, assert the one non-nil option field, `json.Marshal`, compare with `reflect.DeepEqual` on `map[string]any`.
+  - C# (GEN-16 `[JsonPolymorphic]` with an order-independent converter): the example JSON puts the discriminator property **last** (`{"name":"x","kind":"cat"}`), deserialises to the abstract record, asserts the derived type, serialises, compares `JsonNode.DeepEquals`.
+  - Kotlin (GEN-18 `@JsonClassDiscriminator` sealed interface): decode with `Json.decodeFromString`, assert the variant class, encode, compare `Json.parseToJsonElement`.
+  - Numeric types in the examples follow what the generators now emit: Go `int64` and `float64`, C# `long` and `double`, Kotlin `Long` (including `typealias ... = Long` for numeric enums). Enum examples use the enum's first value in its generated type, so `enums` is also used for one numeric-enum round trip per language (`{Enum}_roundTripsNumericEnum`).
+  The golden for the with-tests variant of `polymorphism` and `enums` is added to the golden sets (`polymorphism` and `enums` join `petstore`, `auth-schemes`, `pagination`, `multi-tag`), and `everyOperationHasOne...` counts exclude these extra tests.
 - **Consumes:** `ctx.options().generateTests()`, `GeneratorOptions.DEFAULTS`, `GeneratorContext.withOptions(...)` (CFG-01); `TestPaths` and the example-value table ([GEN-26](GEN-26-sdk-tests-ts-py.md)); `GoldenFiles`, `GeneratedFile`, `FileKind` (v1, core); the `Templates` instance each generator already renders with (GEN-13/15/17; [GEN-30](GEN-30-template-resolver.md) is on main through GEN-14 → GEN-13). The new templates render through it, so overrides reach them too.
 - **Consumes from [GEN-29](GEN-29-sandbox-runs-sdk-tests.md)** (wave 3, merged before this wave-4 ticket): the `TestPaths` filter is gone, so these test files are compiled by the check phase (`go vet`, `dotnet build`, `kotlinc`) and run by the test phase. Use exactly the test package versions GEN-29 vendors: xUnit `2.9.3`, `xunit.runner.visualstudio` `2.8.2`, `Microsoft.NET.Test.Sdk` `17.14.1`; `kotlin-test-junit5` `2.1.0` and `ktor-client-mock` `3.0.3` (GEN-17's Kotlin and Ktor pins).
 - **Produces:**
@@ -53,7 +59,7 @@
 - [ ] **Step 1: Write the failing test**
 
 ```java
-@ParameterizedTest @ValueSource(strings = {"petstore", "auth-schemes", "pagination", "multi-tag"})
+@ParameterizedTest @ValueSource(strings = {"petstore", "auth-schemes", "pagination", "multi-tag", "polymorphism", "enums"})
 void goTestsMatchGolden(String fixture) {
   GoldenFiles.assertMatches(Path.of("src/test/resources/golden/with-tests/" + fixture), goTestFiles(fixture));
 }
@@ -81,7 +87,7 @@ void goTestsMatchGolden(String fixture) {
 - [ ] **Step 1: Write the failing test**
 
 ```java
-@ParameterizedTest @ValueSource(strings = {"petstore", "auth-schemes", "pagination", "multi-tag"})
+@ParameterizedTest @ValueSource(strings = {"petstore", "auth-schemes", "pagination", "multi-tag", "polymorphism", "enums"})
 void csharpTestsMatchGolden(String fixture) { /* GoldenFiles.assertMatches(... golden/with-tests/{fixture}, csharpTestFiles(fixture)) */ }
 @Test void testProjectReferencesSdkProject() { /* Tests.csproj contains <ProjectReference Include="..\..\{PackageId}.csproj" /> */ }
 @Test void sdkProjectExcludesTestsWhenOn() { /* {PackageId}.csproj contains <Compile Remove="tests/**" /> when on; byte-equal to the GEN-15/16 golden when off */ }
@@ -106,7 +112,7 @@ void csharpTestsMatchGolden(String fixture) { /* GoldenFiles.assertMatches(... g
 - [ ] **Step 1: Write the failing test**
 
 ```java
-@ParameterizedTest @ValueSource(strings = {"petstore", "auth-schemes", "pagination", "multi-tag"})
+@ParameterizedTest @ValueSource(strings = {"petstore", "auth-schemes", "pagination", "multi-tag", "polymorphism", "enums"})
 void kotlinTestsMatchGolden(String fixture) { /* GoldenFiles.assertMatches(... golden/with-tests/{fixture}, kotlinTestFiles(fixture)) */ }
 @Test void buildFileAddsKtorMockOnlyWhenOn() { /* build.gradle.kts contains "ktor-client-mock" when on; byte-equal to v1 golden when off */ }
 @Test void everyOperationHasOneTestFunction() { /* count "@Test" in src/test/kotlin equals the operation count */ }

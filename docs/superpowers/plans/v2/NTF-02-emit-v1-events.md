@@ -4,7 +4,7 @@
 
 **Goal:** Publish `RunFinished` (from every terminal status write, in the worker and in the API), `ApprovalRequested` and `PrOpened` from the worker, and `ReleaseTagged` from the API, each in the same transaction as the state change it reports.
 
-**Lane:** WRK · **Depends on:** [NTF-01](NTF-01-outbox-relay.md) · **Size budget:** ~650 changed lines (hard limit 1000) · **Branch:** `ticket/ntf-02`
+**Lane:** WRK · **Depends on:** [NTF-01](NTF-01-outbox-relay.md), [RUN-06](RUN-06-run-model-v2.md) · **Size budget:** ~650 changed lines (hard limit 1000) · **Branch:** `ticket/ntf-02`
 
 **Spec:** v2 §7 (domain events)
 
@@ -33,6 +33,9 @@
 - **Produces:** the rules below. Consumers (NTF-04, NTF-06, E2E-02) rely on them.
   - **When each event fires:**
     - `RunFinished` fires **once** per run, when the run moves to a terminal status (`SUCCESS`, `FAILED` or `CANCELLED`), at every site listed in **Files**, worker or API. It is written in the same transaction that saves the terminal status. A run that is already terminal does not fire it again: each site already skips terminal runs (`PipelineRunner.update`, `RunUpdates.ifRunning`, the status checks in `RunService` and `ProjectService`), so the publish goes inside that existing branch and no new guard is added.
+    - **Two kinds of run never emit `RunFinished`, on purpose** (the rule lives in `RunEvents.runFinished`, so every terminal site above gets it without its own check):
+      1. A run whose trigger is `PR_PREVIEW` (added by [RUN-06](RUN-06-run-model-v2.md)). A preview run ends on every push to a PR; emitting would notify for each one. `runFinished` returns without publishing when `run.getTrigger() == RunTrigger.PR_PREVIEW`. The check applies to a preview run's `SUCCESS`, `FAILED` and `CANCELLED` alike.
+      2. A run that [SRC-07](SRC-07-spec-from-url-pipeline.md)'s pipeline ends through `StepResult.Done` ("no changes": the spec is unchanged, so nothing was generated). SRC-07 writes that terminal status without calling `RunEvents`, so a daily scheduled run on an unchanged spec does not notify anyone. **This ticket adds no emission for the `Done` path**; do not add one to `PipelineRunner` when SRC-07 lands.
     - `ApprovalRequested` fires once, in `BreakingGateStep.requestApproval`, inside the `if (approval.isEmpty())` branch that creates the `RunApproval`. Resuming a run after approval finds the approval and does not fire it again.
     - `PrOpened` fires only when the run had no PR yet: inside the `saveRun` consumer that sets `prUrl`/`prNumber`, publish only when `r.getPrNumber() == null` before the set. A redelivered job that gets the same PR back from `openPr` fires nothing.
     - `ReleaseTagged` fires once per tag that `VcsClient.createTag` returns `true` for, so a run with MCP output can fire two (`sdk/v1.2.0` and `mcp/v1.2.0`). A `false` return (tag already exists) fires nothing, which also makes a webhook redelivery after success silent. Known gap, accepted: if the process dies after `createTag` and before the event transaction commits, the redelivery finds the tag and the event is lost.
@@ -66,6 +69,9 @@
 @Test void internalFailure_publishesRunFinishedFailed() { }          // GenerationJobListener.failInternal
 @Test void alreadyTerminalRun_secondTerminalWrite_publishesNothing() { }
 @Test void durationMs_isNull_whenRunNeverStarted() { }
+@Test void previewRun_emitsNoRunFinished() { }
+// A run with trigger PR_PREVIEW taken to SUCCESS (FinalizeStep path), then another to FAILED (markFailed path): zero outbox rows each time;
+// a MANUAL run through the same code paths still writes one.
 @Test void publishFails_rollsBackRunStatusAndEvent() { }
 // Force DomainEventPublisher to throw. Run row stays RUNNING; zero outbox rows.
 ```
@@ -77,7 +83,7 @@
 - [ ] **Step 3: Implement**
 
   - `RunEvents` (`@Component`, package `dev.emitkit.domain`, registered through the `@Import`s in **Files**): constructor takes `DomainEventPublisher`, `ProjectRepository`. Methods:
-    - `void runFinished(GenerationRun run)` builds `RunFinished` from the run's current (terminal) status, failure code, `sdkVersion`, `startedAt`/`finishedAt` and its project, and publishes it. Call it after the status and `finishedAt` are set.
+    - `void runFinished(GenerationRun run)` returns at once for a `PR_PREVIEW` run (see **When each event fires**); otherwise it builds `RunFinished` from the run's current (terminal) status, failure code, `sdkVersion`, `startedAt`/`finishedAt` and its project, and publishes it. Call it after the status and `finishedAt` are set.
     - `void approvalRequested(GenerationRun run, int breakingChanges)`
     - `void prOpened(GenerationRun run, int prNumber, String prUrl)`
     - `void releaseTagged(Project project, String tag, String commitSha, int prNumber)`
@@ -152,5 +158,5 @@
 
 - [ ] All tasks above are committed on `ticket/ntf-02`.
 - [ ] CI is green, including `scripts/pr-size.sh` (≤ 1000 counted lines) and the v1 suite.
-- [ ] With the pipeline run end to end, each v1 run writes exactly one `RunFinished` and no duplicate events on redelivery.
+- [ ] With the pipeline run end to end, each v1 run writes exactly one `RunFinished` and no duplicate events on redelivery. A `PR_PREVIEW` run writes none, and SRC-07's "no changes" `Done` path writes none (both on purpose).
 - [ ] PR description lists what this ticket **Produces** (the firing rules and field values above) so NTF-04, NTF-06 and E2E-02 can start.

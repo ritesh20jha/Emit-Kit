@@ -35,7 +35,7 @@
 - **Consumes:**
   - `GET /api/v1/admin/health` and `GET /api/v1/admin/dlq?queue=`, `POST /api/v1/admin/dlq/{queue}/requeue` and `/discard` (HLT-02, HLT-03). Types come from `components["schemas"]` in `frontend/src/lib/api/generated/schema.d.ts` after the contract regen in those tickets.
   - `meQuery` and `useMe()` in `frontend/src/lib/auth/session.ts` (`isPlatformAdmin` from HLT-01).
-  - From FLAG-01 (`frontend/src/lib/features`): the `FeatureFlag` type, the `useFeature(flag, orgId?)` hook and the `<Feature>` gate. `OPS_HEALTH` is a global flag, so the route guard reads the global `features` list that `meQuery` returns. `useFeature` is a hook and cannot run in `beforeLoad`.
+  - From FLAG-01 (`frontend/src/lib/features`): the `FeatureFlag` type. `OPS_HEALTH` is a global flag (HLT-02/03 use `global = true`), so there is no org to pass to `featuresQueryOptions(orgId)`; the route guard reads the global `features` list that `meQuery` returns (`GET /me` without `orgId`, FLAG-01). `useFeature` is a hook and cannot run in `beforeLoad`.
   - `api` (openapi-fetch client) in `frontend/src/lib/api/client.ts`; `toAppError` in `lib/api/appError.ts`; `failureFeedback` and `toast` as the members feature uses them.
   - UI from `@/ui`: `PageHeader`, `Table`/`THead`/`TBody`/`Tr`/`Th`/`Td`, `StatusPill` (not needed here), `Badge`, `Button`, `ConfirmDialog`, `EmptyState`, `ErrorState`, `Skeleton`.
   - Router: `createFileRoute`, `notFound` from `@tanstack/react-router`; the router context `queryClient`, as the other `_app` routes use it (check `frontend/src/routes/__root.tsx`).
@@ -46,10 +46,10 @@
   - `dlqQuery(queue)`: same refetch interval.
   - `useRequeueDlq()` and `useDiscardDlq()`: mutations taking `{ messageId }`. On success they toast and invalidate `qk.admin.dlq("generation.dlq")` and `qk.admin.health`. On failure they toast the error.
   - Page states, per data view: loading (`Skeleton` blocks), error (`ErrorState` with Retry that refetches), empty (`EmptyState`), ready.
-    - Queues: empty never happens (the API always lists five queues). If `rabbitmq.available` is false, show an `ErrorState` with the message "RabbitMQ management API is unreachable" and no table.
+    - Queues: empty never happens (the API always lists five queues). If `rabbitmq.available` is false, show an `ErrorState` with the message "RabbitMQ is unreachable" and no table.
     - Workers: empty shows "No workers are reporting." with the sandbox totals still shown as `0 / 0`.
     - GitHub quota: empty shows "No quota readings yet."
-    - DLQ: empty shows "The dead-letter queue is empty."
+    - DLQ: empty shows "The dead-letter queue is empty." When the response has `truncated: true`, a note under the table says "Showing the first 50 messages."
   - Copy: table headers and labels are sentence case, with mono uppercase only for eyebrow labels (`text-2xs`), as in the design tokens.
 
 ## Tasks
@@ -107,7 +107,7 @@ it("lists the five queues with messages and consumers", async () => {
 });
 it("shows an error and no queue table when RabbitMQ is unavailable", async () => {
   // rabbitmq.available false
-  expect(await screen.findByText("RabbitMQ management API is unreachable")).toBeInTheDocument();
+  expect(await screen.findByText("RabbitMQ is unreachable")).toBeInTheDocument();
   expect(screen.queryByRole("table", { name: "Queues" })).not.toBeInTheDocument();
 });
 it("lists workers with their in-flight run ids and slot counts", async () => {
@@ -175,6 +175,7 @@ it("lists dead-lettered messages with run id and death reason", async () => {
   expect(within(row).getByRole("link", { name: "01JXRUN1" })).toHaveAttribute("href", "/runs/01JXRUN1");
   expect(within(row).getByText("rejected")).toBeInTheDocument();
 });
+it("a truncated list says only the first 50 are shown", async () => { /* truncated true -> note "Showing the first 50 messages." */ });
 it("empty DLQ shows the empty message", async () => {
   // messages []
   expect(await screen.findByText("The dead-letter queue is empty.")).toBeInTheDocument();

@@ -120,7 +120,7 @@
 
 ```java
 // TOK02BearerAuthIT (MockMvc with a seeded token; the plaintext comes from TokenGenerator.generate() in the test and the row is saved through ApiTokenRepository).
-// Switch API_TOKENS on with UPDATE feature_flags (enabled = true); FeatureFlags caches 30 s, so use the @Primary FeatureFlags with a mutable test clock that FLAG01FlagsIT declares (advance it 31 s after each flip).
+// Flags: @Import(FlagTestSupport.class) and @Autowired FlagSwitch flags (FLAG-01); @BeforeEach flags.resetAll() then flags.set(FeatureFlag.API_TOKENS, true). FlagSwitch advances its mutable clock past the 30 s cache on every call, so a flip is seen at once. Declare no FeatureFlags bean of your own.
 @Test void tokenForOtherOrg_projectAndRunRoutes_return404() {
   // orgA token (runs:read): GET /api/v1/projects/{projectInOrgB}/runs and GET /api/v1/runs/{runInOrgB} -> 404, body identical to a project / run id that does not exist
 }
@@ -144,8 +144,8 @@
   // "Bearer foo" with no session → 401 from the normal chain, no token lookup
 }
 @Test void unknownStoredScope_isIgnored_notA500() { }   // row scopes ["runs:read","legacy:x"] -> authenticates with runs:read only
-@Test void tokenFlagOff_returns404() { }   // API_TOKENS off for the token's org: 404 NOT_FOUND from the filter, no controller call
-@Test void tokenFlagOnForOtherOrgOnly_returns404() { }   // allowlist [orgB], token of orgA
+@Test void tokenFlagOff_returns404() { }   // flags.set(API_TOKENS, false): 404 NOT_FOUND from the filter, no controller call
+@Test void tokenFlagOnForOtherOrgOnly_returns404() { }   // flags.set(API_TOKENS, false); flags.allowOrgs(API_TOKENS, orgB); token of orgA
 @Test void invalidBearer_doesNotFallBackToSession() {
   // valid session cookie + "Bearer ek_" with a wrong secret -> 401 (the session is not used)
 }

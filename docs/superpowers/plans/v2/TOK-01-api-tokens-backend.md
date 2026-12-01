@@ -159,7 +159,8 @@
 - [ ] **Step 1: Write the failing test**
 
 ```java
-// TOK01TokensIT (@SpringBootTest + MockMvc as MembersControllerIT; users ADMIN, EDITOR and a member of another org; flag API_TOKENS switched on through the feature_flags table)
+// TOK01TokensIT (@SpringBootTest + MockMvc as MembersControllerIT; users ADMIN, EDITOR and a member of another org; flags through FLAG-01's test support: @Import(FlagTestSupport.class) and @Autowired FlagSwitch flags;
+//   @BeforeEach flags.resetAll() then flags.set(FeatureFlag.API_TOKENS, true); no hand-written FeatureFlags or @Primary bean)
 @Test void create_returns201_withPlaintextOnce() {
   // POST {"name":"ci","scopes":["runs:trigger"]} → 201, body.token matches ek_[0-9A-Za-z]{8}_[0-9A-Za-z]{32}
 }
@@ -182,8 +183,8 @@
   // audit_events: action 'token.create' target_id = response id, metadata has keys name and scopes only
   // action 'token.revoke' target_id = tid
 }
-@Test void flagOff_returns404() { }          // GET list and DELETE /tokens/{tid} both 404 while API_TOKENS is off
-@Test void flagAllowlistedForOtherOrg_returns404() { }   // allowlist [orgB] only: orgA's list is 404
+@Test void flagOff_returns404() { }          // flags.set(API_TOKENS, false): GET list and DELETE /tokens/{tid} both 404
+@Test void flagAllowlistedForOtherOrg_returns404() { }   // flags.set(API_TOKENS, false); flags.allowOrgs(API_TOKENS, orgB): orgA's list is 404
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**

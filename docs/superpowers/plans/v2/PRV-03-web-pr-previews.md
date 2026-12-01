@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Show the PR previews toggle in project settings, a `PR #n preview` badge linked to the PR on preview runs (runs list and run page), hide the Rerun action for preview runs, and label scheduled runs "Scheduled".
+**Goal:** Show the PR previews toggle in project settings, a `PR #n preview` badge linked to the PR on preview runs (runs list and run page), hide the Rerun action for preview runs, and offer Schedule and PR preview as trigger filters (labels from RUN-06's `TRIGGER_LABEL`: "Schedule", "PR preview").
 
 **Lane:** WEB · **Depends on:** [PRV-01](PRV-01-pr-preview-trigger.md) · **Size budget:** ~350 changed lines (hard limit 1000) · **Branch:** `ticket/prv-03`
 
@@ -21,8 +21,8 @@
 - Modify: `frontend/src/features/runs/RunsTable.tsx` (trigger cell: `PreviewBadge` for `PR_PREVIEW`; new prop `repoFullName`, so `COLUMNS` becomes `columnsFor(repoFullName)`)
 - Modify: `frontend/src/features/runs/RunsPage.tsx` (passes `detail.repoFullName` to `RunsTable` and `detail.orgId` to `RunFilters`; SRC-08 and SCH-03 also edit this file, so rebase carefully)
 - Modify: `frontend/src/features/runs/RunFilters.tsx` (the trigger options list `SCHEDULE` only with `SCHEDULES` on and `PR_PREVIEW` only with `PR_PREVIEWS` on; new prop `orgId`)
-- Modify: `frontend/src/features/runs/schemas.ts` (`RUN_TRIGGERS` gains `SCHEDULE`, `PR_PREVIEW`, so a bookmarked `?trigger=` parses)
-- Modify: `frontend/src/features/project-overview/format.ts` (`TRIGGER_LABEL` gains `SCHEDULE: "Scheduled"`, `PR_PREVIEW: "PR preview"`)
+- Modify: `frontend/src/features/runs/schemas.ts` (**this ticket owns it**: `RUN_TRIGGERS` becomes `["MANUAL", "WEBHOOK", "RERUN", "SCHEDULE", "PR_PREVIEW"]`, so the two values parse from a bookmarked `?trigger=` and `RunFilters` can offer them. RUN-06 deliberately left the list alone, and SCH-03 does not touch it)
+- No change to `frontend/src/features/project-overview/format.ts`: RUN-06 owns `TRIGGER_LABEL` (`SCHEDULE: "Schedule"`, `PR_PREVIEW: "PR preview"`); filter options and table cells use it as is. Add the two keys here only if RUN-06 has somehow not merged, with exactly those strings
 - Modify: `frontend/src/features/project-overview/LastRunCard.tsx` (no Rerun button when the newest run is a preview)
 - Modify: `frontend/src/features/run/RunPage.tsx` (passes `repoFullName` to `RunHeader`), `RunHeader.tsx` (preview badge in the Pull request cell), `RunActions.tsx` (no Rerun for preview runs)
 - Test: `frontend/src/features/runs/list.test.tsx` (add cases), `frontend/src/features/run/run.test.tsx` (add cases), `frontend/src/features/project-settings/settings.test.tsx` (one case)
@@ -30,16 +30,17 @@
 ## Interfaces
 - **Consumes:**
   - From PRV-01 (REST and generated client): `ProjectDetail.prPreviews: "OFF" | "ON"`; `PATCH /api/v1/projects/{id}/settings` with `{ prPreviews }` → 200 `ProjectDetail` (404 when `PR_PREVIEWS` is off for the org, 403 without `CONFIG_EDIT`).
-  - From RUN-06 (generated client): `RunSummary` and `RunDetail` fields `trigger` (now `"MANUAL" | "WEBHOOK" | "RERUN" | "SCHEDULE" | "PR_PREVIEW"`), `previewPrNumber` (`number | null`), `sourceRef`. RUN-06's regenerated types make the `TRIGGER_LABEL: Record<RunTrigger, string>` in `project-overview/format.ts` incomplete, so `tsc` needs the two new keys as soon as RUN-06 merges; add them here only if RUN-06 has not.
+  - From RUN-06 (generated client): `RunSummary` and `RunDetail` fields `trigger` (now `"MANUAL" | "WEBHOOK" | "RERUN" | "SCHEDULE" | "PR_PREVIEW"`), `previewPrNumber` (`number | null`), `sourceRef`. RUN-06 adds `SCHEDULE: "Schedule"` and `PR_PREVIEW: "PR preview"` to `TRIGGER_LABEL: Record<RunTrigger, string>` in `project-overview/format.ts`; this ticket reads them and does not edit that file.
   - **A preview run has no `prUrl` or `prNumber`** (it opens no pull request). The PR being previewed is `previewPrNumber` on the project's own repository, so the link is built: `https://github.com/{repoFullName}/pull/{previewPrNumber}`. `repoFullName` comes from `ProjectDetail` (the Runs page and `RunLayout` already hold it).
   - Existing: `usePermission("CONFIG_EDIT", orgId)`, `useFeature(flag, orgId)` and `<Feature flag orgId>` from `@/lib/features` (FLAG-01; always pass the org), `ui/Switch`, `ui/Badge`, `toast`, `failureFeedback`, `toAppError`, and the `useRegisterWebhook` pattern in `project-settings/api.ts`.
 - **Produces:**
   - `PrPreviewsToggle({ project }: { project: ProjectDetail })`: a `Switch` labelled "PR previews" with the help text "Generate a preview for pull requests that change a spec file. Previews never commit." The switch state is `project.prPreviews === "ON"`. Not optimistic: it follows the cached project, which the mutation updates on success. Disabled while the request runs and without `CONFIG_EDIT`.
   - `useSetPrPreviews(projectId: string)`: `PATCH /projects/{id}/settings` with `{ prPreviews: "ON" | "OFF" }`; on success it writes the returned project into `qk.projects.one(projectId)`, as `useRegisterWebhook` does; on error `toast.error(failureFeedback(error))`.
   - `githubPullUrl(repoFullName: string, prNumber: number): string` and `PreviewBadge({ previewPrNumber, repoFullName }: { previewPrNumber: number; repoFullName: string })`: a link (`target="_blank"`, `rel="noreferrer"`) whose text is `PR #{n} preview`, accessible name `Pull request #{n} preview`.
-  - Trigger labels: `RunsTable` shows `PreviewBadge` for `PR_PREVIEW` (when `previewPrNumber` is null, the plain label "PR preview"), the text "Scheduled" for `SCHEDULE`, and the existing labels for the rest. The labels are not behind a flag: a run with that trigger only exists because the feature ran.
+  - Trigger labels: `RunsTable` shows `PreviewBadge` for `PR_PREVIEW` (when `previewPrNumber` is null, the plain label "PR preview"), `TRIGGER_LABEL.SCHEDULE` ("Schedule") for `SCHEDULE`, and the existing labels for the rest. The labels are not behind a flag: a run with that trigger only exists because the feature ran.
   - `RunHeader`: for `PR_PREVIEW`, the "Pull request" fact shows the `PreviewBadge` instead of "—".
   - `RunActions` and `LastRunCard` for a `PR_PREVIEW` run: no Rerun (a rerun is a `RERUN` dry run with no head sha, so it would not repeat the preview). Cancel stays. The run page has no commit or "Open pull request" action today, so nothing else is hidden.
+  - `RUN_TRIGGERS` (`runs/schemas.ts`) lists all five triggers; `parseRunSearch` accepts `SCHEDULE` and `PR_PREVIEW` and still returns `undefined` for an unknown value. `RunFilters` builds its options from `RUN_TRIGGERS` with `TRIGGER_LABEL[trigger]` as the label, then drops `SCHEDULE` when `SCHEDULES` is off and `PR_PREVIEW` when `PR_PREVIEWS` is off.
   - Trigger filter: with both flags off, the options are exactly v1's (All, Manual, Webhook, Rerun).
 
 ## Tasks
@@ -75,9 +76,15 @@ it("a 404 from the server shows the failure toast and leaves the switch as it wa
 ```tsx
 it("a PR_PREVIEW row shows 'PR #42 preview' linked to github.com/acme/petstore/pull/42", () => { });
 it("a PR_PREVIEW row with a null previewPrNumber shows the plain label", () => { });
-it("a SCHEDULE row shows 'Scheduled' as its trigger", () => { });
+it("a SCHEDULE row shows 'Schedule' as its trigger", () => { });
 it("the trigger filter lists only the v1 triggers when both flags are off", () => { });
-it("the trigger filter lists Scheduled with SCHEDULES on and PR preview with PR_PREVIEWS on", () => { });
+it("the trigger filter lists Schedule with SCHEDULES on and PR preview with PR_PREVIEWS on", () => { }); // labels equal TRIGGER_LABEL.SCHEDULE and TRIGGER_LABEL.PR_PREVIEW
+it("RUN_TRIGGERS has the five triggers and parseRunSearch keeps SCHEDULE and PR_PREVIEW but drops an unknown value", () => {
+  expect(RUN_TRIGGERS).toEqual(["MANUAL", "WEBHOOK", "RERUN", "SCHEDULE", "PR_PREVIEW"]);
+  expect(parseRunSearch({ trigger: "PR_PREVIEW" }).trigger).toBe("PR_PREVIEW");
+  expect(parseRunSearch({ trigger: "SCHEDULE" }).trigger).toBe("SCHEDULE");
+  expect(parseRunSearch({ trigger: "NOPE" }).trigger).toBeUndefined();
+});
 it("?trigger=PR_PREVIEW filters the request", () => { });
 it("a preview run's header shows the PR badge in the Pull request fact", () => { });
 it("a preview run has no Rerun action but keeps Cancel while active", () => { });
@@ -89,7 +96,7 @@ it("the last-run card hides Rerun when the newest run is a preview", () => { });
 
   Run: `pnpm vitest run src/features/runs src/features/run src/features/project-overview`
 
-- [ ] **Step 3: Implement**: `PreviewBadge.tsx` and `githubPullUrl`; extend `RUN_TRIGGERS` and `TRIGGER_LABEL`; `RunsTable` takes `repoFullName` and builds its columns from it; `RunsPage` passes `detail.repoFullName` and `detail.orgId`; `RunFilters` filters its trigger options with `useFeature`; in `RunPage.tsx` pass `repoFullName` to `RunHeader`; in `RunHeader.tsx` and `RunActions.tsx` branch on `run.trigger === "PR_PREVIEW"`; in `LastRunCard.tsx` skip the Rerun button for a preview.
+- [ ] **Step 3: Implement**: `PreviewBadge.tsx` and `githubPullUrl`; extend `RUN_TRIGGERS` in `runs/schemas.ts` (not `TRIGGER_LABEL`, which RUN-06 owns); `RunsTable` takes `repoFullName` and builds its columns from it; `RunsPage` passes `detail.repoFullName` and `detail.orgId`; `RunFilters` filters its trigger options with `useFeature`; in `RunPage.tsx` pass `repoFullName` to `RunHeader`; in `RunHeader.tsx` and `RunActions.tsx` branch on `run.trigger === "PR_PREVIEW"`; in `LastRunCard.tsx` skip the Rerun button for a preview.
 
 - [ ] **Step 4: Run it — expect PASS**
 

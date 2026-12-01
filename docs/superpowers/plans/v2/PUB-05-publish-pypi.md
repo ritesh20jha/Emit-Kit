@@ -19,12 +19,12 @@
 
 ## Interfaces
 
-- **Consumes:** `RegistryPublisher`, `PublishOutcome`, `PublishTarget`, `PublishSecrets` (PUB-04, PUB-01); `PublishSandboxRunner` (PUB-03); the `PublishJobRunner` registry lookup by `PublishRegistry` (PUB-04).
+- **Consumes:** `RegistryPublisher`, `PublishOutcome`, `PublishTarget`, `PermanentPublishException`, `PublishRegistryProperties` (`emitkit.publish.registries.pypi.url` and `.project-url`), `PublishSecrets` (PUB-04, PUB-01); `PublishSandboxRunner` and the `emitkit/publisher` image with `build`, `setuptools`, `wheel` and `twine` (PUB-03); the `PublishJobRunner` registry lookup by `PublishRegistry` and the package loader (PUB-04), which reads the Python package from `{outputDir}sdk/python/` at the tag.
 - **Produces:**
   - `PypiPublisher implements RegistryPublisher`, `registry() == PublishRegistry.PYPI`, a `@Component`.
-  - **Credential file:** `pypirc`, delivered as `.pypirc`. It has `[distutils]` / `index-servers = pypi`, then `[pypi]` with `username = __token__` and `password = <token>`. Mode 0600 on the tmpfs.
-  - **Command:** `python -m build --sdist --wheel --no-isolation && twine upload --config-file /run/publish/.pypirc --repository-url https://upload.pypi.org/legacy/ dist/*`. `--no-isolation` keeps build dependencies out of the network. The toolchain image provides `build`, `setuptools` and `twine`.
-  - **classify:** exit 0 → `SUCCEEDED`, with `registry_url = https://pypi.org/project/<name>/<version>/`. Output that contains `400` and `File already exists` → `SKIPPED`. Anything else → `FAILED`.
+  - **Credential file:** `pypirc`, delivered as `/run/publish/.pypirc` on the tmpfs (never an env var; no `TWINE_PASSWORD`). It has `[distutils]` / `index-servers = pypi`, then `[pypi]` with `repository = <pypi.url>`, `username = __token__` and `password = <token>`. The sandbox sets the mode (0600).
+  - **Command:** `python -m build --sdist --wheel --no-isolation --outdir /work/dist . && twine upload --non-interactive --config-file /run/publish/.pypirc --repository pypi /work/dist/*`. The generated package builds with hatchling (`pyproject.toml`: `build-backend = "hatchling.build"`), so the publisher image carries `hatchling` for `--no-isolation`; PUB-03's image lists it next to `build` and `setuptools`. The version in `pyproject.toml` must equal the job's version, else `PermanentPublishException` (checked by the runner before the sandbox, as for npm).
+  - **classify:** exit 0 → `SUCCEEDED`, with `registry_url = <pypi.project-url><name>/<version>/`. Output that contains `File already exists` (twine prints `HTTPError: 400 Bad Request ... File already exists`) → `SKIPPED`. Anything else (401/403 included) → `FAILED`. Output is already redacted.
 
 ## Tasks
 
@@ -39,6 +39,8 @@
 @Test void classify_400FileExists_isSkipped() { }
 @Test void classify_exit0_isSucceeded() { }
 @Test void classify_otherError_isFailed() { }
+@Test void classify_403Forbidden_isFailed_notSkipped() { }
+@Test void credentialFiles_pypircUsesConfiguredRepositoryUrl() { }  // a pypiserver URL from emitkit.publish.registries.pypi.url ends up in [pypi] repository
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
@@ -53,16 +55,18 @@
 
 ### Task 2: pypiserver IT and log capture
 
-- [ ] **Step 1: Write the failing test** (`PypiPublisherIT`, pypiserver under Testcontainers with an htpasswd file so the token is actually checked; the sandbox proxy allowlist includes the pypiserver alias)
+- [ ] **Step 1: Write the failing test** (`PypiPublisherIT`, pypiserver under Testcontainers with an htpasswd file so the token is actually checked, attached with alias `pypiserver` to the sandbox daemon's `emitkit-publish` network; the proxy runs with PUB-03's e2e overlay so `pypiserver` is a plain-HTTP host on port 8080; `emitkit.publish.registries.pypi.url=http://pypiserver:8080/`; skipped when no Docker daemon)
 
 ```java
 private static final String TOKEN = "pypi-T0K3N_UNIQUE_4b7d";
 
 @Test void upload_toPypiserver_succeeds() { }
 @Test void secondUpload_sameVersion_skipped() { }             // 400 File already exists → SKIPPED
+@Test void wrongToken_failed_notSkipped() { }
 @Test void pypiToken_neverLogged() {
   // ListAppender on the root logger (pattern from WRK07SyntaxCheckTest)
-  // assert: TOKEN appears in no log event, no publish_jobs row, no log artifact
+  // assert: TOKEN (and its Base64) appears in no log event (message, arguments, MDC, throwables), no publish_jobs row, no log artifact,
+  //   and not in the container's Env/Cmd/Entrypoint/Binds while it runs (docker inspect)
 }
 ```
 
@@ -84,4 +88,4 @@ private static final String TOKEN = "pypi-T0K3N_UNIQUE_4b7d";
 - [ ] CI is green, including `scripts/pr-size.sh` (≤ 1000 counted lines) and the v1 suite.
 - [ ] The feature is off by default behind `DIRECT_PUBLISH` and on when the flag is on.
 - [ ] PR description lists what this ticket **Produces** so dependent tickets can start (E2E-01 uses the PyPI publisher).
-- [ ] PR description notes that the toolchain image must include `build`, `setuptools` and `twine`. Confirm this with GEN-19 before merging.
+- [ ] PR description notes that publishing runs in the `emitkit/publisher` image (PUB-03), which must carry `build`, `setuptools`, `wheel`, `hatchling` and `twine`; the check toolchain image (`emitkit/toolchain`) is not used and has none of them.

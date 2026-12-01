@@ -22,14 +22,13 @@
 - Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/steps/PrBody.java` (`count` becomes package-private so `PreviewComment` can reuse it)
 - Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/pipeline/PipelineRunner.java` (pending after RUNNING, error on a failed step; new last constructor parameter `PreviewReporter` on **both** constructors, after any parameter ANL-01 or SRC-04 added)
 - Modify: `backend/worker-app/src/main/java/dev/emitkit/worker/messaging/RetryRouter.java` (`giveUp` posts the error status) and `GenerationJobListener.java` (`failInternal` posts it); both take `PreviewReporter` as a new constructor parameter
-- Modify (test fixture): `backend/vcs/src/testFixtures/java/dev/emitkit/vcs/fake/InMemoryVcsClient.java`: constant `LOGIN = "emitkit-bot"` as the author of every comment made through `comment(...)`, and `addComment(String repo, int prNumber, String author, String body)` for comments from other users. Skip what RUN-06 already added
 - Modify (tests, new constructor parameter): the `new PipelineRunner(` call sites (`WRK01PipelineRunnerTest`, `WRK03FetchParseTest`, `WRK05BreakingGateTest`, `WRK11RetryCancelIT`); `WRK11RetryCancelIT` also adds `PreviewReporter` to its `@Import` list
 - Test: `backend/worker-app/src/test/java/dev/emitkit/worker/steps/PreviewCommentTest.java`, `PreviewReporterTest.java`, `PRV02PreviewStepsTest.java` (no database, no Docker: `InMemoryVcsClient`, a work dir on disk and hand-written fakes, the style of `WRK09CommitOutputTest`; the worker tests do not use Mockito)
 - Test: add cases to `WRK01PipelineRunnerTest` and `WRK11RetryCancelIT`
 
 ## Interfaces
 - **Consumes:**
-  - From RUN-06 (`VcsClient`): `listComments(String repo, int prNumber)` returning `List<IssueComment>` (`IssueComment(long id, String body, String author)`, oldest first); `updateComment(String repo, long commentId, String body)`; `comment(String repo, int prNumber, String body)` (existing); `setCommitStatus(String repo, String sha, String context, CommitState state, String description, @Nullable String targetUrl)`; `CommitState {PENDING, SUCCESS, FAILURE, ERROR}`; `InMemoryVcsClient.commitStatuses(repo, sha)`; `RunTrigger.PR_PREVIEW`; `GenerationRun.getSourceRef()` (the head sha) and `getPreviewPrNumber()`.
+  - From RUN-06 (`VcsClient`): `listComments(String repo, int prNumber)` returning `List<IssueComment>` (`IssueComment(long id, String body, String author)`, oldest first); `updateComment(String repo, int prNumber, long commentId, String body)` (takes the PR number; kohsuke can update a comment only after listing that PR's comments); `comment(String repo, int prNumber, String body)` (existing); `setCommitStatus(String repo, String sha, String context, CommitState state, String description, @Nullable String targetUrl)`; `CommitState {PENDING, SUCCESS, FAILURE, ERROR}`; `InMemoryVcsClient` (test fixture, **RUN-06 owns it; this ticket does not edit it**): `LOGIN = "emitkit-bot"` (author of every comment made through `comment(...)`), `addComment(String repo, int prNumber, String author, String body)` (seeds a comment by another user), `commitStatuses(repo, sha)`, `setPullRequestFiles(repo, prNumber, files)`; `RunTrigger.PR_PREVIEW`; `GenerationRun.getSourceRef()` (the head sha) and `getPreviewPrNumber()`.
   - From SRC-04: `RunContext.source()` (a `SpecSource`; `getSlug()`, `isDefault()`) and `OutputLayout.outputDir(String configOutputDir, SpecSource)` (package `dev.emitkit.worker.steps`). The baseline for DIFF_SPEC is the last successful non-dry-run of the same spec source. Preview runs are dry runs, so they never become a baseline. No change to DIFF_SPEC is needed here.
   - Existing: `CalcVersionStep.Output(String version, boolean changed)`; `PackageArtifactStep.target(project, ctx)` and `Target(repo, branch)`; `PackageArtifactStep.readContents`, `WorkDir.manifest`, `ManifestBuilder.plan`; `CommitOutputStep.parseDiff`; `LintResultRepository.countBySeverity(runId)`; `PrBody.lines(diff)` and `PrBody.load(name)`; `SpecDiff.hasBreaking()`; `ProjectConfig.getBreakingGate()` and `BreakingGate`; `User.getLogin()` and `UserRepository`; `VcsProvider.forProject(project.getCreatedBy())`; `ProjectRepository`; `StepOutputs`; `ErrorCode.INTERNAL`; the `emitkit.web.base-url` property `CommitOutputStep` reads.
 - **Produces:**
@@ -55,7 +54,7 @@
     4. `previews.finish(ctx, calc.version(), calc.changed(), diff, lint, changed)`. `calc` is the saved `CALC_VERSION` output; `diff` is `parseDiff(run.getDiffSummary())`; `lint` is `lintResults.countBySeverity(runId)`.
     5. Returns `StepResult.Continue(new PreviewOutput(String state, int changedFiles))`, with `PreviewOutput` a public record in `CommitOutputStep`.
   - Comment (`PreviewComment.render(View)`): first line the marker. Then a heading with the source slug and the first 7 characters of the head sha; the version line (`Next version: X` when `changed`, else `No version change (X)`); a "Breaking changes" list (only when there are breaking lines; `PrBody.lines(diff)` filtered by `breaking()`, at most 50 lines, then `…and N more`, so the comment stays far below GitHub's 65 536 character limit); lint counts (`ERROR`, `WARNING`, `INFO`); a table "Output | Files" with one row per first path segment of the changed files **after** the source's output directory (`OutputLayout.outputDir(config.getOutputDir(), source)`, slashes normalised, as `SyntaxCheckStep.languagesOf` does), for example `sdk`, `mcp`; a link `{webBaseUrl}/runs/{runId}`. A PR whose changes alter no output still gets the comment, with an empty table replaced by "No generated files change."
-  - Comment upsert, in order: `listComments(repo, prNumber)`; the first comment that starts with the marker line and has the right author is updated with `updateComment`; if none, `comment(repo, prNumber, body)` creates one. Repo: `ctx.project().getRepoFullName()`. PR number: `run.getPreviewPrNumber()`.
+  - Comment upsert, in order: `listComments(repo, prNumber)`; the first comment that starts with the marker line and has the right author is updated with `updateComment(repo, prNumber, comment.id(), body)`; if none, `comment(repo, prNumber, body)` creates one. Repo: `ctx.project().getRepoFullName()`. PR number: `run.getPreviewPrNumber()`.
   - A cancelled run (a superseded run is cancelled by PRV-01) never reaches the comment, because `checkCancelled` throws first.
 
 ## Tasks
@@ -123,11 +122,11 @@
 
   Run: `./gradlew :worker-app:test --tests '*PreviewReporterTest'`
 
-- [ ] **Step 3: Implement** `PreviewReporter` as in **Produces**. The login comes from `users.findById(project.getCreatedBy()).map(User::getLogin)`; no login (user deleted) means no comment is ever matched, so a new one is created. The status context and the description are small private methods. Add the `LOGIN` constant and `addComment` to `InMemoryVcsClient` unless RUN-06 already has them.
+- [ ] **Step 3: Implement** `PreviewReporter` as in **Produces**. The login comes from `users.findById(project.getCreatedBy()).map(User::getLogin)`; no login (user deleted) means no comment is ever matched, so a new one is created. The status context and the description are small private methods.  `InMemoryVcsClient` is used as RUN-06 left it; add nothing to it.
 
 - [ ] **Step 4: Run it — expect PASS**
 
-  Run: `./gradlew :worker-app:test --tests '*PreviewReporterTest' :vcs:test --tests '*InMemoryVcsClientTest'`
+  Run: `./gradlew :worker-app:test --tests '*PreviewReporterTest'`
 
 - [ ] **Step 5: Commit**: `git commit -m "feat(worker): post or update the preview comment and commit status"`
 
