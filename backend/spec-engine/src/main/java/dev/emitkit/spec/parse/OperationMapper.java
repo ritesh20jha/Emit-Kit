@@ -5,9 +5,10 @@ import dev.emitkit.spec.model.ParamLocation;
 import dev.emitkit.spec.model.Parameter;
 import dev.emitkit.spec.model.RequestBody;
 import dev.emitkit.spec.model.Response;
-import dev.emitkit.spec.model.Schema;
+import io.swagger.v3.core.util.Json;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.examples.Example;
 import io.swagger.v3.oas.models.media.Content;
 import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.responses.ApiResponse;
@@ -178,7 +179,8 @@ final class OperationMapper {
                 in,
                 Boolean.TRUE.equals(p.getRequired()),
                 SchemaMapper.map(p.getSchema()),
-                p.getDescription());
+                p.getDescription(),
+                exampleOf(p));
         out.put(param.name() + "|" + param.in(), param);
       }
     }
@@ -217,10 +219,12 @@ final class OperationMapper {
       return null;
     }
     String contentType = preferredContentType(body.getContent());
+    MediaType media = body.getContent().get(contentType);
     return new RequestBody(
         Boolean.TRUE.equals(body.getRequired()),
         contentType,
-        SchemaMapper.map(body.getContent().get(contentType).getSchema()));
+        SchemaMapper.map(media.getSchema()),
+        exampleOf(media));
   }
 
   // The parser leaves component refs for request bodies and responses unresolved (resolveFully is
@@ -267,20 +271,54 @@ final class OperationMapper {
     }
     for (var entry : responses.entrySet()) {
       var response = resolveResponse(api, entry.getValue());
+      var media = responseMedia(response);
       out.put(
           entry.getKey(),
-          new Response(entry.getKey(), response.getDescription(), responseSchema(response)));
+          new Response(
+              entry.getKey(),
+              response.getDescription(),
+              media == null ? null : SchemaMapper.map(media.getSchema()),
+              media == null ? null : exampleOf(media)));
     }
     return out;
   }
 
-  private static @Nullable Schema responseSchema(ApiResponse response) {
+  private static @Nullable MediaType responseMedia(ApiResponse response) {
     Content content = response.getContent();
     if (content == null || content.isEmpty()) {
       return null;
     }
-    MediaType media = content.get(preferredContentType(content));
-    return SchemaMapper.map(media.getSchema());
+    return content.get(preferredContentType(content));
+  }
+
+  /** A media type's {@code example}, else the first inline {@code examples} value. */
+  private static @Nullable Object exampleOf(MediaType media) {
+    return convertExample(media.getExample(), media.getExamples());
+  }
+
+  /** A parameter's {@code example}, else the first inline {@code examples} value. */
+  private static @Nullable Object exampleOf(io.swagger.v3.oas.models.parameters.Parameter param) {
+    return convertExample(param.getExample(), param.getExamples());
+  }
+
+  private static @Nullable Object convertExample(
+      @Nullable Object example, @Nullable Map<String, Example> examples) {
+    Object raw = example != null ? example : firstInlineValue(examples);
+    // Swagger hands back Jackson 2 nodes or plain values; the model keeps only plain Java types.
+    return raw == null ? null : Json.mapper().convertValue(raw, Object.class);
+  }
+
+  /** The first {@code examples} value that is inline; external references are never fetched. */
+  private static @Nullable Object firstInlineValue(@Nullable Map<String, Example> examples) {
+    if (examples == null) {
+      return null;
+    }
+    for (Example example : examples.values()) {
+      if (example != null && example.getValue() != null) {
+        return example.getValue();
+      }
+    }
+    return null;
   }
 
   /** The first content type, preferring {@code application/json} when it is offered. */
