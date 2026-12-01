@@ -13,5 +13,5 @@ public record SandboxProperties(
     @DefaultValue("runc") String runtime,
     @DefaultValue("4") int maxConcurrent,
     @DefaultValue("180s") Duration timeout,
-    @DefaultValue("emitkit/toolchain:1") String image,
+    @DefaultValue("emitkit/toolchain:2") String image,
     @DefaultValue("/usr/local/bin/check.sh") String checkCommand) {}

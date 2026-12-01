@@ -218,7 +218,9 @@ public final class SyntaxCheckStep implements PipelineStep {
   /**
    * The languages whose checks cover the files. A path under {@code outputDir} maps by its
    * directory: {@code sdk/typescript}, {@code cli} and {@code mcp} are TypeScript, {@code
-   * sdk/python} is Python and {@code sdk/java} is Java. Other files need no check.
+   * sdk/python} is Python, {@code sdk/java} is Java, {@code sdk/go} is Go, {@code sdk/csharp} is C#
+   * and {@code sdk/kotlin} is Kotlin. Other files need no check; {@code sdk/typescript-react-query}
+   * is checked by the compile tests, not here.
    */
   private static Set<String> languagesOf(List<WorkDir.Entry> files, String outputDir) {
     String base = outputDir.replaceAll("^/+|/+$", "");
@@ -234,6 +236,12 @@ public final class SyntaxCheckStep implements PipelineStep {
         languages.add("python");
       } else if (rel.startsWith("sdk/java/")) {
         languages.add("java");
+      } else if (rel.startsWith("sdk/go/")) {
+        languages.add("go");
+      } else if (rel.startsWith("sdk/csharp/")) {
+        languages.add("csharp");
+      } else if (rel.startsWith("sdk/kotlin/")) {
+        languages.add("kotlin");
       }
     }
     return languages;

@@ -1,6 +1,6 @@
 #!/bin/sh
 # SBX-02 sandbox check contract.
-# Input:  $WORK_DIR/in.tar holding src/** and languages.txt (one of typescript|python|java per line).
+# Input:  $WORK_DIR/in.tar holding src/** and languages.txt (one of typescript|python|java|go|csharp|kotlin per line).
 # Output: $WORK_DIR/out.tar (formatted src/**) and $WORK_DIR/report.json.
 # Exit:   0 when the checks ran (tool failures are recorded in the report); 64 on bad input.
 # WORK_DIR and VENDOR_DIR must be absolute paths.
@@ -8,6 +8,7 @@ set -u
 
 WORK_DIR=${WORK_DIR:-/work}
 VENDOR_DIR=${VENDOR_DIR:-/opt/vendor}
+GO_CACHE_SEED=${GO_CACHE_SEED:-/opt/go-cache}
 SRC=$WORK_DIR/src
 OUT_CAP=65536
 
@@ -30,13 +31,16 @@ tar -xf "$WORK_DIR/in.tar" -C "$WORK_DIR" || die "cannot extract $WORK_DIR/in.ta
 [ -f "$WORK_DIR/languages.txt" ] || die "missing languages.txt in in.tar"
 mkdir -p "$SRC"
 
-want_ts=0 want_py=0 want_java=0
+want_ts=0 want_py=0 want_java=0 want_go=0 want_cs=0 want_kt=0
 while IFS= read -r lang || [ -n "$lang" ]; do
   case $lang in
     '') ;;
     typescript) want_ts=1 ;;
     python) want_py=1 ;;
     java) want_java=1 ;;
+    go) want_go=1 ;;
+    csharp) want_cs=1 ;;
+    kotlin) want_kt=1 ;;
     *) die "unknown language: $lang" ;;
   esac
 done < "$WORK_DIR/languages.txt"
@@ -126,6 +130,61 @@ if [ "$want_java" -eq 1 ]; then
   else
     no_project javac java ".java files"
   fi
+fi
+
+if [ "$want_go" -eq 1 ]; then
+  export GOCACHE="$TMP/go-build" GOPATH="$TMP/gopath" GOMODCACHE="$TMP/gopath/pkg/mod"
+  dirs_with go.mod > "$TMP/dirs"
+  [ -s "$TMP/dirs" ] || no_project "go vet" go go.mod
+  # Start from the image's warm stdlib cache (built at image build time) so go vet does not compile the stdlib cold.
+  if [ -d "$GO_CACHE_SEED" ]; then
+    cp -R "$GO_CACHE_SEED" "$GOCACHE" 2>/dev/null || mkdir -p "$GOCACHE"
+  fi
+  while IFS= read -r d; do
+    run_tool gofmt "$d" gofmt -l -w .
+    run_tool "go vet" "$d" go vet ./...
+  done < "$TMP/dirs"
+  rm -rf "$TMP/go-build" "$TMP/gopath" # the stdlib build cache is tens of MiB of the 512 MiB /work tmpfs
+  unset GOCACHE GOPATH GOMODCACHE
+fi
+
+if [ "$want_cs" -eq 1 ]; then
+  export DOTNET_CLI_HOME="$TMP/dotnet" NUGET_PACKAGES="$TMP/nuget"
+  export XDG_RUNTIME_DIR="$TMP/xdg"
+  mkdir -m 700 "$XDG_RUNTIME_DIR"
+  dirs_with '*.csproj' > "$TMP/dirs"
+  [ -s "$TMP/dirs" ] || no_project "dotnet build" csharp '*.csproj'
+  while IFS= read -r d; do
+    run_tool "dotnet restore" "$d" dotnet restore --configfile /opt/nuget/nuget.config
+    run_tool "dotnet format" "$d" dotnet format --no-restore
+    run_tool "dotnet build" "$d" dotnet build --no-restore -nologo -m:1 -nodeReuse:false -p:UseSharedCompilation=false
+    rm -rf "$SRC/$d/bin" "$SRC/$d/obj" # build output stays out of out.tar
+  done < "$TMP/dirs"
+  rm -rf "$TMP/dotnet" "$TMP/nuget" "$TMP/xdg"
+  unset DOTNET_CLI_HOME NUGET_PACKAGES XDG_RUNTIME_DIR
+fi
+
+if [ "$want_kt" -eq 1 ]; then
+  dirs_with build.gradle.kts > "$TMP/dirs"
+  : > "$TMP/ktdirs"
+  while IFS= read -r d; do
+    [ -n "$(cd "$SRC/$d" && find . -type f -name '*.kt' | head -1)" ] && echo "$d" >> "$TMP/ktdirs"
+  done < "$TMP/dirs"
+  [ -s "$TMP/ktdirs" ] || no_project kotlinc kotlin "build.gradle.kts with .kt files"
+  # kotlinc does not expand a classpath glob, so the vendored jars are listed explicitly.
+  kt_cp=$(find "$VENDOR_DIR/kotlin" -type f -name '*.jar' 2>/dev/null | sort | paste -sd: -)
+  mkdir -p "$WORK_DIR/classes/kotlin"
+  while IFS= read -r d; do
+    run_tool ktlint "$d" ktlint --format "**/*.kt"
+    (cd "$SRC/$d" && find . -type f -name '*.kt' | sort) > "$TMP/kt"
+    set --
+    while IFS= read -r f; do set -- "$@" "$f"; done < "$TMP/kt"
+    # JAVA_OPTS goes through env, not a prefix assignment: POSIX leaves assignments before a shell function unspecified.
+    # It caps kotlinc's heap at 512 MiB (inside the sandbox's 1 GiB limit) and -XX:+UseSerialGC keeps the thread count low for the 256-pid limit.
+    run_tool kotlinc "$d" env JAVA_OPTS="-Xss2m -Xmx512m -XX:+UseSerialGC" \
+      kotlinc -Xplugin="${KOTLIN_HOME:-/opt/kotlin}/lib/kotlinx-serialization-compiler-plugin.jar" \
+      -d "$WORK_DIR/classes/kotlin" -cp "$kt_cp" "$@"
+  done < "$TMP/ktdirs"
 fi
 
 tar -cf "$WORK_DIR/out.tar" -C "$WORK_DIR" src || exit 1

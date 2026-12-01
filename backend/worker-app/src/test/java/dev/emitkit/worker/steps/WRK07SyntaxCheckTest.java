@@ -331,6 +331,27 @@ class WRK07SyntaxCheckTest {
     assertThat(runner.sent).containsEntry(Tars.LANGUAGES, "java\ntypescript\n");
   }
 
+  @Test
+  void languagesOfGoCsharpAndKotlinFiles_areListed() throws Exception {
+    workDir.write(
+        runId,
+        "generation-2",
+        List.of(
+            new GeneratedFile(".emitkit/sdk/go/client.go", "package x\n", FileKind.GENERATED),
+            new GeneratedFile(
+                ".emitkit/sdk/csharp/Acme.csproj", "<Project/>\n", FileKind.GENERATED),
+            new GeneratedFile(
+                ".emitkit/sdk/kotlin/build.gradle.kts", "plugins {}\n", FileKind.GENERATED)));
+    Path out = outTar(Map.of());
+    String report =
+        report("{\"tool\":\"go vet\",\"dir\":\"sdk/go\",\"exitCode\":0,\"output\":\"\"}");
+    FakeRunner runner = new FakeRunner(req -> new SandboxResult(out, report, false));
+
+    step(runner).execute(context());
+
+    assertThat(runner.sent).containsEntry(Tars.LANGUAGES, "csharp\ngo\nkotlin\n");
+  }
+
   private SyntaxCheckStep step(SandboxRunner runner) {
     return new SyntaxCheckStep(runner, PROPS, workDir);
   }
