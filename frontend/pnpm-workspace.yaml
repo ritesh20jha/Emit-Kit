@@ -1,2 +1,5 @@
 allowBuilds:
   esbuild: true
+overrides:
+  # Storybook 10 pins vite-plugin-react-docgen-typescript ^0.7.0, which wants glob ^13 (GHSA-3g3m-2fjr-6pw4, GHSA-qxr8-q827-836c; minimatch GHSA-g3hv-75wg-m249). The plugin only calls globSync. Drop this when Storybook moves to plugin >=0.9.
+  '@joshwooding/vite-plugin-react-docgen-typescript>glob': ^14.0.7
