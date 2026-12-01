@@ -1,6 +1,7 @@
 package dev.emitkit.gen.mcp;
 
 import dev.emitkit.gen.core.GeneratorContext;
+import dev.emitkit.gen.core.Json;
 import dev.emitkit.gen.core.PackageNames;
 import dev.emitkit.spec.model.ApiModel;
 import dev.emitkit.spec.model.SecurityScheme;

@@ -5,14 +5,17 @@ import dev.emitkit.spec.model.ParamLocation;
 import dev.emitkit.spec.model.Parameter;
 import dev.emitkit.spec.model.RequestBody;
 import dev.emitkit.spec.model.Response;
-import dev.emitkit.spec.model.Schema;
+import io.swagger.v3.core.util.Json;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.examples.Example;
 import io.swagger.v3.oas.models.media.Content;
 import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.responses.ApiResponse;
 import io.swagger.v3.oas.models.responses.ApiResponses;
 import io.swagger.v3.oas.models.security.SecurityRequirement;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -31,6 +34,7 @@ final class OperationMapper {
 
   private static final String JSON = "application/json";
   private static final Pattern PATH_PARAM = Pattern.compile("\\{([^}]*)}");
+  private static final String EXAMPLE_REF = "#/components/examples/";
 
   private OperationMapper() {}
 
@@ -100,7 +104,7 @@ final class OperationMapper {
         op.getSummary(),
         op.getDescription(),
         parameters(api, path, item, op),
-        requestBody(resolveBody(api, op.getRequestBody())),
+        requestBody(api, resolveBody(api, op.getRequestBody())),
         responses(api, op.getResponses()),
         securityNames(security),
         Boolean.TRUE.equals(op.getDeprecated()),
@@ -178,7 +182,8 @@ final class OperationMapper {
                 in,
                 Boolean.TRUE.equals(p.getRequired()),
                 SchemaMapper.map(p.getSchema()),
-                p.getDescription());
+                p.getDescription(),
+                exampleOf(api, p));
         out.put(param.name() + "|" + param.in(), param);
       }
     }
@@ -212,15 +217,17 @@ final class OperationMapper {
   }
 
   private static @Nullable RequestBody requestBody(
-      io.swagger.v3.oas.models.parameters.@Nullable RequestBody body) {
+      OpenAPI api, io.swagger.v3.oas.models.parameters.@Nullable RequestBody body) {
     if (body == null || body.getContent() == null || body.getContent().isEmpty()) {
       return null;
     }
     String contentType = preferredContentType(body.getContent());
+    MediaType media = body.getContent().get(contentType);
     return new RequestBody(
         Boolean.TRUE.equals(body.getRequired()),
         contentType,
-        SchemaMapper.map(body.getContent().get(contentType).getSchema()));
+        SchemaMapper.map(media.getSchema()),
+        exampleOf(api, media));
   }
 
   // The parser leaves component refs for request bodies and responses unresolved (resolveFully is
@@ -267,20 +274,98 @@ final class OperationMapper {
     }
     for (var entry : responses.entrySet()) {
       var response = resolveResponse(api, entry.getValue());
+      var media = responseMedia(response);
       out.put(
           entry.getKey(),
-          new Response(entry.getKey(), response.getDescription(), responseSchema(response)));
+          new Response(
+              entry.getKey(),
+              response.getDescription(),
+              media == null ? null : SchemaMapper.map(media.getSchema()),
+              media == null ? null : exampleOf(api, media)));
     }
     return out;
   }
 
-  private static @Nullable Schema responseSchema(ApiResponse response) {
+  private static @Nullable MediaType responseMedia(ApiResponse response) {
     Content content = response.getContent();
     if (content == null || content.isEmpty()) {
       return null;
     }
-    MediaType media = content.get(preferredContentType(content));
-    return SchemaMapper.map(media.getSchema());
+    return content.get(preferredContentType(content));
+  }
+
+  /** A media type's {@code example}, else the first {@code examples} value that resolves. */
+  private static @Nullable Object exampleOf(OpenAPI api, MediaType media) {
+    return convertExample(api, media.getExample(), media.getExamples());
+  }
+
+  /** A parameter's {@code example}, else the first {@code examples} value that resolves. */
+  private static @Nullable Object exampleOf(
+      OpenAPI api, io.swagger.v3.oas.models.parameters.Parameter param) {
+    return convertExample(api, param.getExample(), param.getExamples());
+  }
+
+  private static @Nullable Object convertExample(
+      OpenAPI api, @Nullable Object example, @Nullable Map<String, Example> examples) {
+    Object raw = example != null ? example : firstExampleValue(api, examples);
+    // Swagger hands back Jackson 2 nodes or plain values; the model keeps only plain Java types.
+    return raw == null ? null : normalise(Json.mapper().convertValue(raw, Object.class));
+  }
+
+  /**
+   * The value of the first {@code examples} entry that yields one. External references are never
+   * fetched; a local {@code #/components/examples/<name>} ref yields its component's value.
+   */
+  private static @Nullable Object firstExampleValue(
+      OpenAPI api, @Nullable Map<String, Example> examples) {
+    if (examples == null) {
+      return null;
+    }
+    for (Example example : examples.values()) {
+      @Nullable Object value = valueOf(api, example);
+      if (value != null) {
+        return value;
+      }
+    }
+    return null;
+  }
+
+  private static @Nullable Object valueOf(OpenAPI api, @Nullable Example example) {
+    if (example == null) {
+      return null;
+    }
+    @Nullable String ref = example.get$ref();
+    if (ref == null) {
+      return example.getValue();
+    }
+    if (!ref.startsWith(EXAMPLE_REF) || api.getComponents() == null) {
+      return null;
+    }
+    var examples = api.getComponents().getExamples();
+    @Nullable Example component =
+        examples == null ? null : examples.get(ref.substring(EXAMPLE_REF.length()));
+    return component == null ? null : component.getValue();
+  }
+
+  /** Numbers as the model keeps them: a decimal as a Double, an integer as a Long when it fits. */
+  private static @Nullable Object normalise(@Nullable Object value) {
+    return switch (value) {
+      case null -> null;
+      case BigDecimal decimal -> decimal.doubleValue();
+      case BigInteger integer ->
+          integer.bitLength() < Long.SIZE ? (Object) integer.longValue() : integer;
+      case Map<?, ?> map -> {
+        var out = new LinkedHashMap<String, Object>();
+        map.forEach((k, v) -> out.put(String.valueOf(k), normalise(v)));
+        yield out;
+      }
+      case List<?> list -> {
+        var out = new ArrayList<@Nullable Object>(list.size());
+        list.forEach(item -> out.add(normalise(item)));
+        yield out;
+      }
+      default -> value;
+    };
   }
 
   /** The first content type, preferring {@code application/json} when it is offered. */

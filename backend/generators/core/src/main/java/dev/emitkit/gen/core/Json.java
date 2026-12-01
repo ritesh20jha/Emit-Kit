@@ -1,26 +1,27 @@
-package dev.emitkit.gen.mcp;
+package dev.emitkit.gen.core;
 
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Writes the value tree the generator builds (maps, lists, strings, numbers, booleans and null) as
  * JSON, indented two spaces per level. Map order is kept, so output is byte-stable. The result is
  * also a valid TypeScript expression.
  */
-final class Json {
+public final class Json {
 
   private Json() {}
 
   /** {@code value} as pretty-printed JSON, starting at column 0. */
-  static String write(Object value) {
+  public static String write(@Nullable Object value) {
     var out = new StringBuilder();
     write(value, 0, out);
     return out.toString();
   }
 
   /** {@code value} as a double-quoted JSON string, escaped so no character can end the literal. */
-  static String quote(String value) {
+  public static String quote(String value) {
     var out = new StringBuilder("\"");
     for (char c : value.toCharArray()) {
       switch (c) {
@@ -41,7 +42,7 @@ final class Json {
     return out.append('"').toString();
   }
 
-  private static void write(Object value, int depth, StringBuilder out) {
+  private static void write(@Nullable Object value, int depth, StringBuilder out) {
     switch (value) {
       case null -> out.append("null");
       case String s -> out.append(quote(s));
