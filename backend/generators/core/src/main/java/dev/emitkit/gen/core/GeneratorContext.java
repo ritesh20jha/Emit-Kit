@@ -15,13 +15,16 @@ import java.util.Optional;
  * @param names package coordinates for each ecosystem
  * @param sdkLanguages SDK languages requested for this run
  * @param ai optional AI assistant for docs examples
+ * @param templateOverrides user template overrides; {@link TemplateOverrides#NONE} when there are
+ *     none
  */
 public record GeneratorContext(
     String outputDir,
     String version,
     PackageNames names,
     List<String> sdkLanguages,
-    Optional<DocsAiAssistant> ai) {
+    Optional<DocsAiAssistant> ai,
+    TemplateOverrides templateOverrides) {
 
   public GeneratorContext {
     Objects.requireNonNull(outputDir, "outputDir");
@@ -29,5 +32,21 @@ public record GeneratorContext(
     Objects.requireNonNull(names, "names");
     sdkLanguages = List.copyOf(Objects.requireNonNull(sdkLanguages, "sdkLanguages"));
     Objects.requireNonNull(ai, "ai");
+    Objects.requireNonNull(templateOverrides, "templateOverrides");
+  }
+
+  /** A context with no template overrides. */
+  public GeneratorContext(
+      String outputDir,
+      String version,
+      PackageNames names,
+      List<String> sdkLanguages,
+      Optional<DocsAiAssistant> ai) {
+    this(outputDir, version, names, sdkLanguages, ai, TemplateOverrides.NONE);
+  }
+
+  /** A copy of this context that renders with {@code overrides}. */
+  public GeneratorContext withTemplateOverrides(TemplateOverrides overrides) {
+    return new GeneratorContext(outputDir, version, names, sdkLanguages, ai, overrides);
   }
 }

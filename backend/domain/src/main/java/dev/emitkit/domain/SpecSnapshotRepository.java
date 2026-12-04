@@ -12,6 +12,17 @@ public interface SpecSnapshotRepository extends JpaRepository<SpecSnapshot, Stri
 
   List<SpecSnapshot> findByProjectIdOrderByCreatedAtDesc(String projectId);
 
+  /** The snapshot of one spec source with this content hash, if one was stored before. */
+  Optional<SpecSnapshot> findBySpecSourceIdAndContentHash(String specSourceId, String contentHash);
+
+  /** The snapshots of one spec source, newest first. */
+  List<SpecSnapshot> findBySpecSourceIdOrderByCreatedAtDesc(String specSourceId);
+
+  /**
+   * The 100 newest snapshots of one spec source, newest first; the id breaks ties in creation time.
+   */
+  List<SpecSnapshotSummary> findTop100BySpecSourceIdOrderByCreatedAtDescIdDesc(String specSourceId);
+
   /** The 100 newest snapshots of a project, newest first; the id breaks ties in creation time. */
   List<SpecSnapshotSummary> findTop100ByProjectIdOrderByCreatedAtDescIdDesc(String projectId);
 }

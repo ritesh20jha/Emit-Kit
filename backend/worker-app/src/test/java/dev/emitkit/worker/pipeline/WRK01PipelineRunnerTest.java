@@ -669,6 +669,23 @@ class WRK01PipelineRunnerTest {
     }
 
     @Test
+    void templateLimit_failsRunWithTemplateLimitCode() {
+      behaviour.put(
+          GeneratorId.CLI,
+          ctx -> {
+            throw new AppException(
+                ErrorCode.TEMPLATE_LIMIT, "template cli/index.ts output exceeds 10 MB");
+          });
+      configure(List.of(OutputKind.CLI), List.of(), null);
+
+      runner().run(runId);
+
+      assertThat(reload().getStatus()).isEqualTo(RunStatus.FAILED);
+      assertThat(reload().getFailureCode()).isEqualTo("TEMPLATE_LIMIT");
+      assertThat(reload().getFailureMessage()).contains("exceeds 10 MB");
+    }
+
+    @Test
     void cancelWhileGenerating_stops() throws Exception {
       CountDownLatch started = new CountDownLatch(1);
       CountDownLatch stopped = new CountDownLatch(1);

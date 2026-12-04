@@ -10,7 +10,7 @@ import java.time.temporal.ChronoUnit;
 
 /**
  * A released version of a project's generated SDK, with the run that produced it. Maps to {@code
- * sdk_versions}. A project has each version at most once.
+ * sdk_versions}. A spec source has each version at most once.
  */
 @Entity
 @Table(name = "sdk_versions")
@@ -18,6 +18,13 @@ public class SdkVersion extends BaseEntity {
 
   @Column(name = "project_id", nullable = false, updatable = false, length = 26)
   private String projectId;
+
+  /**
+   * The spec source the version belongs to. The V11 fill trigger sets it when an insert leaves it
+   * null, so it is read back from the database rather than from the entity after {@code persist}.
+   */
+  @Column(name = "spec_source_id", length = 26, updatable = false)
+  private String specSourceId;
 
   @Column(name = "version", nullable = false, updatable = false, length = 64)
   private String version;
@@ -63,6 +70,14 @@ public class SdkVersion extends BaseEntity {
 
   public String getProjectId() {
     return projectId;
+  }
+
+  public String getSpecSourceId() {
+    return specSourceId;
+  }
+
+  public void setSpecSourceId(String specSourceId) {
+    this.specSourceId = specSourceId;
   }
 
   public String getVersion() {

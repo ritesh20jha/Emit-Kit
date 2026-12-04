@@ -47,7 +47,7 @@
 
 **Why cascade.** v1 hard-deletes project rows in two places: `ProjectService.deleteProject` (rollback when the webhook cannot be registered) and the cleanup of 11 v1 integration tests (`projects.deleteAll()`, e.g. `RUN01RunsIT`, `RUN04FilesIT`, `OrgAccessServiceIT`). The project trigger below gives every project a `spec_sources` row, so without `ON DELETE CASCADE` all of these fail with a foreign-key violation (exit criterion 3). Production deletes projects only by soft delete, so the cascade never removes a source that has history: runs, snapshots and versions still reference `projects(id)` directly and block the delete first.
 
-**Id rule (SQL side).** The backfill and the project trigger derive the default source id as `upper(substr(md5(<project_id> || ':default'), 1, 26))`. That is 26 characters of `0-9A-F`, inside the ULID character set `^[0-9A-Z]{26}$` that `MergeTagHandler.RUN_BRANCH` and other ULID checks use. Any other id comes from `Ids.newUlid()`.
+**Id rule (SQL side).** The backfill and the project trigger derive the default source id as `'0' || upper(substr(md5(<project_id> || ':default'), 1, 25))`: a leading `0` plus 25 hex characters. The leading `0` keeps the first character in ULID's `0-7` range (a ULID starting with 8-F overflows 128 bits, which an md5 prefix without the `0` would do about half the time), and every hex digit is also a Crockford base32 character. So each default id matches `^[0-7][0-9A-HJKMNP-TV-Z]{25}$`, the form ulid-creator accepts in `Ids.newUlid()`, and still fits the `^[0-9A-Z]{26}$` pattern that `MergeTagHandler.RUN_BRANCH` uses. Any other id comes from `Ids.newUlid()`.
 
 **Columns added** (all `varchar(26) NOT NULL REFERENCES spec_sources (id)`): `generation_runs.spec_source_id`, `spec_snapshots.spec_source_id`, `sdk_versions.spec_source_id`. Each is backfilled to its project's `default` source.
 
@@ -157,7 +157,7 @@ BEGIN
         RETURN NULL;
     END IF;
     INSERT INTO spec_sources (id, project_id, name, slug, kind, spec_path, created_at)
-    VALUES (upper(substr(md5(NEW.id || ':default'), 1, 26)), NEW.id, 'Default', 'default',
+    VALUES ('0' || upper(substr(md5(NEW.id || ':default'), 1, 25)), NEW.id, 'Default', 'default',
             'REPO_FILE', NEW.spec_path, NEW.created_at)
     ON CONFLICT (project_id, slug) DO NOTHING;
     RETURN NULL;
@@ -168,7 +168,7 @@ CREATE TRIGGER projects_default_spec_source AFTER INSERT ON projects
 
 -- Backfill: one default source per project. Soft-deleted projects are included, since their runs stay.
 INSERT INTO spec_sources (id, project_id, name, slug, kind, spec_path, created_at)
-SELECT upper(substr(md5(p.id || ':default'), 1, 26)), p.id, 'Default', 'default', 'REPO_FILE',
+SELECT '0' || upper(substr(md5(p.id || ':default'), 1, 25)), p.id, 'Default', 'default', 'REPO_FILE',
        p.spec_path, p.created_at
 FROM projects p
 ON CONFLICT (project_id, slug) DO NOTHING;
@@ -251,7 +251,7 @@ Deploy note for the PR: no downtime. v1 instances that still run during the roll
 @Test void newProject_getsDefaultSourceFromTrigger() {
   // projects.saveAndFlush(project with spec path "openapi.yaml")
   // findDefault(project.getId()) present; specPath "openapi.yaml"; kind REPO_FILE; name "Default"; isDefault() true
-  // its id matches ^[0-9A-Z]{26}$
+  // its id matches ^[0-7][0-9A-HJKMNP-TV-Z]{25}$
 }
 @Test void newProjectWithoutSpecPath_getsNoTriggerSource() {
   // JdbcTemplate INSERT INTO projects (...) with spec_path NULL -> findDefault(id) empty (SRC-10 bridge)
@@ -318,7 +318,7 @@ Create the second source with `new SpecSource(null, project.getId(), "Billing", 
   // 4. Flyway.configure()...load().migrate();  // to latest
   // Assertions:
   //  - spec_sources has exactly one row per project (3 rows), each slug "default", kind REPO_FILE, name "Default"
-  //  - each row's id = upper(substr(md5(project_id || ':default'), 1, 26)) and matches ^[0-9A-Z]{26}$
+  //  - each row's id = '0' || upper(substr(md5(project_id || ':default'), 1, 25)) and matches ^[0-7][0-9A-HJKMNP-TV-Z]{25}$
   //  - P1's row has spec_path "openapi.yaml"; P2's "specs/api.json" (soft-deleted project covered)
   //  - count(*) of generation_runs, spec_snapshots, sdk_versions WHERE spec_source_id IS NULL = 0
   //  - every generation_runs / spec_snapshots / sdk_versions row points at its own project's default source

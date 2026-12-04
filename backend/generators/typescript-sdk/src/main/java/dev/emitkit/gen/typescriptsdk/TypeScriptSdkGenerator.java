@@ -28,6 +28,11 @@ public final class TypeScriptSdkGenerator implements Generator {
   }
 
   @Override
+  public String templateName() {
+    return "typescript-sdk";
+  }
+
+  @Override
   public List<GeneratedFile> generate(ApiModel model, GeneratorContext ctx) {
     TsClientView view = TsClientView.of(model, ctx);
     TsNames names = TsNames.of(model, view.className());

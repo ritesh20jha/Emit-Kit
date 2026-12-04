@@ -15,4 +15,13 @@ public interface SdkVersionRepository extends JpaRepository<SdkVersion, String> 
 
   /** Whether a project has already released this version. */
   boolean existsByProjectIdAndVersion(String projectId, String version);
+
+  /** One spec source's released versions, newest first. */
+  List<SdkVersion> findBySpecSourceIdOrderByCreatedAtDesc(String specSourceId);
+
+  /** One spec source's newest released version, if it has released one. */
+  Optional<SdkVersion> findFirstBySpecSourceIdOrderByCreatedAtDescIdDesc(String specSourceId);
+
+  /** Whether one spec source has already released this version. */
+  boolean existsBySpecSourceIdAndVersion(String specSourceId, String version);
 }

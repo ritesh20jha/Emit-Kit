@@ -8,6 +8,9 @@ dependencies {
     api(project(":spec-engine"))
     implementation(project(":common"))
     implementation(libs.jmustache)
+    // LintIssue carries swagger @Schema annotations that spec-engine keeps off its public classpath.
+    compileOnly(libs.swagger.annotations)
+    testCompileOnly(libs.swagger.annotations)
     // Test fixtures do not inherit the convention plugin's BOM; spec-engine's jspecify needs it.
     testFixturesImplementation(platform(libs.spring.boot.bom))
     testFixturesImplementation(libs.java.diff.utils)

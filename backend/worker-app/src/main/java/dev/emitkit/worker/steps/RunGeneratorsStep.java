@@ -181,7 +181,10 @@ public final class RunGeneratorsStep implements PipelineStep {
     return done;
   }
 
-  /** A finished generator's files. A cancel or transient failure propagates; any other is named. */
+  /**
+   * A finished generator's files. A cancel, a transient failure or a {@code TEMPLATE_LIMIT} failure
+   * propagates as is; any other failure is named as {@code GENERATOR_ERROR}.
+   */
   private static List<GeneratedFile> resultOf(GeneratorId id, Future<List<GeneratedFile>> future) {
     if (future.state() == Future.State.SUCCESS) {
       return future.resultNow();
@@ -189,6 +192,9 @@ public final class RunGeneratorsStep implements PipelineStep {
     Throwable cause = future.exceptionNow();
     if (cause instanceof CancelledException || cause instanceof TransientException) {
       throw (RuntimeException) cause;
+    }
+    if (cause instanceof AppException app && app.code() == ErrorCode.TEMPLATE_LIMIT) {
+      throw app;
     }
     String detail =
         cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();

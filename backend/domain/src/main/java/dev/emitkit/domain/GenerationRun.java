@@ -27,6 +27,13 @@ public class GenerationRun extends BaseEntity {
   @Column(name = "spec_snapshot_id", length = 26)
   private String specSnapshotId;
 
+  /**
+   * The spec source the run generated from. The V11 fill trigger sets it when an insert leaves it
+   * null, so it is read back from the database rather than from the entity after {@code persist}.
+   */
+  @Column(name = "spec_source_id", length = 26, updatable = false)
+  private String specSourceId;
+
   @Enumerated(EnumType.STRING)
   @Column(name = "trigger", nullable = false, length = 16)
   private RunTrigger trigger;
@@ -136,6 +143,14 @@ public class GenerationRun extends BaseEntity {
 
   public void setSpecSnapshotId(String specSnapshotId) {
     this.specSnapshotId = specSnapshotId;
+  }
+
+  public String getSpecSourceId() {
+    return specSourceId;
+  }
+
+  public void setSpecSourceId(String specSourceId) {
+    this.specSourceId = specSourceId;
   }
 
   public RunTrigger getTrigger() {
