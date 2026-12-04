@@ -9,7 +9,11 @@ import dev.emitkit.common.error.AppException;
 import dev.emitkit.common.error.ErrorCode;
 import java.io.IOException;
 import java.time.Duration;
+import java.util.AbstractList;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class TemplatesOverrideTest {
@@ -100,6 +104,57 @@ class TemplatesOverrideTest {
               assertThat(e.getMessage())
                   .isEqualTo("template dummy/hello did not finish within 200 ms");
             });
+  }
+
+  @Test
+  void rendersThatNeverWriteStillStopWhenTimedOut() throws Exception {
+    // Nested sections resolve `a` at every level: 40^9 iterations, and nothing is ever written.
+    String source = "{{#a}}".repeat(9) + "{{/a}}".repeat(9);
+    TemplateOverrides spin =
+        TemplateOverrides.fromRepoFiles(Map.of(".emitkit/templates/dummy/hello.mustache", source));
+    var renderThread = new AtomicReference<Thread>();
+    List<Integer> items =
+        new AbstractList<>() {
+          @Override
+          public Integer get(int i) {
+            return i;
+          }
+
+          @Override
+          public int size() {
+            return 40;
+          }
+
+          @Override
+          public Iterator<Integer> iterator() {
+            renderThread.compareAndSet(null, Thread.currentThread());
+            return super.iterator();
+          }
+        };
+    Templates templates = Templates.limited("dummy", spin, Duration.ofMillis(200), 10_000_000);
+    assertThatThrownBy(() -> templates.render("hello", Map.of("a", items)))
+        .isInstanceOfSatisfying(
+            AppException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.TEMPLATE_LIMIT));
+    assertThat(renderThread.get().join(Duration.ofSeconds(1))).isTrue();
+  }
+
+  @Test
+  void partialInOverrideFailsWithMustacheException() {
+    TemplateOverrides partial =
+        TemplateOverrides.fromRepoFiles(
+            Map.of(".emitkit/templates/dummy/hello.mustache", "{{>other}}"));
+    assertThatThrownBy(() -> Templates.forGenerator("dummy", partial).render("hello", Map.of()))
+        .isInstanceOf(MustacheException.class)
+        .hasMessageContaining("partials are not supported: other");
+  }
+
+  @Test
+  void builtInRendersRunUnderTheSameLimits() {
+    Templates templates =
+        Templates.limited("dummy", TemplateOverrides.NONE, Duration.ofSeconds(5), 4);
+    assertThatThrownBy(() -> templates.render("hello", Map.of("name", "A")))
+        .isInstanceOfSatisfying(
+            AppException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.TEMPLATE_LIMIT));
   }
 
   @Test

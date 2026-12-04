@@ -1,6 +1,8 @@
 package dev.emitkit.gen.core;
 
+import com.samskivert.mustache.DefaultCollector;
 import com.samskivert.mustache.Mustache;
+import com.samskivert.mustache.MustacheException;
 import com.samskivert.mustache.Template;
 import dev.emitkit.common.error.AppException;
 import dev.emitkit.common.error.ErrorCode;
@@ -10,6 +12,7 @@ import java.io.UncheckedIOException;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -43,7 +46,13 @@ public final class Templates {
   private static final int MEBI = 1024 * 1024;
 
   private static final Mustache.Compiler COMPILER =
-      Mustache.compiler().escapeHTML(false).strictSections(true);
+      Mustache.compiler()
+          .escapeHTML(false)
+          .strictSections(true)
+          .withCollector(new InterruptibleCollector())
+          .withLoader(name -> {
+            throw new MustacheException("partials are not supported: " + name);
+          });
 
   private final String generator;
   private final TemplateOverrides overrides;
@@ -108,17 +117,22 @@ public final class Templates {
         new FutureTask<>((Callable<String>) () -> execute(template, context));
     Thread.ofVirtual().start(render);
     try {
-      return render.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
-    } catch (TimeoutException e) {
-      render.cancel(true);
-      throw new AppException(
-          ErrorCode.TEMPLATE_LIMIT,
-          "template "
-              + generator
-              + "/"
-              + template
-              + " did not finish within "
-              + formatDuration(timeout));
+      try {
+        return render.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
+      } catch (TimeoutException e) {
+        if (!render.cancel(true)) {
+          // It finished just as the time ran out; use its result.
+          return render.get();
+        }
+        throw new AppException(
+            ErrorCode.TEMPLATE_LIMIT,
+            "template "
+                + generator
+                + "/"
+                + template
+                + " did not finish within "
+                + formatDuration(timeout));
+      }
     } catch (InterruptedException e) {
       render.cancel(true);
       Thread.currentThread().interrupt();
@@ -176,6 +190,39 @@ public final class Templates {
     return bytes > 0 && bytes % MEBI == 0 ? bytes / MEBI + " MB" : bytes + " bytes";
   }
 
+  /**
+   * Checks the interrupt flag on every step of a section loop. A render that loops without ever
+   * writing would otherwise ignore the cancel of a timed-out render and pin its carrier thread.
+   */
+  private static final class InterruptibleCollector extends DefaultCollector {
+
+    @Override
+    public Iterator<?> toIterator(Object value) {
+      Iterator<?> it = super.toIterator(value);
+      return it == null
+          ? null
+          : new Iterator<Object>() {
+            @Override
+            public boolean hasNext() {
+              checkInterrupt();
+              return it.hasNext();
+            }
+
+            @Override
+            public Object next() {
+              checkInterrupt();
+              return it.next();
+            }
+          };
+    }
+  }
+
+  private static void checkInterrupt() {
+    if (Thread.currentThread().isInterrupted()) {
+      throw new CancellationException("template render cancelled");
+    }
+  }
+
   /** Counts the UTF-8 bytes written through it and fails once the count passes the limit. */
   private static final class BoundedWriter extends Writer {
 
@@ -191,10 +238,7 @@ public final class Templates {
 
     @Override
     public void write(char[] cbuf, int off, int len) {
-      // A timed-out render is cancelled by interrupt; stop writing instead of running on.
-      if (Thread.currentThread().isInterrupted()) {
-        throw new CancellationException("template render cancelled");
-      }
+      checkInterrupt();
       for (int i = off; i < off + len; i++) {
         char c = cbuf[i];
         bytes += utf8Bytes(c);
