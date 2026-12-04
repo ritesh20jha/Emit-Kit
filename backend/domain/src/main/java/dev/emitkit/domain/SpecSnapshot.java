@@ -20,8 +20,9 @@ public class SpecSnapshot extends BaseEntity {
   private String projectId;
 
   /**
-   * The spec source the run generated from. The V11 fill trigger sets it when an insert leaves it
-   * null, so it is read back from the database rather than from the entity after {@code persist}.
+   * The spec source the snapshot's spec was read from. The V11 fill trigger sets it when an insert
+   * leaves it null, so it is read back from the database rather than from the entity after {@code
+   * persist}.
    */
   @Column(name = "spec_source_id", length = 26, updatable = false)
   private String specSourceId;
@@ -80,16 +81,16 @@ public class SpecSnapshot extends BaseEntity {
     this.infoVersion = infoVersion;
   }
 
+  public String getProjectId() {
+    return projectId;
+  }
+
   public String getSpecSourceId() {
     return specSourceId;
   }
 
   public void setSpecSourceId(String specSourceId) {
     this.specSourceId = specSourceId;
-  }
-
-  public String getProjectId() {
-    return projectId;
   }
 
   public String getContentHash() {
