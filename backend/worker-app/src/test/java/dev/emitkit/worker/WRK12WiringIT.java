@@ -2,6 +2,7 @@ package dev.emitkit.worker;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.emitkit.domain.FeatureFlags;
 import dev.emitkit.domain.GenerationRunRepository;
 import dev.emitkit.domain.storage.ArtifactStorage;
 import dev.emitkit.worker.pipeline.PipelineRunner;
@@ -62,5 +63,10 @@ class WRK12WiringIT {
     assertThat(runs).isNotNull();
     // RunLock is package-private in the messaging package, so look it up by bean name.
     assertThat(context.getBean("runLock")).isNotNull();
+  }
+
+  @Test
+  void featureFlags_wiredAndAllOff() {
+    assertThat(context.getBean(FeatureFlags.class).enabledFor(null)).isEmpty();
   }
 }
