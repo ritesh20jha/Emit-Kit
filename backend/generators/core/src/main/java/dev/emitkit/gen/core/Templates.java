@@ -2,53 +2,153 @@ package dev.emitkit.gen.core;
 
 import com.samskivert.mustache.Mustache;
 import com.samskivert.mustache.Template;
+import dev.emitkit.common.error.AppException;
+import dev.emitkit.common.error.ErrorCode;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.io.Writer;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
- * Mustache templates for one generator, loaded from the classpath at {@code
- * templates/{generator}/{template}.mustache}.
+ * Mustache templates for one generator. A template comes from the repository override {@code
+ * .emitkit/templates/{generator}/{template}.mustache} when there is one, and otherwise from the
+ * classpath at {@code templates/{generator}/{template}.mustache}.
  *
  * <p>HTML escaping is off because the output is source code, not HTML. Missing sections and
- * variables fail loudly rather than rendering as empty text.
+ * variables fail loudly rather than rendering as empty text. Every render runs on its own virtual
+ * thread under a time limit and an output size limit.
  */
 public final class Templates {
 
+  /** The time a single template render may take. */
+  static final Duration RENDER_TIMEOUT = Duration.ofSeconds(5);
+
+  /** The UTF-8 size a single template render may produce. */
+  static final int MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
+
   private static final String ROOT = "templates/";
   private static final String SUFFIX = ".mustache";
+  private static final int MEBI = 1024 * 1024;
 
   private static final Mustache.Compiler COMPILER =
       Mustache.compiler().escapeHTML(false).strictSections(true);
 
   private final String generator;
+  private final TemplateOverrides overrides;
+  private final Duration timeout;
+  private final int maxOutputBytes;
   private final Map<String, Template> cache = new ConcurrentHashMap<>();
+  private final Map<String, Template> overrideCache = new ConcurrentHashMap<>();
 
-  private Templates(String generator) {
+  private Templates(
+      String generator, TemplateOverrides overrides, Duration timeout, int maxOutputBytes) {
     this.generator = generator;
+    this.overrides = overrides;
+    this.timeout = timeout;
+    this.maxOutputBytes = maxOutputBytes;
   }
 
   /**
-   * Returns the templates for {@code name}, read from {@code templates/{name}/} on the classpath.
+   * Returns the built-in templates for {@code name}, read from {@code templates/{name}/} on the
+   * classpath. Equivalent to {@code forGenerator(name, TemplateOverrides.NONE)}.
    */
   public static Templates forGenerator(String name) {
-    return new Templates(Objects.requireNonNull(name, "name"));
+    return forGenerator(name, TemplateOverrides.NONE);
   }
 
   /**
-   * Renders {@code template} with {@code context}. Line endings in the template are normalised to
-   * {@code "\n"} when it is first loaded.
+   * Returns the templates for {@code name}. An override for a template wins over the built-in
+   * template of the same name.
    *
-   * @throws IllegalArgumentException if the template is not on the classpath
+   * @param overrides the repository overrides; must not be null
+   */
+  public static Templates forGenerator(String name, TemplateOverrides overrides) {
+    return limited(
+        Objects.requireNonNull(name, "name"),
+        Objects.requireNonNull(overrides, "overrides"),
+        RENDER_TIMEOUT,
+        MAX_OUTPUT_BYTES);
+  }
+
+  /** As {@link #forGenerator(String, TemplateOverrides)} with the given render limits. */
+  static Templates limited(
+      String name, TemplateOverrides overrides, Duration timeout, int maxOutputBytes) {
+    return new Templates(
+        Objects.requireNonNull(name, "name"),
+        Objects.requireNonNull(overrides, "overrides"),
+        Objects.requireNonNull(timeout, "timeout"),
+        maxOutputBytes);
+  }
+
+  /**
+   * Renders {@code template} with {@code context}. The override for the template is used if there
+   * is one, otherwise the built-in template. Line endings in the template are normalised to {@code
+   * "\n"} when it is first loaded.
+   *
+   * @throws IllegalArgumentException if the template is neither overridden nor on the classpath
    * @throws com.samskivert.mustache.MustacheException if a variable or section is missing
+   * @throws AppException with {@link ErrorCode#TEMPLATE_LIMIT} if the render takes too long or
+   *     produces too much output
    */
   public String render(String template, Object context) {
     Objects.requireNonNull(template, "template");
-    return cache.computeIfAbsent(template, this::load).execute(context);
+    FutureTask<String> render =
+        new FutureTask<>((Callable<String>) () -> execute(template, context));
+    Thread.ofVirtual().start(render);
+    try {
+      return render.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
+    } catch (TimeoutException e) {
+      render.cancel(true);
+      throw new AppException(
+          ErrorCode.TEMPLATE_LIMIT,
+          "template "
+              + generator
+              + "/"
+              + template
+              + " did not finish within "
+              + formatDuration(timeout));
+    } catch (InterruptedException e) {
+      render.cancel(true);
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(
+          "interrupted while rendering template " + generator + "/" + template, e);
+    } catch (ExecutionException e) {
+      Throwable cause = e.getCause();
+      if (cause instanceof Error error) {
+        throw error;
+      }
+      if (cause instanceof RuntimeException runtime) {
+        throw runtime;
+      }
+      throw new IllegalStateException("template render failed", cause);
+    }
+  }
+
+  private String execute(String template, Object context) {
+    Template compiled = compiled(template);
+    var out = new BoundedWriter(maxOutputBytes, generator + "/" + template);
+    compiled.execute(context, out);
+    return out.result();
+  }
+
+  private Template compiled(String template) {
+    Optional<String> override = overrides.sourceOf(generator, template);
+    if (override.isPresent()) {
+      return overrideCache.computeIfAbsent(template, t -> compile(override.get()));
+    }
+    return cache.computeIfAbsent(template, this::load);
   }
 
   private Template load(String template) {
@@ -58,10 +158,77 @@ public final class Templates {
       throw new IllegalArgumentException("Template not found on classpath: " + path);
     }
     try (in) {
-      String source = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-      return COMPILER.compile(source.replace("\r\n", "\n"));
+      return compile(new String(in.readAllBytes(), StandardCharsets.UTF_8));
     } catch (IOException e) {
       throw new UncheckedIOException("Failed to read template " + path, e);
+    }
+  }
+
+  private static Template compile(String source) {
+    return COMPILER.compile(source.replace("\r\n", "\n"));
+  }
+
+  private static String formatDuration(Duration d) {
+    return d.getNano() == 0 ? d.getSeconds() + " s" : d.toMillis() + " ms";
+  }
+
+  private static String formatBytes(int bytes) {
+    return bytes > 0 && bytes % MEBI == 0 ? bytes / MEBI + " MB" : bytes + " bytes";
+  }
+
+  /** Counts the UTF-8 bytes written through it and fails once the count passes the limit. */
+  private static final class BoundedWriter extends Writer {
+
+    private final StringBuilder text = new StringBuilder();
+    private final int maxBytes;
+    private final String name;
+    private long bytes;
+
+    BoundedWriter(int maxBytes, String name) {
+      this.maxBytes = maxBytes;
+      this.name = name;
+    }
+
+    @Override
+    public void write(char[] cbuf, int off, int len) {
+      // A timed-out render is cancelled by interrupt; stop writing instead of running on.
+      if (Thread.currentThread().isInterrupted()) {
+        throw new CancellationException("template render cancelled");
+      }
+      for (int i = off; i < off + len; i++) {
+        char c = cbuf[i];
+        bytes += utf8Bytes(c);
+        if (bytes > maxBytes) {
+          throw new AppException(
+              ErrorCode.TEMPLATE_LIMIT,
+              "template " + name + " output exceeds " + formatBytes(maxBytes));
+        }
+        text.append(c);
+      }
+    }
+
+    @Override
+    public void flush() {}
+
+    @Override
+    public void close() {}
+
+    String result() {
+      return text.toString();
+    }
+
+    private static int utf8Bytes(char c) {
+      if (c < 0x80) {
+        return 1;
+      }
+      if (c < 0x800) {
+        return 2;
+      }
+      // A surrogate is half of a four-byte pair, so each half counts two.
+      if (Character.isSurrogate(c)) {
+        return 2;
+      }
+      return 3;
     }
   }
 }
