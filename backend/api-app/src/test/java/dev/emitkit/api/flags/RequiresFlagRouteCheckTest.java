@@ -55,6 +55,14 @@ class RequiresFlagRouteCheckTest {
   }
 
   @Test
+  void outsideApiV1_reported() {
+    assertThat(RequiresFlagRouteCheck.problems(flag(true), Set.of("/webhooks/github")))
+        .singleElement()
+        .asString()
+        .contains("/webhooks/github");
+  }
+
+  @Test
   void globalRoute_neverReported() {
     assertThat(RequiresFlagRouteCheck.problems(flag(true), Set.of("/api/v1/admin/dlq/{queue}")))
         .isEmpty();

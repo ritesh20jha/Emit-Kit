@@ -45,7 +45,7 @@
     - `ReleaseTagged(…, projectId, repoFullName, tag, commitSha, prNumber)`
     - `PublishFinished(…, publishJobId, projectId, targetId, registry, status, registryUrl, failureCode)`; `status` is `SUCCEEDED` or `FAILED`
     - `id()` is the event ULID: the dedupe key.
-  - From FLAG-01: `FeatureFlags.isEnabled(FeatureFlag.IN_APP_FEED, orgId)` (`dev.emitkit.domain.FeatureFlags`, `dev.emitkit.common.flags.FeatureFlag`). `@RequiresFlag` is **not** used here: it checks only the global switch on a route without `{orgId}`, and `/me/notifications` has no org in the path.
+  - From FLAG-01: `FeatureFlags.isEnabled(FeatureFlag.IN_APP_FEED, orgId)` (`dev.emitkit.domain.FeatureFlags`, `dev.emitkit.common.flags.FeatureFlag`). `@RequiresFlag` is **not** used here: `/me/notifications` has no org in its path, so the FLAG-01 startup check rejects the annotation on it (a `global = false` route needs `{orgId}` or exactly one variable `FlagOrgResolver` knows).
   - Existing: `OrgMemberRepository.findByOrgId(String)` / `findByUserId(String)`, `OrgMember.getRole()`, `RolePermissions.of(Role)` and `Permission.RUN_VIEW` (`dev.emitkit.api.access`), `@CurrentUser EmitKitUser` (`dev.emitkit.api.auth`), `StringRedisTemplate`, `RedisConnectionFactory`, ShedLock (`api/jobs/SchedulingConfig`), test configs `PostgresTestConfig`, `RabbitTestConfig`, `RedisTestConfig`.
 - **Produces:**
   - Table `notifications` (V17), v2 §7 plus `source_event_id` for redelivery dedupe:

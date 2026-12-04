@@ -21,6 +21,10 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  *
  * <p>{@link FeatureFlags} caches the table for 30 s. Every {@link FlagSwitch} call moves a {@link
  * MutableClock} past that window, so a flip is visible on the next request.
+ *
+ * <p>A {@code @WebMvcTest} slice that hits a non-global flagged route fails at request time. The
+ * interceptor's collaborators are {@code @Lazy}, and {@link FlagOrgResolver} is not in the slice.
+ * So flagged-route tests use {@code @SpringBootTest} with {@code @Import(FlagTestSupport.class)}.
  */
 @TestConfiguration(proxyBeanMethods = false)
 public class FlagTestSupport {

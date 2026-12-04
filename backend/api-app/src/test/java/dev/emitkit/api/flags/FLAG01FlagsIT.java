@@ -145,7 +145,7 @@ class FLAG01FlagsIT {
     mvc.perform(get(ORG, orgA.getId()).with(signedInAs(caller)))
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.code").value("NOT_FOUND"))
-        .andExpect(jsonPath("$.detail").value("Not found."));
+        .andExpect(jsonPath("$.detail").value("organization not found"));
   }
 
   @Test
@@ -189,7 +189,23 @@ class FLAG01FlagsIT {
 
     mvc.perform(get(PROJECT, "01NOPE").with(signedInAs(caller)))
         .andExpect(status().isNotFound())
-        .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+        .andExpect(jsonPath("$.code").value("NOT_FOUND"))
+        .andExpect(jsonPath("$.detail").value("project not found"));
+  }
+
+  /** A caller cannot tell a foreign project behind a flag from a project that does not exist. */
+  @Test
+  void flagOffAndMissingProject_identicalBodies() throws Exception {
+    flags.allowOrgs(ANALYTICS, orgB.getId());
+
+    mvc.perform(get(PROJECT, projectInA.getId()).with(signedInAs(caller)))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("NOT_FOUND"))
+        .andExpect(jsonPath("$.detail").value("project not found"));
+    mvc.perform(get(PROJECT, "01NOPE").with(signedInAs(caller)))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("NOT_FOUND"))
+        .andExpect(jsonPath("$.detail").value("project not found"));
   }
 
   @Test
