@@ -36,6 +36,9 @@ public record TemplateOverrides(List<TemplateOverride> entries) {
   /** Rule id of the finding raised for an override whose contract is outdated. */
   public static final String OUTDATED_RULE = "template-contract-outdated";
 
+  /** Longer paths are never override paths; it also keeps the regex from overflowing the stack. */
+  static final int MAX_PATH_LENGTH = 512;
+
   private static final Pattern OVERRIDE_PATH =
       Pattern.compile(
           "^\\.emitkit/templates/([a-z0-9][a-z0-9-]*)/"
@@ -64,18 +67,19 @@ public record TemplateOverrides(List<TemplateOverride> entries) {
     var entries = new ArrayList<TemplateOverride>();
     for (Map.Entry<String, String> file : contentByRepoPath.entrySet()) {
       String path = file.getKey();
-      Matcher m = OVERRIDE_PATH.matcher(path);
-      if (!m.matches()) {
-        throw new IllegalArgumentException("unsupported template override path: \"" + path + "\"");
+      Matcher m = path.length() > MAX_PATH_LENGTH ? null : OVERRIDE_PATH.matcher(path);
+      if (m == null || !m.matches()) {
+        String shown = m == null ? path.substring(0, 100) + "…" : path;
+        throw new IllegalArgumentException("unsupported template override path: \"" + shown + "\"");
       }
       String source = Objects.requireNonNull(file.getValue(), "content of " + path);
       Integer contractVersion = null;
       Integer contractLine = null;
       String[] lines = source.split("\r?\n", -1);
-      for (int i = 0; i < lines.length && contractVersion == null; i++) {
+      for (int i = 0; i < lines.length && contractLine == null; i++) {
         Matcher marker = CONTRACT_MARKER.matcher(lines[i]);
         if (marker.find()) {
-          contractVersion = parseContractVersion(path, marker.group(1));
+          contractVersion = parseContractVersion(marker.group(1));
           contractLine = i + 1;
         }
       }
@@ -92,7 +96,8 @@ public record TemplateOverrides(List<TemplateOverride> entries) {
    * @param repoPath a repository-relative path
    */
   public static boolean isOverridePath(String repoPath) {
-    return OVERRIDE_PATH.matcher(Objects.requireNonNull(repoPath, "repoPath")).matches();
+    Objects.requireNonNull(repoPath, "repoPath");
+    return repoPath.length() <= MAX_PATH_LENGTH && OVERRIDE_PATH.matcher(repoPath).matches();
   }
 
   /** The source of the override for {@code generator} and {@code template}, if there is one. */
@@ -104,8 +109,8 @@ public record TemplateOverrides(List<TemplateOverride> entries) {
   }
 
   /**
-   * One warning for each override of {@code generator} whose declared contract is missing or lower
-   * than {@code currentContractVersion}.
+   * One warning for each override of {@code generator} whose declared contract is missing, invalid
+   * or lower than {@code currentContractVersion}.
    */
   public List<LintIssue> contractFindings(String generator, int currentContractVersion) {
     return entries.stream()
@@ -115,19 +120,21 @@ public record TemplateOverrides(List<TemplateOverride> entries) {
         .toList();
   }
 
-  private static int parseContractVersion(String path, String digits) {
+  /** The number, or null when it does not fit an int. */
+  private static @Nullable Integer parseContractVersion(String digits) {
     try {
       return Integer.parseInt(digits);
     } catch (NumberFormatException e) {
-      throw new IllegalArgumentException(
-          "template " + path + " declares an invalid emitkit-contract version: " + digits, e);
+      return null;
     }
   }
 
   private static LintIssue outdatedFinding(TemplateOverride e, int currentContractVersion) {
     String message =
         e.contractVersion() == null
-            ? "template declares no emitkit-contract version; generator "
+            ? "template declares "
+                + (e.contractLine() == null ? "no" : "an invalid")
+                + " emitkit-contract version; generator "
                 + e.generator()
                 + " is at contract "
                 + currentContractVersion
@@ -149,8 +156,10 @@ public record TemplateOverrides(List<TemplateOverride> entries) {
    * @param path the repository path, e.g. {@code
    *     .emitkit/templates/typescript-sdk/client.ts.mustache}
    * @param source the full file content
-   * @param contractVersion N from {@code {{! emitkit-contract: N }}}, or null if absent
-   * @param contractLine the 1-based line of that comment, or null if absent
+   * @param contractVersion N from {@code {{! emitkit-contract: N }}}, or null if absent or too
+   *     large for an int
+   * @param contractLine the 1-based line of that comment, or null if absent (set even when N is
+   *     unparseable)
    */
   public record TemplateOverride(
       String generator,

@@ -156,13 +156,47 @@ class TemplateOverridesTest {
   }
 
   @Test
-  void overflowingContractVersion_failsNamingThePath() {
-    String path = ".emitkit/templates/typescript-sdk/client.ts.mustache";
-    assertThatThrownBy(() ->
-            TemplateOverrides.fromRepoFiles(Map.of(path, "{{! emitkit-contract: 99999999999 }}\n")))
+  void overflowingContractVersion_isInvalidWarningNotException() {
+    var o =
+        TemplateOverrides.fromRepoFiles(
+            Map.of(
+                ".emitkit/templates/typescript-sdk/client.ts.mustache",
+                "x\n{{! emitkit-contract: 99999999999 }}\n"));
+    assertThat(o.entries())
+        .singleElement()
+        .satisfies(e -> {
+          assertThat(e.contractVersion()).isNull();
+          assertThat(e.contractLine()).isEqualTo(2);
+        });
+    assertThat(o.contractFindings("typescript-sdk", 3))
+        .singleElement()
+        .satisfies(f -> {
+          assertThat(f.line()).isEqualTo(2);
+          assertThat(f.message())
+              .isEqualTo(
+                  "template declares an invalid emitkit-contract version; generator typescript-sdk is at contract 3");
+        });
+  }
+
+  @Test
+  void overlongPath_isNotAnOverridePathAndFromRepoFilesNamesItBriefly() {
+    String path = ".emitkit/templates/docs/" + "a/".repeat(3000) + "x.mustache";
+    assertThat(TemplateOverrides.isOverridePath(path)).isFalse();
+    assertThatThrownBy(() -> TemplateOverrides.fromRepoFiles(Map.of(path, "x")))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining(path)
-        .hasMessageContaining("99999999999");
+        .hasMessageContaining(path.substring(0, 100) + "…")
+        .satisfies(e -> assertThat(e.getMessage().length()).isLessThan(200));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        ".emitkit/templates/docs/../x.mustache",
+        ".emitkit/templates/docs/./x.mustache",
+        ".emitkit/templates/../../etc/x.mustache"
+      })
+  void traversalPaths_areNotOverridePaths(String path) {
+    assertThat(TemplateOverrides.isOverridePath(path)).isFalse();
   }
 
   @Test
