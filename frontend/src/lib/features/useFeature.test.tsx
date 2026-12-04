@@ -37,6 +37,22 @@ describe("useFeatureStatus", () => {
     expect(screen.getByTestId("global").textContent).toBe("off");
   });
 
+  it("global: off when /me fails", async () => {
+    server.use(
+      http.get(
+        "/api/v1/me",
+        () =>
+          HttpResponse.json(
+            { type: "about:blank", title: "Server error", status: 500, code: "INTERNAL" },
+            { status: 500 },
+          ),
+      ),
+    );
+    renderWithProviders(<Probe flag="ANALYTICS" />);
+
+    await waitFor(() => expect(screen.getByTestId("global").textContent).toBe("off"));
+  });
+
   it("orgScoped: reads GET /me?orgId= and ignores the global list", async () => {
     server.use(
       http.get("/api/v1/me", ({ request }) => {

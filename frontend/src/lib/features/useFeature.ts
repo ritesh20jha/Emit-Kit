@@ -12,7 +12,8 @@ export function useFeatureStatus(flag: FeatureFlag, orgId?: string): FeatureStat
   const scoped = useQuery({ ...featuresQueryOptions(orgId ?? ""), enabled: orgId !== undefined });
   const q = orgId === undefined ? global : scoped;
   if (q.isPending) return "pending";
-  if (q.isError) return "off";
+  // A failed background refetch keeps the cached list. "off" is only for a failure with no data.
+  if (q.isError && q.data === undefined) return "off";
   const list = orgId === undefined ? global.data?.features : scoped.data;
   return list?.includes(flag) ? "on" : "off";
 }

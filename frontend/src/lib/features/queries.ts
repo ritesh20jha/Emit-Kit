@@ -9,6 +9,8 @@ import type { FeatureFlag } from "./flags";
 export const featuresQueryOptions = (orgId: string) =>
   queryOptions({
     queryKey: qk.features(orgId),
+    // Matches the server's 30 s flag cache: refetching sooner would return the same list.
+    staleTime: 30_000,
     queryFn: async (): Promise<FeatureFlag[]> => {
       const { data, error, response } = await api.GET("/me", { params: { query: { orgId } } });
       if (!response.ok) throw toAppError(response, error);
