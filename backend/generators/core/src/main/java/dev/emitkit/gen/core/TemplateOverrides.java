@@ -75,7 +75,7 @@ public record TemplateOverrides(List<TemplateOverride> entries) {
       for (int i = 0; i < lines.length && contractVersion == null; i++) {
         Matcher marker = CONTRACT_MARKER.matcher(lines[i]);
         if (marker.find()) {
-          contractVersion = Integer.valueOf(marker.group(1));
+          contractVersion = parseContractVersion(path, marker.group(1));
           contractLine = i + 1;
         }
       }
@@ -113,6 +113,15 @@ public record TemplateOverrides(List<TemplateOverride> entries) {
         .filter(e -> e.contractVersion() == null || e.contractVersion() < currentContractVersion)
         .map(e -> outdatedFinding(e, currentContractVersion))
         .toList();
+  }
+
+  private static int parseContractVersion(String path, String digits) {
+    try {
+      return Integer.parseInt(digits);
+    } catch (NumberFormatException e) {
+      throw new IllegalArgumentException(
+          "template " + path + " declares an invalid emitkit-contract version: " + digits, e);
+    }
   }
 
   private static LintIssue outdatedFinding(TemplateOverride e, int currentContractVersion) {

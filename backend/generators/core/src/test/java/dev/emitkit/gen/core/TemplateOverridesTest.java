@@ -149,11 +149,20 @@ class TemplateOverridesTest {
         .satisfies(f -> {
           assertThat(f.severity()).isEqualTo(Severity.WARNING);
           assertThat(f.message())
-              .contains("declares no emitkit-contract version")
               .isEqualTo(
                   "template declares no emitkit-contract version; generator typescript-sdk is at contract 3");
           assertThat(f.line()).isNull();
         });
+  }
+
+  @Test
+  void overflowingContractVersion_failsNamingThePath() {
+    String path = ".emitkit/templates/typescript-sdk/client.ts.mustache";
+    assertThatThrownBy(() ->
+            TemplateOverrides.fromRepoFiles(Map.of(path, "{{! emitkit-contract: 99999999999 }}\n")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining(path)
+        .hasMessageContaining("99999999999");
   }
 
   @Test
