@@ -10,6 +10,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   BREAKING_BLOCKED: "This change breaks the API and was blocked. Approve it or change the spec.",
   GENERATOR_ERROR: "A code generator failed. Try again, or check the run logs.",
   CHECK_FAILED: "The generated code failed its syntax check.",
+  TEMPLATE_LIMIT: "A template took too long to render or produced too much output.",
   SANDBOX_TIMEOUT: "The build sandbox took too long and was stopped.",
   STORAGE_ERROR: "We could not save or read stored files. Try again shortly.",
   VCS_CONFLICT: "The repository changed while we were working. Try again.",
