@@ -19,6 +19,13 @@ public class SpecSnapshot extends BaseEntity {
   @Column(name = "project_id", nullable = false, length = 26)
   private String projectId;
 
+  /**
+   * The spec source the run generated from. The V11 fill trigger sets it when an insert leaves it
+   * null, so it is read back from the database rather than from the entity after {@code persist}.
+   */
+  @Column(name = "spec_source_id", length = 26, updatable = false)
+  private String specSourceId;
+
   @Column(name = "content_hash", nullable = false, length = 64)
   private String contentHash;
 
@@ -71,6 +78,14 @@ public class SpecSnapshot extends BaseEntity {
   public void replaceParsedFields(String apiModel, String infoVersion) {
     this.apiModel = apiModel;
     this.infoVersion = infoVersion;
+  }
+
+  public String getSpecSourceId() {
+    return specSourceId;
+  }
+
+  public void setSpecSourceId(String specSourceId) {
+    this.specSourceId = specSourceId;
   }
 
   public String getProjectId() {

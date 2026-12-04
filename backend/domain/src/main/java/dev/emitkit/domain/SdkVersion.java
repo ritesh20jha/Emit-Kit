@@ -19,6 +19,13 @@ public class SdkVersion extends BaseEntity {
   @Column(name = "project_id", nullable = false, updatable = false, length = 26)
   private String projectId;
 
+  /**
+   * The spec source the run generated from. The V11 fill trigger sets it when an insert leaves it
+   * null, so it is read back from the database rather than from the entity after {@code persist}.
+   */
+  @Column(name = "spec_source_id", length = 26, updatable = false)
+  private String specSourceId;
+
   @Column(name = "version", nullable = false, updatable = false, length = 64)
   private String version;
 
@@ -59,6 +66,14 @@ public class SdkVersion extends BaseEntity {
     this.changeType = changeType;
     this.changelog = changelog;
     this.createdAt = (createdAt != null ? createdAt : Instant.now()).truncatedTo(ChronoUnit.MICROS);
+  }
+
+  public String getSpecSourceId() {
+    return specSourceId;
+  }
+
+  public void setSpecSourceId(String specSourceId) {
+    this.specSourceId = specSourceId;
   }
 
   public String getProjectId() {
