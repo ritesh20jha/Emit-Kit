@@ -11,6 +11,7 @@ dependencies {
     // Repository interfaces and entity annotations are public API, so consumers need JPA at compile time.
     api(libs.spring.boot.starter.data.jpa)
     implementation(libs.spring.boot.starter.flyway)
+    implementation(libs.jspecify)
     runtimeOnly(libs.flyway.database.postgresql)
     runtimeOnly(libs.postgresql)
     testImplementation(libs.spring.boot.starter.data.jpa.test)
