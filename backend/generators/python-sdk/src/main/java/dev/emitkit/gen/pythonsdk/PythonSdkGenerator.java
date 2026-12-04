@@ -28,6 +28,11 @@ public final class PythonSdkGenerator implements Generator {
   }
 
   @Override
+  public String templateName() {
+    return "python-sdk";
+  }
+
+  @Override
   public List<GeneratedFile> generate(ApiModel model, GeneratorContext ctx) {
     PyTypeRenderer types = new PyTypeRenderer(model);
     PyClientView view = PyClientView.of(model, ctx, types.exportedNames());
