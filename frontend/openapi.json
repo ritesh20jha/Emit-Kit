@@ -346,6 +346,32 @@
         ],
         "type": "string"
       },
+      "FeatureFlag": {
+        "enum": [
+          "MULTI_SPEC",
+          "SPEC_URL",
+          "API_TOKENS",
+          "INVITES",
+          "AUDIT_LOG",
+          "NOTIFICATIONS",
+          "IN_APP_FEED",
+          "SCHEDULES",
+          "PR_PREVIEWS",
+          "SDK_GO",
+          "SDK_CSHARP",
+          "SDK_KOTLIN",
+          "OUTPUT_POSTMAN",
+          "OUTPUT_MOCK",
+          "OUTPUT_REACT_QUERY",
+          "OUTPUT_DOCS_SITE",
+          "SDK_TESTS",
+          "TEMPLATE_OVERRIDES",
+          "DIRECT_PUBLISH",
+          "ANALYTICS",
+          "OPS_HEALTH"
+        ],
+        "type": "string"
+      },
       "FileStatus": {
         "enum": [
           "ADDED",
@@ -524,6 +550,12 @@
           "avatarUrl": {
             "type": "string"
           },
+          "features": {
+            "items": {
+              "$ref": "#/components/schemas/FeatureFlag"
+            },
+            "type": "array"
+          },
           "id": {
             "type": "string"
           },
@@ -545,6 +577,7 @@
         },
         "required": [
           "avatarUrl",
+          "features",
           "id",
           "login",
           "name",
@@ -1544,6 +1577,16 @@
     "/me": {
       "get": {
         "operationId": "me",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "orgId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {

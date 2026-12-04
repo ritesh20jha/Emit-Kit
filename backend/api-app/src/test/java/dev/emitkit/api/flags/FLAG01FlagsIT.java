@@ -1,8 +1,11 @@
 package dev.emitkit.api.flags;
 
 import static dev.emitkit.common.flags.FeatureFlag.ANALYTICS;
+import static dev.emitkit.common.flags.FeatureFlag.AUDIT_LOG;
 import static dev.emitkit.common.flags.FeatureFlag.OPS_HEALTH;
 import static dev.emitkit.domain.Role.VIEWER;
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.empty;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -73,6 +76,7 @@ class FLAG01FlagsIT {
   private static final String PROJECT = "/api/v1/test/flags/projects/{id}";
   private static final String RUN = "/api/v1/test/flags/runs/{runId}";
   private static final String GLOBAL = "/api/v1/test/flags/global";
+  private static final String ME = "/api/v1/me";
 
   @Autowired private MockMvc mvc;
   @Autowired private FlagSwitch flags;
@@ -195,6 +199,43 @@ class FLAG01FlagsIT {
 
     flags.set(OPS_HEALTH, true);
     mvc.perform(get(GLOBAL).with(signedInAs(caller))).andExpect(status().isOk());
+  }
+
+  @Test
+  void me_withoutOrgId_returnsGlobalFlagsOnly() throws Exception {
+    flags.set(ANALYTICS, true);
+    flags.allowOrgs(AUDIT_LOG, orgA.getId());
+
+    mvc.perform(get(ME).with(signedInAs(caller)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.features", contains("ANALYTICS")));
+  }
+
+  @Test
+  void me_withMemberOrgId_includesAllowlisted() throws Exception {
+    flags.set(ANALYTICS, true);
+    flags.allowOrgs(AUDIT_LOG, orgA.getId());
+
+    mvc.perform(get(ME).param("orgId", orgA.getId()).with(signedInAs(caller)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.features", contains("AUDIT_LOG", "ANALYTICS")));
+  }
+
+  @Test
+  void me_withNonMemberOrgId_returnsGlobalOnly() throws Exception {
+    flags.set(ANALYTICS, true);
+    flags.allowOrgs(AUDIT_LOG, orgC.getId());
+
+    mvc.perform(get(ME).param("orgId", orgC.getId()).with(signedInAs(caller)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.features", contains("ANALYTICS")));
+  }
+
+  @Test
+  void me_allFlagsOff_featuresIsEmptyArray() throws Exception {
+    mvc.perform(get(ME).with(signedInAs(caller)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.features", empty()));
   }
 
   private static RequestPostProcessor signedInAs(User user) {
