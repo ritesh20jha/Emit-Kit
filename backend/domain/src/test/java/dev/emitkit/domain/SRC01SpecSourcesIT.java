@@ -51,7 +51,8 @@ class SRC01SpecSourcesIT extends PostgresIT {
     sources.saveAndFlush(billingSource(project.getId()));
 
     assertThatThrownBy(() -> sources.saveAndFlush(billingSource(project.getId())))
-        .isInstanceOf(DataIntegrityViolationException.class);
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining("spec_sources_project_slug_key");
   }
 
   @Test
@@ -67,7 +68,8 @@ class SRC01SpecSourcesIT extends PostgresIT {
             "https://x.test/a.yaml");
 
     assertThatThrownBy(() -> sources.saveAndFlush(source))
-        .isInstanceOf(DataIntegrityViolationException.class);
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining("spec_sources_kind_fields_check");
   }
 
   @Test
@@ -76,7 +78,8 @@ class SRC01SpecSourcesIT extends PostgresIT {
     source.setUrlAuthHeaderEnc("vault:v1:x");
 
     assertThatThrownBy(() -> sources.saveAndFlush(source))
-        .isInstanceOf(DataIntegrityViolationException.class);
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining("spec_sources_kind_fields_check");
   }
 
   @Test
@@ -91,7 +94,8 @@ class SRC01SpecSourcesIT extends PostgresIT {
             "Billing",
             SpecSourceKind.REPO_FILE,
             "specs/billing.yaml",
-            null));
+            null),
+        "spec_sources_slug_check");
     assertRejected(
         new SpecSource(
             null,
@@ -100,7 +104,8 @@ class SRC01SpecSourcesIT extends PostgresIT {
             "-billing",
             SpecSourceKind.REPO_FILE,
             "specs/billing.yaml",
-            null));
+            null),
+        "spec_sources_slug_check");
   }
 
   @Test
@@ -113,7 +118,7 @@ class SRC01SpecSourcesIT extends PostgresIT {
     assertThat(fromTrigger.getKind()).isEqualTo(SpecSourceKind.REPO_FILE);
     assertThat(fromTrigger.getName()).isEqualTo("Default");
     assertThat(fromTrigger.isDefault()).isTrue();
-    assertThat(fromTrigger.getId()).matches("^[0-9A-Z]{26}$");
+    assertThat(fromTrigger.getId()).matches("^[0-7][0-9A-HJKMNP-TV-Z]{25}$");
   }
 
   @Test
@@ -206,7 +211,8 @@ class SRC01SpecSourcesIT extends PostgresIT {
 
     assertThatThrownBy(
             () -> snapshots.saveAndFlush(snapshot(project.getId(), "hash-1", billing.getId())))
-        .isInstanceOf(DataIntegrityViolationException.class);
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining("spec_snapshots_source_content_hash_key");
   }
 
   @Test
@@ -218,7 +224,8 @@ class SRC01SpecSourcesIT extends PostgresIT {
     versions.saveAndFlush(version(billingRun, billing.getId(), "1.0.0"));
 
     assertThatThrownBy(() -> versions.saveAndFlush(version(defaultRun, null, "1.0.0")))
-        .isInstanceOf(DataIntegrityViolationException.class);
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining("sdk_versions_source_version_key");
   }
 
   @Test
@@ -319,14 +326,16 @@ class SRC01SpecSourcesIT extends PostgresIT {
   }
 
   /**
-   * Saves a source that must be rejected. The insert runs after a savepoint, which is rolled back
-   * afterwards, and the persistence context is cleared so the failed entity is not flushed again.
+   * Saves a source that must be rejected by the named constraint. The insert runs after a
+   * savepoint, which is rolled back afterwards, and the persistence context is cleared so the
+   * failed entity is not flushed again.
    */
-  private void assertRejected(SpecSource source) {
+  private void assertRejected(SpecSource source, String constraint) {
     jdbc.execute("SAVEPOINT rejected_source");
     try {
       assertThatThrownBy(() -> sources.saveAndFlush(source))
-          .isInstanceOf(DataIntegrityViolationException.class);
+          .isInstanceOf(DataIntegrityViolationException.class)
+          .hasMessageContaining(constraint);
     } finally {
       jdbc.execute("ROLLBACK TO SAVEPOINT rejected_source");
       em.clear();

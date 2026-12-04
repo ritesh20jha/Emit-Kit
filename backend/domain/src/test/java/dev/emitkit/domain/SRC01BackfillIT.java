@@ -47,11 +47,7 @@ class SRC01BackfillIT {
   @Test
   void backfill_createsDefaultSourceAndLinksHistory() throws SQLException {
     createDatabase();
-    Flyway.configure()
-        .dataSource(dbUrl(), PostgresIT.POSTGRES.getUsername(), PostgresIT.POSTGRES.getPassword())
-        .target(MigrationVersion.fromVersion("8"))
-        .load()
-        .migrate();
+    migrate(MigrationVersion.fromVersion("8"));
 
     JdbcTemplate jdbc = new JdbcTemplate(dataSource());
     String userId = Ids.newUlid();
@@ -90,10 +86,7 @@ class SRC01BackfillIT {
     jdbc.update(VERSION_SQL, Ids.newUlid(), p1, run1);
     jdbc.update(VERSION_SQL, Ids.newUlid(), p2, run3);
 
-    Flyway.configure()
-        .dataSource(dbUrl(), PostgresIT.POSTGRES.getUsername(), PostgresIT.POSTGRES.getPassword())
-        .load()
-        .migrate();
+    migrate(MigrationVersion.LATEST);
 
     // One default source per project, including the soft-deleted one and the project with no
     // history.
@@ -113,10 +106,13 @@ class SRC01BackfillIT {
     assertThat(
             count(
                 jdbc,
-                "SELECT count(*) FROM spec_sources WHERE id = upper(substr(md5(project_id"
-                    + " || ':default'), 1, 26))"))
+                "SELECT count(*) FROM spec_sources WHERE id = '0' || upper(substr(md5(project_id"
+                    + " || ':default'), 1, 25))"))
         .isEqualTo(3);
-    assertThat(count(jdbc, "SELECT count(*) FROM spec_sources WHERE id ~ '^[0-9A-Z]{26}$'"))
+    assertThat(
+            count(
+                jdbc,
+                "SELECT count(*) FROM spec_sources WHERE id ~ '^[0-7][0-9A-HJKMNP-TV-Z]{25}$'"))
         .isEqualTo(3);
     assertThat(specPathOf(jdbc, p1)).isEqualTo("openapi.yaml");
     assertThat(specPathOf(jdbc, p2)).isEqualTo("specs/api.json");
@@ -169,16 +165,25 @@ class SRC01BackfillIT {
   static void dropDatabase() throws SQLException {
     try (Connection connection = adminConnection();
         Statement statement = connection.createStatement()) {
-      statement.execute("DROP DATABASE IF EXISTS " + DB);
+      statement.execute("DROP DATABASE IF EXISTS " + DB + " WITH (FORCE)");
     }
   }
 
   private static void createDatabase() throws SQLException {
     try (Connection connection = adminConnection();
         Statement statement = connection.createStatement()) {
-      statement.execute("DROP DATABASE IF EXISTS " + DB);
+      statement.execute("DROP DATABASE IF EXISTS " + DB + " WITH (FORCE)");
       statement.execute("CREATE DATABASE " + DB);
     }
+  }
+
+  /** Migrates the backfill database to {@code target}; {@code LATEST} runs every migration. */
+  private static void migrate(MigrationVersion target) {
+    Flyway.configure()
+        .dataSource(dbUrl(), PostgresIT.POSTGRES.getUsername(), PostgresIT.POSTGRES.getPassword())
+        .target(target)
+        .load()
+        .migrate();
   }
 
   private static Connection adminConnection() throws SQLException {

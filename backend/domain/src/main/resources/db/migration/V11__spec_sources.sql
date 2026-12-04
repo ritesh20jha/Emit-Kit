@@ -29,13 +29,14 @@ ALTER TABLE projects ALTER COLUMN spec_path DROP NOT NULL;
 
 -- Every new project gets its default source, so v1 code paths need not create it. A project written
 -- without a spec path (SRC-10 code) creates its default source itself.
+-- Default source id: '0' + 25 md5 hex chars; the leading 0 keeps it in ULID range (plan: Id rule).
 CREATE FUNCTION emitkit_create_default_spec_source() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.spec_path IS NULL THEN
         RETURN NULL;
     END IF;
     INSERT INTO spec_sources (id, project_id, name, slug, kind, spec_path, created_at)
-    VALUES (upper(substr(md5(NEW.id || ':default'), 1, 26)), NEW.id, 'Default', 'default',
+    VALUES ('0' || upper(substr(md5(NEW.id || ':default'), 1, 25)), NEW.id, 'Default', 'default',
             'REPO_FILE', NEW.spec_path, NEW.created_at)
     ON CONFLICT (project_id, slug) DO NOTHING;
     RETURN NULL;
@@ -46,7 +47,7 @@ CREATE TRIGGER projects_default_spec_source AFTER INSERT ON projects
 
 -- Backfill: one default source per project. Soft-deleted projects are included, since their runs stay.
 INSERT INTO spec_sources (id, project_id, name, slug, kind, spec_path, created_at)
-SELECT upper(substr(md5(p.id || ':default'), 1, 26)), p.id, 'Default', 'default', 'REPO_FILE',
+SELECT '0' || upper(substr(md5(p.id || ':default'), 1, 25)), p.id, 'Default', 'default', 'REPO_FILE',
        p.spec_path, p.created_at
 FROM projects p
 ON CONFLICT (project_id, slug) DO NOTHING;
