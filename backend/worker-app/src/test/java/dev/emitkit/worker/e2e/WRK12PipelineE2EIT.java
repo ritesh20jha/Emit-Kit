@@ -13,6 +13,8 @@ import dev.emitkit.domain.BreakingGate;
 import dev.emitkit.domain.Decision;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunRepository;
+import dev.emitkit.domain.GenerationRunStep;
+import dev.emitkit.domain.GenerationRunStepRepository;
 import dev.emitkit.domain.OAuthAccount;
 import dev.emitkit.domain.OAuthAccountRepository;
 import dev.emitkit.domain.Organization;
@@ -31,6 +33,8 @@ import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
 import dev.emitkit.domain.SdkVersion;
 import dev.emitkit.domain.SdkVersionRepository;
+import dev.emitkit.domain.StepName;
+import dev.emitkit.domain.StepRunStatus;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
 import dev.emitkit.domain.VersionStrategy;
@@ -134,6 +138,7 @@ class WRK12PipelineE2EIT {
   @Autowired private ProjectRepository projects;
   @Autowired private ProjectConfigRepository configs;
   @Autowired private GenerationRunRepository runs;
+  @Autowired private GenerationRunStepRepository stepRows;
   @Autowired private RunArtifactRepository artifacts;
   @Autowired private RunApprovalRepository approvals;
   @Autowired private SdkVersionRepository sdkVersions;
@@ -234,6 +239,7 @@ class WRK12PipelineE2EIT {
         .as("run failed: %s %s", run.getFailureCode(), run.getFailureMessage())
         .isEqualTo(RunStatus.SUCCESS);
     assertThat(GITHUB.unhandled()).as("requests the GitHub mock could not serve").isEmpty();
+    assertStepRowsRecorded(run.getId());
 
     assertThat(GITHUB.pulls(repo)).hasSize(1);
     GitHubMock.Pull pull = GITHUB.pulls(repo).get(0);
@@ -336,6 +342,32 @@ class WRK12PipelineE2EIT {
     assertThat(GITHUB.pulls(repo)).hasSize(1);
     assertThat(run.getPrNumber()).isEqualTo(1);
     assertThat(GITHUB.unhandled()).as("requests the GitHub mock could not serve").isEmpty();
+  }
+
+  /**
+   * Every step of a successful run has a finished SUCCESS row. The run can read as terminal before
+   * FINALIZE's own row is written, since FINALIZE sets SUCCESS inside its step, so this waits.
+   */
+  void assertStepRowsRecorded(String runId) {
+    List<GenerationRunStep> rows =
+        await()
+            .atMost(Duration.ofSeconds(30))
+            .pollInterval(Duration.ofMillis(200))
+            .until(
+                () -> stepRows.findByKeyRunId(runId),
+                found ->
+                    found.size() == StepName.values().length
+                        && found.stream().allMatch(row -> row.getFinishedAt() != null));
+    assertThat(rows)
+        .hasSize(StepName.values().length)
+        .allSatisfy(row -> {
+          assertThat(row.getStatus()).isEqualTo(StepRunStatus.SUCCESS);
+          assertThat(row.getFinishedAt()).isNotNull();
+          assertThat(row.getFinishedAt()).isAfterOrEqualTo(row.getStartedAt());
+        });
+    assertThat(rows)
+        .extracting(row -> row.getKey().getStep())
+        .containsExactlyInAnyOrder(StepName.values());
   }
 
   /** Seeds one project, enqueues a run for it, and waits for the run to end. */
