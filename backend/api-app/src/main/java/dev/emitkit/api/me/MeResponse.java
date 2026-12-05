@@ -21,4 +21,5 @@ public record MeResponse(
         @Nullable String name,
     @Schema(requiredMode = REQUIRED) String avatarUrl,
     @Schema(requiredMode = REQUIRED) List<OrgMembership> orgs,
-    @Schema(requiredMode = REQUIRED) List<FeatureFlag> features) {}
+    @Schema(requiredMode = REQUIRED) List<FeatureFlag> features,
+    @Schema(requiredMode = REQUIRED) boolean isPlatformAdmin) {}

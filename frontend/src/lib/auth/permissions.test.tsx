@@ -31,6 +31,7 @@ function meWithRole(role: Role, orgId = "org1"): Me {
     avatarUrl: "https://example.test/avatar.png",
     orgs: [{ orgId, name: "Acme", slug: "acme", isPersonal: false, role }],
     features: [],
+    isPlatformAdmin: false,
   };
 }
 
