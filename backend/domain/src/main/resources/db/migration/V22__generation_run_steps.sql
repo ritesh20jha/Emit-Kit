@@ -1,6 +1,9 @@
 -- Per-step timings of generation runs. An addition to v1 §4 (v2 §8). One row per run and step,
--- holding the latest attempt: a retried step overwrites its row. Steps that a run never reaches
--- are written as SKIPPED with started_at = finished_at. Conventions as in V3__runs.sql.
+-- holding the latest attempt: a retried step overwrites its row. A step the run passed without
+-- running, because its output was already saved, is written as SKIPPED with started_at =
+-- finished_at; steps a run never reaches have no row. A row can stay RUNNING after its run has
+-- ended (parked then rejected or cancelled, retries exhausted, internal error, crash), so check
+-- the run's status before reading RUNNING as in progress. Conventions as in V3__runs.sql.
 
 CREATE TABLE generation_run_steps (
     run_id       varchar(26)  NOT NULL REFERENCES generation_runs (id),

@@ -12,7 +12,10 @@ import org.springframework.transaction.annotation.Transactional;
 public interface GenerationRunStepRepository
     extends JpaRepository<GenerationRunStep, GenerationRunStepKey> {
 
-  /** The step rows of a run. Served by the primary key. */
+  /**
+   * The step rows of a run. Served by the primary key. A row can stay {@code RUNNING} after its run
+   * has ended, so check the run's status before reading {@code RUNNING} as in progress.
+   */
   List<GenerationRunStep> findByKeyRunId(String runId);
 
   /**
@@ -46,8 +49,9 @@ public interface GenerationRunStepRepository
       @Param("at") Instant at);
 
   /**
-   * Records a step the run never reached as {@code SKIPPED}, with start and finish both at {@code
-   * at}. Does nothing when a row already exists. Returns the count written.
+   * Records a step the run passed without running, because its output was already saved, as {@code
+   * SKIPPED} with start and finish both at {@code at}. Does nothing when a row already exists.
+   * Returns the count written.
    */
   @Transactional
   @Modifying
