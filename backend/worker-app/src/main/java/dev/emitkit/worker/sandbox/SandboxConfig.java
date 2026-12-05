@@ -5,6 +5,7 @@ import com.github.dockerjava.core.DefaultDockerClientConfig;
 import com.github.dockerjava.core.DockerClientImpl;
 import com.github.dockerjava.httpclient5.ApacheDockerHttpClient;
 import java.time.Duration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -12,7 +13,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 
 /** Wires the sandbox Docker client, the runner, the startup check and the sweeper. */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(SandboxProperties.class)
+@EnableConfigurationProperties({SandboxProperties.class, PublishSandboxProperties.class})
 @EnableScheduling
 class SandboxConfig {
 
@@ -24,6 +25,14 @@ class SandboxConfig {
   @Bean
   SandboxRunner sandboxRunner(DockerClient dockerClient, SandboxProperties properties) {
     return new DockerSandboxRunner(dockerClient, properties);
+  }
+
+  /** Exists only when the publish stack is deployed; a worker without it starts as before. */
+  @Bean
+  @ConditionalOnProperty(prefix = "emitkit.publish.sandbox", name = "enabled", havingValue = "true")
+  PublishSandboxRunner publishSandboxRunner(
+      DockerClient dockerClient, SandboxProperties sandbox, PublishSandboxProperties publish) {
+    return new PublishSandboxRunner(dockerClient, sandbox, publish);
   }
 
   @Bean

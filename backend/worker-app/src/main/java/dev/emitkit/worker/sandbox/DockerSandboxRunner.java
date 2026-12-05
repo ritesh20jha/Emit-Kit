@@ -86,7 +86,7 @@ public class DockerSandboxRunner implements SandboxRunner {
       throw new IllegalArgumentException(
           "sandbox timeout must be under " + SandboxSweeper.MAX_RUN + ", got " + req.timeout());
     }
-    acquirePermit(token);
+    acquirePermit(permits, token);
     try {
       return execute(req, token);
     } finally {
@@ -94,7 +94,8 @@ public class DockerSandboxRunner implements SandboxRunner {
     }
   }
 
-  private void acquirePermit(CancellationToken token) {
+  /** Waits for a permit, failing fast if the run is cancelled while it waits. */
+  static void acquirePermit(Semaphore permits, CancellationToken token) {
     try {
       do {
         throwIfCancelled(token);
@@ -120,7 +121,7 @@ public class DockerSandboxRunner implements SandboxRunner {
         copy.withRemotePath(IO).withTarInputStream(in).exec();
       }
       docker.startContainerCmd(containerId).exec();
-      if (awaitExit(containerId, timeout, token)) {
+      if (awaitExit(docker, containerId, timeout, token)) {
         return new SandboxResult(null, null, true);
       }
       throwIfCancelled(token);
@@ -150,7 +151,7 @@ public class DockerSandboxRunner implements SandboxRunner {
       boolean interrupted = Thread.interrupted();
       try {
         if (containerId != null) {
-          remove(containerId);
+          remove(docker, containerId);
         }
         deleteQuietly(archive);
       } finally {
@@ -161,22 +162,23 @@ public class DockerSandboxRunner implements SandboxRunner {
     }
   }
 
-  private static SandboxInfraException infra(Exception cause) {
+  static SandboxInfraException infra(Exception cause) {
     return new SandboxInfraException("sandbox run failed on the Docker daemon: " + cause, cause);
   }
 
   /** Waits for the container to stop. Returns true on timeout. Kills it on timeout or cancel. */
-  private boolean awaitExit(String containerId, Duration timeout, CancellationToken token) {
+  static boolean awaitExit(
+      DockerClient docker, String containerId, Duration timeout, CancellationToken token) {
     long deadline = System.nanoTime() + timeout.toNanos();
     try {
       while (Boolean.TRUE.equals(
           docker.inspectContainerCmd(containerId).exec().getState().getRunning())) {
         if (token.isCancelled()) {
-          kill(containerId);
+          kill(docker, containerId);
           throw new CancellationException("sandbox run cancelled");
         }
         if (System.nanoTime() >= deadline) {
-          kill(containerId);
+          kill(docker, containerId);
           return true;
         }
         Thread.sleep(POLL.toMillis());
@@ -184,13 +186,13 @@ public class DockerSandboxRunner implements SandboxRunner {
       return false;
     } catch (InterruptedException e) {
       // Kill while the flag is clear, then report the interrupt to the caller.
-      kill(containerId);
+      kill(docker, containerId);
       Thread.currentThread().interrupt();
       throw new CancellationException("interrupted while the sandbox container ran");
     }
   }
 
-  private void kill(String containerId) {
+  static void kill(DockerClient docker, String containerId) {
     try {
       docker.killContainerCmd(containerId).exec();
     } catch (RuntimeException e) {
@@ -200,6 +202,12 @@ public class DockerSandboxRunner implements SandboxRunner {
   }
 
   String create(String image, ContainerProfile profile) {
+    return createContainer(docker, properties.runtime(), image, profile);
+  }
+
+  /** Creates a stopped sandbox container under {@code runtime}. Stdin is opened only if asked. */
+  static String createContainer(
+      DockerClient docker, String runtime, String image, ContainerProfile profile) {
     CreateContainerCmd cmd =
         docker
             .createContainerCmd(image)
@@ -209,7 +217,7 @@ public class DockerSandboxRunner implements SandboxRunner {
             .withVolumes(new Volume(IO))
             .withHostConfig(
                 HostConfig.newHostConfig()
-                    .withRuntime(properties.runtime())
+                    .withRuntime(runtime)
                     .withNetworkMode(profile.networkMode())
                     .withReadonlyRootfs(true)
                     .withTmpFs(profile.tmpfs())
@@ -229,7 +237,7 @@ public class DockerSandboxRunner implements SandboxRunner {
   }
 
   /** Writes {@code in.tar} and an {@code out/} directory that the check user can write to. */
-  private static void writeInputArchive(Path inputTar, Path archive) throws IOException {
+  static void writeInputArchive(Path inputTar, Path archive) throws IOException {
     try (TarArchiveOutputStream tar = new TarArchiveOutputStream(Files.newOutputStream(archive))) {
       TarArchiveEntry input = new TarArchiveEntry("in.tar");
       input.setSize(Files.size(inputTar));
@@ -333,7 +341,7 @@ public class DockerSandboxRunner implements SandboxRunner {
     }
   }
 
-  private void remove(String containerId) {
+  static void remove(DockerClient docker, String containerId) {
     try {
       docker.removeContainerCmd(containerId).withForce(true).withRemoveVolumes(true).exec();
     } catch (RuntimeException e) {
@@ -341,13 +349,13 @@ public class DockerSandboxRunner implements SandboxRunner {
     }
   }
 
-  private static void throwIfCancelled(CancellationToken token) {
+  static void throwIfCancelled(CancellationToken token) {
     if (token.isCancelled()) {
       throw new CancellationException("sandbox run cancelled");
     }
   }
 
-  private static void deleteQuietly(Path file) {
+  static void deleteQuietly(Path file) {
     if (file == null) {
       return;
     }
