@@ -10,6 +10,9 @@ spring:
     hikari:
       # Hikari otherwise keeps the whole pool (10) open; connections above this close after 10 idle minutes.
       minimum-idle: 2
+  flyway:
+    # Reserved v2 migration versions may merge in any order (see the v2 README, Migration numbers).
+    out-of-order: true
   jpa:
     hibernate:
       ddl-auto: validate

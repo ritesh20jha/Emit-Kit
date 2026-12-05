@@ -18,7 +18,7 @@
 - Create: `backend/domain/src/main/java/dev/emitkit/domain/ApiToken.java`, `ApiTokenRepository.java`
 - Create: `backend/api-app/src/main/java/dev/emitkit/api/tokens/TokenScope.java`, `TokenGenerator.java`, `TokenService.java`, `TokensController.java`, `CreateTokenRequest.java`, `TokenResponse.java`, `CreateTokenResponse.java`
 - Test: `backend/domain/src/test/java/dev/emitkit/domain/TOK01ApiTokenSchemaIT.java` (extends `PostgresIT`), `backend/api-app/src/test/java/dev/emitkit/api/tokens/TokenGeneratorTest.java`, `backend/api-app/src/test/java/dev/emitkit/api/tokens/TOK01TokensIT.java` (same annotations, `RedisTestConfig`/`PostgresTestConfig` imports and nested `MockMvcBuilderCustomizer` as `orgs/MembersControllerIT`)
-- Modify: `backend/api-app/src/main/java/dev/emitkit/api/flags/FlagOrgResolver.java` (one `Map.entry("tid", "SELECT org_id FROM api_tokens WHERE id = ?")` line in `ORG_QUERIES`, so the flag check on `DELETE /api/v1/tokens/{tid}` finds the token's org). Task 4 regenerates `frontend/openapi.json` and `frontend/src/lib/api/generated/schema.d.ts`.
+- Modify: `backend/api-app/src/main/java/dev/emitkit/api/flags/FlagOrgResolver.java` (one `Map.entry("tid", new OrgQuery("SELECT org_id FROM api_tokens WHERE id = ?", "token not found"))` line in `ORG_QUERIES`, so the flag check on `DELETE /api/v1/tokens/{tid}` finds the token's org; the token service throws the same `"token not found"` detail, line 199). Task 4 regenerates `frontend/openapi.json` and `frontend/src/lib/api/generated/schema.d.ts`.
 
 ## Interfaces
 
@@ -203,7 +203,7 @@
     - `POST /api/v1/orgs/{orgId}/tokens`: `@ResponseStatus(CREATED)`. `Membership m = orgAccess.require(orgId, MEMBER_ROLE_EDIT)`, then `create(orgId, m.userId(), body)`.
     - `DELETE /api/v1/tokens/{tid}`: `@ResponseStatus(NO_CONTENT)`. Load the token by id (missing: 404), call `orgAccess.require(token.getOrgId(), MEMBER_ROLE_EDIT)` (non-member: 404 from `OrgAccessService`), then `tokens.revoke(token.getOrgId(), tid)`.
   - Do not put the plaintext in logs, exceptions, or `toString()`. `CreateTokenResponse` overrides `toString()` to omit `token`.
-  - Add the `tid` entry to `FlagOrgResolver.ORG_QUERIES`.
+  - Add `Map.entry("tid", new OrgQuery("SELECT org_id FROM api_tokens WHERE id = ?", "token not found"))` to `FlagOrgResolver.ORG_QUERIES`. The token service throws the same `"token not found"` detail (line 199).
 
 - [ ] **Step 4: Run it — expect PASS**
 

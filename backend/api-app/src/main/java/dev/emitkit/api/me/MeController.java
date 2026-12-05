@@ -5,6 +5,8 @@ import dev.emitkit.api.auth.EmitKitUser;
 import dev.emitkit.api.orgs.OrgSyncService;
 import dev.emitkit.common.error.AppException;
 import dev.emitkit.common.error.ErrorCode;
+import dev.emitkit.common.flags.FeatureFlag;
+import dev.emitkit.domain.FeatureFlags;
 import dev.emitkit.domain.OrgMember;
 import dev.emitkit.domain.OrgMemberRepository;
 import dev.emitkit.domain.Organization;
@@ -18,11 +20,13 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -42,23 +46,28 @@ public class MeController {
   private final OrganizationRepository organizations;
   private final OrgSyncService orgSync;
   private final StringRedisTemplate redis;
+  private final FeatureFlags flags;
 
   public MeController(
       UserRepository users,
       OrgMemberRepository orgMembers,
       OrganizationRepository organizations,
       OrgSyncService orgSync,
-      StringRedisTemplate redis) {
+      StringRedisTemplate redis,
+      FeatureFlags flags) {
     this.users = users;
     this.orgMembers = orgMembers;
     this.organizations = organizations;
     this.orgSync = orgSync;
     this.redis = redis;
+    this.flags = flags;
   }
 
   @GetMapping
   @Operation(summary = "Get the signed-in user and their organizations")
-  public MeResponse me(@CurrentUser EmitKitUser principal) {
+  public MeResponse me(
+      @CurrentUser EmitKitUser principal,
+      @RequestParam(name = "orgId", required = false) @Nullable String orgId) {
     User user =
         users
             .findById(principal.userId())
@@ -79,7 +88,14 @@ public class MeController {
                   membership.getRole());
             })
             .toList();
-    return new MeResponse(user.getId(), user.getLogin(), user.getName(), user.getAvatarUrl(), orgs);
+    // Org flags are shown only to a member of that org, so a non-member learns nothing.
+    String scope =
+        orgId != null && memberships.stream().anyMatch(m -> orgId.equals(m.getOrgId()))
+            ? orgId
+            : null;
+    List<FeatureFlag> features = flags.enabledFor(scope).stream().sorted().toList();
+    return new MeResponse(
+        user.getId(), user.getLogin(), user.getName(), user.getAvatarUrl(), orgs, features);
   }
 
   @GetMapping("/vcs-quota")

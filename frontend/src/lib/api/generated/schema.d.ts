@@ -576,6 +576,8 @@ export interface components {
         /** @enum {string} */
         Decision: "APPROVED" | "REJECTED";
         /** @enum {string} */
+        FeatureFlag: "MULTI_SPEC" | "SPEC_URL" | "API_TOKENS" | "INVITES" | "AUDIT_LOG" | "NOTIFICATIONS" | "IN_APP_FEED" | "SCHEDULES" | "PR_PREVIEWS" | "SDK_GO" | "SDK_CSHARP" | "SDK_KOTLIN" | "OUTPUT_POSTMAN" | "OUTPUT_MOCK" | "OUTPUT_REACT_QUERY" | "OUTPUT_DOCS_SITE" | "SDK_TESTS" | "TEMPLATE_OVERRIDES" | "DIRECT_PUBLISH" | "ANALYTICS" | "OPS_HEALTH";
+        /** @enum {string} */
         FileStatus: "ADDED" | "MODIFIED" | "UNCHANGED" | "SKIPPED";
         FileView: {
             content: string | null;
@@ -623,6 +625,7 @@ export interface components {
         };
         MeResponse: {
             avatarUrl: string;
+            features: components["schemas"]["FeatureFlag"][];
             id: string;
             login: string;
             name: string | null;
@@ -880,7 +883,9 @@ export interface operations {
     };
     me: {
         parameters: {
-            query?: never;
+            query?: {
+                orgId?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
