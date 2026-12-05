@@ -9,6 +9,10 @@ public enum ErrorCode {
   SPEC_NOT_FOUND(404),
   SPEC_TOO_LARGE(413),
   SPEC_INVALID(422),
+  /** A spec URL refused by policy: scheme, blocked address, or a redirect to a blocked address. */
+  SPEC_FETCH_BLOCKED(422),
+  /** A spec URL that could not be fetched: DNS failure, timeout, I/O error, non-2xx status. */
+  SPEC_FETCH_FAILED(502),
   LINT_FAILED(422),
   BREAKING_BLOCKED(422),
   GENERATOR_ERROR(500),
