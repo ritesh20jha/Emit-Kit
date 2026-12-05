@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.emitkit.common.error.TransientException;
+import dev.emitkit.vcs.CommitState;
 import dev.emitkit.vcs.VcsClient;
 import dev.emitkit.vcs.error.VcsRateLimitException;
 import dev.emitkit.vcs.fake.InMemoryVcsClient;
@@ -179,7 +180,11 @@ class RateLimitedVcsClientTest {
             () -> client.comment("acme/api", 1, "c"),
             () -> client.createTag("acme/api", "v1", "sha"),
             () -> client.registerWebhook("acme/api", "https://h", "s", Set.of("push")),
-            () -> client.deleteWebhook("acme/api", 1L));
+            () -> client.deleteWebhook("acme/api", 1L),
+            () -> client.listComments("acme/api", 1),
+            () -> client.updateComment("acme/api", 1, 1L, "b"),
+            () -> client.setCommitStatus("acme/api", "sha", "ctx", CommitState.SUCCESS, "d", null),
+            () -> client.listPullRequestFiles("acme/api", 1));
     for (ThrowingCallable call : calls) {
       assertThatThrownBy(call).isInstanceOf(VcsRateLimitException.class);
     }

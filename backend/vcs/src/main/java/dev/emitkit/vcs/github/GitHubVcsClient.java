@@ -4,8 +4,11 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 import dev.emitkit.vcs.CommitFile;
 import dev.emitkit.vcs.CommitRef;
+import dev.emitkit.vcs.CommitState;
 import dev.emitkit.vcs.FileContent;
+import dev.emitkit.vcs.IssueComment;
 import dev.emitkit.vcs.PullRequest;
+import dev.emitkit.vcs.PullRequestFile;
 import dev.emitkit.vcs.RateLimit;
 import dev.emitkit.vcs.VcsClient;
 import dev.emitkit.vcs.VcsOrg;
@@ -25,13 +28,16 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import org.jspecify.annotations.Nullable;
 import org.kohsuke.github.GHCommit;
+import org.kohsuke.github.GHCommitState;
 import org.kohsuke.github.GHContent;
 import org.kohsuke.github.GHContentBuilder;
 import org.kohsuke.github.GHCreateRepositoryBuilder;
 import org.kohsuke.github.GHEvent;
 import org.kohsuke.github.GHException;
 import org.kohsuke.github.GHHook;
+import org.kohsuke.github.GHIssueComment;
 import org.kohsuke.github.GHIssueState;
 import org.kohsuke.github.GHMembership;
 import org.kohsuke.github.GHMyself;
@@ -59,6 +65,7 @@ final class GitHubVcsClient implements VcsClient {
   private static final int REPO_PAGE_SIZE = 100;
   private static final String TAG_REF_PREFIX = "refs/tags/";
   private static final int REPO_LIMIT = 300;
+  private static final int PULL_FILES_PAGE_SIZE = 100;
 
   /** Entries per tree write. Larger commits chain several trees, one per chunk. */
   private static final int TREE_ENTRY_LIMIT = 1000;
@@ -287,6 +294,70 @@ final class GitHubVcsClient implements VcsClient {
   public void comment(String repo, int prNumber, String body) {
     try {
       github.getRepository(repo).getIssue(prNumber).comment(body);
+    } catch (IOException | GHException e) {
+      throw GitHubErrors.map(e);
+    }
+  }
+
+  /** Reads the comments through the issue, which shares the pull request's number. */
+  @Override
+  // getUserName() reads the login already in the payload; getUser() costs one call per comment.
+  @SuppressWarnings("deprecation")
+  public List<IssueComment> listComments(String repo, int prNumber) {
+    try {
+      return github.getRepository(repo).getIssue(prNumber).getComments().stream()
+          .map(c -> new IssueComment(c.getId(), c.getBody(), c.getUserName()))
+          .toList();
+    } catch (IOException | GHException e) {
+      throw GitHubErrors.map(e);
+    }
+  }
+
+  /** Edits only a comment that the pull request lists, so the id of another PR's comment fails. */
+  @Override
+  public void updateComment(String repo, int prNumber, long commentId, String body) {
+    try {
+      GHIssueComment comment =
+          github.getRepository(repo).getIssue(prNumber).getComments().stream()
+              .filter(c -> c.getId() == commentId)
+              .findFirst()
+              .orElseThrow(() -> new VcsNotFoundException("comment not found: " + commentId));
+      comment.update(body);
+    } catch (IOException | GHException e) {
+      throw GitHubErrors.map(e);
+    }
+  }
+
+  @Override
+  public void setCommitStatus(
+      String repo,
+      String sha,
+      String context,
+      CommitState state,
+      String description,
+      @Nullable String targetUrl) {
+    try {
+      github
+          .getRepository(repo)
+          .createCommitStatus(
+              sha, GHCommitState.valueOf(state.name()), targetUrl, description, context);
+    } catch (IOException | GHException e) {
+      throw GitHubErrors.map(e);
+    }
+  }
+
+  @Override
+  public List<PullRequestFile> listPullRequestFiles(String repo, int prNumber) {
+    try {
+      return github
+          .getRepository(repo)
+          .getPullRequest(prNumber)
+          .listFiles()
+          .withPageSize(PULL_FILES_PAGE_SIZE)
+          .toList()
+          .stream()
+          .map(f -> new PullRequestFile(f.getFilename(), f.getStatus()))
+          .toList();
     } catch (IOException | GHException e) {
       throw GitHubErrors.map(e);
     }

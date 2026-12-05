@@ -11,6 +11,8 @@ dependencies {
     compileOnly(libs.spring.boot.core)
     // RedisRateLimitStore; the apps supply the Redis connection factory.
     compileOnly(libs.spring.data.redis)
+    // @Nullable on VcsClient parameters; annotations need no runtime dependency.
+    compileOnly(libs.jspecify)
 
     testFixturesImplementation(project(":common"))
     testFixturesImplementation(platform(libs.junit.bom))

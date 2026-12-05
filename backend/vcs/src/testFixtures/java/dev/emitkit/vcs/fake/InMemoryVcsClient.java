@@ -2,9 +2,12 @@ package dev.emitkit.vcs.fake;
 
 import dev.emitkit.vcs.CommitFile;
 import dev.emitkit.vcs.CommitRef;
+import dev.emitkit.vcs.CommitState;
 import dev.emitkit.vcs.FileContent;
 import dev.emitkit.vcs.GitBlob;
+import dev.emitkit.vcs.IssueComment;
 import dev.emitkit.vcs.PullRequest;
+import dev.emitkit.vcs.PullRequestFile;
 import dev.emitkit.vcs.RateLimit;
 import dev.emitkit.vcs.VcsClient;
 import dev.emitkit.vcs.VcsOrg;
@@ -24,18 +27,22 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 
 /**
  * In-memory {@link VcsClient} for tests in other modules. Repos, branches, tags, commits and files
  * live in maps; each commit belongs to one repo. File shas come from {@link GitBlob#sha}, so they
- * match GitHub. Every public method is synchronized. Commit messages and webhook secrets and events
- * are not kept.
+ * match GitHub. Every public method is synchronized. Commit messages, webhook secrets and events,
+ * and the context, description and target URL of commit statuses are not kept.
  */
 public final class InMemoryVcsClient implements VcsClient {
 
   private static final String DEFAULT_BRANCH = "main";
   private static final String WEB = "https://github.com/";
   private static final int RATE_LIMIT_PER_HOUR = 5000;
+
+  /** The login of the author of every comment made through {@link #comment}. */
+  public static final String LOGIN = "emitkit-bot";
 
   /** A call received by the fake: the method name and the repo it targeted, if any. */
   public record Call(String method, String repo) {}
@@ -57,7 +64,9 @@ public final class InMemoryVcsClient implements VcsClient {
     final Map<String, Map<String, String>> commits = new HashMap<>();
 
     final List<FakePullRequest> pulls = new ArrayList<>();
-    final Map<Integer, List<String>> comments = new HashMap<>();
+    final Map<Integer, List<IssueComment>> comments = new HashMap<>();
+    final Map<String, List<CommitState>> commitStatuses = new HashMap<>();
+    final Map<Integer, List<PullRequestFile>> pullRequestFiles = new HashMap<>();
     final Map<Long, Webhook> webhooks = new LinkedHashMap<>();
 
     Repo(VcsRepo info) {
@@ -72,6 +81,7 @@ public final class InMemoryVcsClient implements VcsClient {
   private RuntimeException failNext;
   private long commitCount;
   private long webhookCount;
+  private long commentCount;
 
   /** Makes the next call to any method throw {@code error}. Only one such failure is pending. */
   public synchronized void failNext(RuntimeException error) {
@@ -130,7 +140,27 @@ public final class InMemoryVcsClient implements VcsClient {
 
   /** Comment bodies on pull request {@code prNumber} of {@code repo}, in order. */
   public synchronized List<String> comments(String repo, int prNumber) {
-    return List.copyOf(repo(repo).comments.getOrDefault(prNumber, List.of()));
+    return repo(repo).comments.getOrDefault(prNumber, List.of()).stream()
+        .map(IssueComment::body)
+        .toList();
+  }
+
+  /** The states recorded for commit {@code sha} of {@code repo}, in call order. */
+  public synchronized List<CommitState> commitStatuses(String repo, String sha) {
+    return List.copyOf(repo(repo).commitStatuses.getOrDefault(sha, List.of()));
+  }
+
+  /** Seeds the files changed by pull request {@code prNumber} of {@code repo}. Not recorded. */
+  public synchronized void setPullRequestFiles(
+      String repo, int prNumber, List<PullRequestFile> files) {
+    repo(repo).pullRequestFiles.put(prNumber, List.copyOf(files));
+  }
+
+  /** Adds a comment written by {@code author}, as another user would. Not recorded as a call. */
+  public synchronized void addComment(String repo, int prNumber, String author, String body) {
+    Repo r = repo(repo);
+    requirePullRequest(r, prNumber);
+    addCommentTo(r, prNumber, author, body);
   }
 
   /** The file at {@code path} on the default branch of {@code repo}. Not recorded as a call. */
@@ -261,10 +291,46 @@ public final class InMemoryVcsClient implements VcsClient {
   public synchronized void comment(String repo, int prNumber, String body) {
     recordCall("comment", repo);
     Repo r = repo(repo);
-    if (prNumber < 1 || prNumber > r.pulls.size()) {
-      throw new VcsNotFoundException("pull request not found: " + prNumber);
+    requirePullRequest(r, prNumber);
+    addCommentTo(r, prNumber, LOGIN, body);
+  }
+
+  @Override
+  public synchronized List<IssueComment> listComments(String repo, int prNumber) {
+    recordCall("listComments", repo);
+    return List.copyOf(repo(repo).comments.getOrDefault(prNumber, List.of()));
+  }
+
+  @Override
+  public synchronized void updateComment(String repo, int prNumber, long commentId, String body) {
+    recordCall("updateComment", repo);
+    List<IssueComment> comments = repo(repo).comments.getOrDefault(prNumber, List.of());
+    for (int i = 0; i < comments.size(); i++) {
+      IssueComment comment = comments.get(i);
+      if (comment.id() == commentId) {
+        comments.set(i, new IssueComment(commentId, body, comment.author()));
+        return;
+      }
     }
-    r.comments.computeIfAbsent(prNumber, n -> new ArrayList<>()).add(body);
+    throw new VcsNotFoundException("comment not found: " + commentId);
+  }
+
+  @Override
+  public synchronized void setCommitStatus(
+      String repo,
+      String sha,
+      String context,
+      CommitState state,
+      String description,
+      @Nullable String targetUrl) {
+    recordCall("setCommitStatus", repo);
+    repo(repo).commitStatuses.computeIfAbsent(sha, s -> new ArrayList<>()).add(state);
+  }
+
+  @Override
+  public synchronized List<PullRequestFile> listPullRequestFiles(String repo, int prNumber) {
+    recordCall("listPullRequestFiles", repo);
+    return repo(repo).pullRequestFiles.getOrDefault(prNumber, List.of());
   }
 
   @Override
@@ -317,6 +383,19 @@ public final class InMemoryVcsClient implements VcsClient {
     if (error != null) {
       throw error;
     }
+  }
+
+  private static void requirePullRequest(Repo r, int prNumber) {
+    if (prNumber < 1 || prNumber > r.pulls.size()) {
+      throw new VcsNotFoundException("pull request not found: " + prNumber);
+    }
+  }
+
+  private void addCommentTo(Repo r, int prNumber, String author, String body) {
+    long id = ++commentCount;
+    r.comments
+        .computeIfAbsent(prNumber, n -> new ArrayList<>())
+        .add(new IssueComment(id, body, author));
   }
 
   private Repo repo(String fullName) {

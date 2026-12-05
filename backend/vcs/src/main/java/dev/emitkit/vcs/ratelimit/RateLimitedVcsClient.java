@@ -2,8 +2,11 @@ package dev.emitkit.vcs.ratelimit;
 
 import dev.emitkit.vcs.CommitFile;
 import dev.emitkit.vcs.CommitRef;
+import dev.emitkit.vcs.CommitState;
 import dev.emitkit.vcs.FileContent;
+import dev.emitkit.vcs.IssueComment;
 import dev.emitkit.vcs.PullRequest;
+import dev.emitkit.vcs.PullRequestFile;
 import dev.emitkit.vcs.RateLimit;
 import dev.emitkit.vcs.VcsClient;
 import dev.emitkit.vcs.VcsOrg;
@@ -18,6 +21,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /**
  * A {@link VcsClient} that checks the stored quota of its user before every call, except {@link
@@ -127,6 +131,36 @@ public final class RateLimitedVcsClient implements VcsClient {
   public void comment(String repo, int prNumber, String body) {
     guard();
     delegate.comment(repo, prNumber, body);
+  }
+
+  @Override
+  public List<IssueComment> listComments(String repo, int prNumber) {
+    guard();
+    return delegate.listComments(repo, prNumber);
+  }
+
+  @Override
+  public void updateComment(String repo, int prNumber, long commentId, String body) {
+    guard();
+    delegate.updateComment(repo, prNumber, commentId, body);
+  }
+
+  @Override
+  public void setCommitStatus(
+      String repo,
+      String sha,
+      String context,
+      CommitState state,
+      String description,
+      @Nullable String targetUrl) {
+    guard();
+    delegate.setCommitStatus(repo, sha, context, state, description, targetUrl);
+  }
+
+  @Override
+  public List<PullRequestFile> listPullRequestFiles(String repo, int prNumber) {
+    guard();
+    return delegate.listPullRequestFiles(repo, prNumber);
   }
 
   @Override
