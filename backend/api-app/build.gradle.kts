@@ -17,6 +17,8 @@ dependencies {
     implementation(libs.spring.boot.starter.oauth2.client)
     implementation(libs.springdoc.openapi.webmvc)
     implementation(libs.spring.boot.starter.amqp)
+    // @Aspect (the @Audited aspect) needs the AspectJ weaver on the classpath.
+    implementation(libs.spring.boot.starter.aspectj)
     // spring-amqp marks Jackson optional, so the JSON converter needs it at runtime; its constructor
     // overloads reference JsonMapper, so it is also needed at compile time.
     implementation(libs.jackson.databind)

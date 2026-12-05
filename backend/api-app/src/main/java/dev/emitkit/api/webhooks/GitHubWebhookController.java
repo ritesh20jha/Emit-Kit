@@ -1,10 +1,12 @@
 package dev.emitkit.api.webhooks;
 
+import dev.emitkit.api.audit.AuditActorContext;
 import dev.emitkit.common.error.AppException;
 import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.common.secret.CipherItem;
 import dev.emitkit.common.secret.SecretCipher;
 import dev.emitkit.common.secret.SecretContext;
+import dev.emitkit.domain.AuditActorType;
 import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectRepository;
 import dev.emitkit.vcs.WebhookVerifier;
@@ -98,7 +100,10 @@ class GitHubWebhookController {
    */
   private WebhookOutcome dispatch(Project project, WebhookEvent event, String deliveryId) {
     try {
-      return dispatcher.handle(project, event);
+      // Only a verified delivery reaches this point, so its audit rows are attributed to WEBHOOK.
+      try (var ignored = AuditActorContext.open(AuditActorType.WEBHOOK, null)) {
+        return dispatcher.handle(project, event);
+      }
     } catch (RuntimeException e) {
       deduper.release(deliveryId);
       throw e;
