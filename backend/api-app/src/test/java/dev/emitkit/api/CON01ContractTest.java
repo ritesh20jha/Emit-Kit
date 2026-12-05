@@ -26,6 +26,7 @@ import dev.emitkit.api.spec.SpecHistoryService;
 import dev.emitkit.api.webhooks.DeliveryDeduper;
 import dev.emitkit.api.webhooks.WebhookDispatcher;
 import dev.emitkit.common.secret.SecretCipher;
+import dev.emitkit.domain.FeatureFlags;
 import dev.emitkit.domain.OrgMemberRepository;
 import dev.emitkit.domain.OrganizationRepository;
 import dev.emitkit.domain.ProjectRepository;
@@ -76,6 +77,7 @@ class CON01ContractTest {
   // SecurityConfig and the controllers depend on these, and this slice does not load them.
   @MockitoBean private GitHubUserService gitHubUserService;
   @MockitoBean private LoginSuccessHandler loginSuccessHandler;
+  @MockitoBean private FeatureFlags flags;
   @MockitoBean private UserRepository users;
   @MockitoBean private OrgMemberRepository orgMembers;
   @MockitoBean private OrganizationRepository organizations;

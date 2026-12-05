@@ -29,7 +29,7 @@
 ## Interfaces
 - **Consumes:**
   - From SRC-01: entity `SpecSource` (`getId()`, `getProjectId()`), `SpecSourceRepository.findById`.
-  - From FLAG-01: `FeatureFlag.SCHEDULES` (`dev.emitkit.common.flags`) and `FeatureFlags.isEnabled(flag, orgId)` (`dev.emitkit.domain`). `@RequiresFlag` is **not** used: these routes have no `{orgId}` path variable, so it would check only the global switch and an org on the allowlist would get 404. The service checks the flag for the source's org instead.
+  - From FLAG-01: `FeatureFlag.SCHEDULES` (`dev.emitkit.common.flags`) and `FeatureFlags.isEnabled(flag, orgId)` (`dev.emitkit.domain`). `@RequiresFlag` is **not** used: `/api/v1/schedules/preview` has no org in its path, so the FLAG-01 startup check rejects the annotation there. The service checks the flag for the source's org instead.
   - The `java.time.Clock` bean (declared by this ticket; see Files). SCH-02 reuses it.
   - Existing: `ProjectRepository.findById`, `ProjectAccess.require(projectId, Permission.CONFIG_EDIT)` (returns the `Project`), `OrgMemberRepository.findByUserId`, `@CurrentUser EmitKitUser` (as `RunController`), `ErrorCode.NOT_FOUND`, `ErrorCode.VALIDATION_FAILED`, `Permission.CONFIG_EDIT`.
   - Spring `org.springframework.scheduling.support.CronExpression` (6-field: `sec min hour dom mon dow`).

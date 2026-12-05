@@ -30,6 +30,7 @@ function meWithRole(role: Role, orgId = "org1"): Me {
     name: null,
     avatarUrl: "https://example.test/avatar.png",
     orgs: [{ orgId, name: "Acme", slug: "acme", isPersonal: false, role }],
+    features: [],
   };
 }
 

@@ -8,6 +8,7 @@ export const defaultMe: components["schemas"]["MeResponse"] = {
   name: "Octo Cat",
   avatarUrl: "https://example.test/avatar.png",
   orgs: [{ orgId: "org1", name: "Acme", slug: "acme", isPersonal: false, role: "ADMIN" }],
+  features: [],
 };
 
 export const meHandler = http.get("/api/v1/me", () => HttpResponse.json(defaultMe));

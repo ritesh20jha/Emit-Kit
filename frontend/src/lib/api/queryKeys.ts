@@ -2,6 +2,8 @@
 export const qk = {
   me: ["me"],
   vcsQuota: ["me", "vcs-quota"],
+  /** The flags on for one org. Under qk.me, so invalidating qk.me refreshes it too. */
+  features: (orgId: string) => ["me", "features", orgId],
   orgs: {
     all: ["orgs"],
     one: (id: string) => ["orgs", id],

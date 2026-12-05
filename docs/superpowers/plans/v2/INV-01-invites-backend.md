@@ -28,7 +28,7 @@
 ## Interfaces
 
 - **Consumes:**
-  - [FLAG-01](FLAG-01-feature-flags.md): `FeatureFlag.INVITES`, `@RequiresFlag` (only on routes with `{orgId}`; it checks only the global switch otherwise), `FeatureFlags.isEnabled(flag, orgId)`.
+  - [FLAG-01](FLAG-01-feature-flags.md): `FeatureFlag.INVITES`, `@RequiresFlag` (only on routes with `{orgId}`; any other non-global route fails the startup check unless it has exactly one variable `FlagOrgResolver` knows), `FeatureFlags.isEnabled(flag, orgId)`.
   - [AUD-01](AUD-01-audit-core.md): `@Audited(action, targetType, target, org, metadata)` on service methods (`org` is required). Actions `member.invite`, `member.remove`.
   - [NTF-01](NTF-01-outbox-relay.md): `DomainEventPublisher.publish(DomainEvent)` (MANDATORY, in the caller's transaction) and the record `InviteCreated(String id, String orgId, Instant occurredAt, String inviteId, String email, String role, String invitedByUserId, Instant expiresAt)`.
   - Existing: `OrgAccessService.require`, `Membership`, `Permission.MEMBER_ROLE_EDIT`, `OrgMemberRepository` (`countByOrgIdAndRole`), `OrganizationRepository.findByIdForUpdate`, `SecretCipher` (`encrypt(plaintext, SecretContext)`), `SecretContext(table, column, rowId)`, `UserRepository`, `OrgSyncService`, `VcsProvider.forProject(userId, RateLimitPolicy.INTERACTIVE).listOrgs()`.
@@ -47,7 +47,7 @@
 | `POST /api/v1/invites/{token}/accept` | authenticated session (not a permission) | none | 200 `AcceptInviteResponse` | 401 `UNAUTHENTICATED` (no session); 404 `NOT_FOUND` (unknown token); 410 `GONE` (expired or already accepted); 409 `CONFLICT` (already a member of the org) |
 | `DELETE /api/v1/orgs/{orgId}/members/{userId}` | MEMBER_ROLE_EDIT | none | 200 `RemoveMemberResponse` | 400 `VALIDATION_FAILED` "An organization needs at least one admin" (last admin; the same code and text the v1 role-change rule in `MembersController` returns); 404 (not a member) |
 
-  **Flag checks.** `@RequiresFlag(FeatureFlag.INVITES)` goes only on the routes with `{orgId}` (list, create, member DELETE). The `/invites/{iid}/…` and `/invites/{token}/accept` routes have no `{orgId}`, so FLAG-01 would check only the global switch and 404 an org on the allowlist. Those three methods carry no `@RequiresFlag`; the service loads the invite and calls `featureFlags.isEnabled(INVITES, invite.getOrgId())`, throwing `AppException(NOT_FOUND)` when it is off. An unknown token and a flag-off org give the same 404.
+  **Flag checks.** `@RequiresFlag(FeatureFlag.INVITES)` goes only on the routes with `{orgId}` (list, create, member DELETE). The `/invites/{iid}/…` and `/invites/{token}/accept` routes have no `{orgId}`, and neither `{iid}` nor `{token}` is in `FlagOrgResolver`, so the FLAG-01 startup check would fail on them. Those three methods carry no `@RequiresFlag`; the service loads the invite and calls `featureFlags.isEnabled(INVITES, invite.getOrgId())`, throwing `AppException(NOT_FOUND)` when it is off. An unknown token and a flag-off org give the same 404.
 
   - `CreateInviteRequest` JSON: `{"email": "string, valid email, max 255, stored lower-case", "role": "ADMIN|EDITOR|VIEWER"}`.
   - `InviteResponse` JSON: `{"id": "...", "email": "...", "role": "EDITOR", "invitedByLogin": "alice", "createdAt": "ISO instant", "expiresAt": "ISO instant", "expired": false}`. Never the token or its hash.
