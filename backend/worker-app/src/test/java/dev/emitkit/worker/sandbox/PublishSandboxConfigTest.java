@@ -8,8 +8,11 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.core.io.ClassPathResource;
 
 /** Publish sandbox wiring and request limits that need no Docker daemon. */
 class PublishSandboxConfigTest {
@@ -77,5 +80,25 @@ class PublishSandboxConfigTest {
       assertThatThrownBy(() -> runner.run(request, new CancellationToken()))
           .isInstanceOf(IllegalArgumentException.class);
     }
+  }
+
+  /**
+   * The HTTP wire log dumps the hijacked stdin of a publish run, which carries its registry
+   * credentials, and the unredacted container output, at DEBUG. The shipped worker config must pin
+   * it to INFO. The publish tests cannot see this pin, so this reads the file itself.
+   */
+  @Test
+  void wireLogPinnedInShippedConfig() throws IOException {
+    var sources =
+        new YamlPropertySourceLoader()
+            .load("application", new ClassPathResource("application.yml"));
+    Object level =
+        sources.stream()
+            .map(source -> source.getProperty("logging.level.org.apache.hc.client5.http.wire"))
+            .filter(Objects::nonNull)
+            .findFirst()
+            .orElse(null);
+
+    assertThat(level).isEqualTo("INFO");
   }
 }

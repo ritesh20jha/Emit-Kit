@@ -19,8 +19,10 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -184,8 +186,12 @@ class PublishSandboxRunnerIT {
     Path tmpdir = Path.of(System.getProperty("java.io.tmpdir"));
     Set<Path> before = regularFiles(tmpdir);
     try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
-      Future<PublishSandboxResult> run = submit(pool, "sleep 3", Duration.ofSeconds(60));
+      // The command writes the marker after tar has unpacked the credentials. Scanning then, with
+      // the container live, sees a temp file that the runner would delete only at the end.
+      Future<PublishSandboxResult> run =
+          submit(pool, "touch /io/out/live && sleep 3", Duration.ofSeconds(60));
       String id = awaitRunningContainerId();
+      awaitContainerFile(id, "/io/out/live");
 
       // The daemon's /io volume is removed with the container, so read it while the run is live.
       byte[] io;
@@ -193,12 +199,12 @@ class PublishSandboxRunnerIT {
         io = in.readAllBytes();
       }
       assertThat(latin1(io)).doesNotContain(TOKEN);
-      run.get(60, TimeUnit.SECONDS);
-    }
-    for (Path file : regularFiles(tmpdir)) {
-      if (!before.contains(file)) {
-        assertThat(latin1(Files.readAllBytes(file))).as("file %s", file).doesNotContain(TOKEN);
+      for (Path file : regularFiles(tmpdir)) {
+        if (!before.contains(file)) {
+          assertThat(latin1(readIfPresent(file))).as("file %s", file).doesNotContain(TOKEN);
+        }
       }
+      assertThat(run.get(60, TimeUnit.SECONDS).exitCode()).isZero();
     }
   }
 
@@ -273,8 +279,9 @@ class PublishSandboxRunnerIT {
   @Test
   void secretNeverLogged() throws Exception {
     Logger root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
-    // The HTTP wire log dumps the hijacked stdin at DEBUG. The shipped config pins it to INFO
-    // (worker application.yml), so the test pins it too while everything else runs at DEBUG.
+    // The HTTP wire log dumps the hijacked stdin at DEBUG. This test pins it to INFO the way the
+    // shipped config does, so it checks the token against every other logger at DEBUG. The pin
+    // itself is checked by PublishSandboxConfigTest.wireLogPinnedInShippedConfig.
     Logger wire = (Logger) LoggerFactory.getLogger("org.apache.hc.client5.http.wire");
     Level previousRoot = root.getLevel();
     Level previousWire = wire.getLevel();
@@ -465,6 +472,32 @@ class PublishSandboxRunnerIT {
         throw new AssertionError("no running sandbox container within 30s");
       }
       sleep(100);
+    }
+  }
+
+  /** Polls until the container has written {@code path}, which the run's command does. */
+  private static void awaitContainerFile(String id, String path) {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+    while (true) {
+      try (InputStream in = docker.copyArchiveFromContainerCmd(id, path).exec()) {
+        in.readAllBytes();
+        return;
+      } catch (NotFoundException e) {
+        if (System.nanoTime() > deadline) {
+          throw new AssertionError("container did not write " + path + " within 30s");
+        }
+        sleep(100);
+      } catch (IOException e) {
+        throw new UncheckedIOException(e);
+      }
+    }
+  }
+
+  private static byte[] readIfPresent(Path file) throws IOException {
+    try {
+      return Files.readAllBytes(file);
+    } catch (NoSuchFileException e) {
+      return new byte[0];
     }
   }
 
