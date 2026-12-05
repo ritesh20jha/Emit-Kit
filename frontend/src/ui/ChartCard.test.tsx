@@ -60,4 +60,9 @@ describe("ChartCard", () => {
     await userEvent.click(screen.getByRole("button", { name: "Show as chart" }));
     expect(screen.getByText("CHART")).toBeInTheDocument();
   });
+  it("exports ChartCard from the ui barrel", async () => {
+    const barrel = await import("./index");
+    expect(barrel.ChartCard).toBe(ChartCard);
+    expect(barrel.runStatusColor("SUCCESS")).toBe("var(--color-status-success)");
+  });
 });
