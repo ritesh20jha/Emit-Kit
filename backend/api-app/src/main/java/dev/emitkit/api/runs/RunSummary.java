@@ -30,4 +30,12 @@ public record RunSummary(
             requiredMode = REQUIRED,
             types = {"string", "null"})
         @Nullable String prUrl,
-    @Schema(requiredMode = REQUIRED) Instant createdAt) {}
+    @Schema(requiredMode = REQUIRED) Instant createdAt,
+    @Schema(
+            requiredMode = REQUIRED,
+            types = {"string", "null"})
+        @Nullable String sourceRef,
+    @Schema(
+            requiredMode = REQUIRED,
+            types = {"integer", "null"})
+        @Nullable Integer previewPrNumber) {}

@@ -79,4 +79,12 @@ public record RunDetail(
             requiredMode = REQUIRED,
             types = {"string", "null"})
         @Nullable Instant finishedAt,
-    @Schema(requiredMode = REQUIRED) boolean artifactAvailable) {}
+    @Schema(requiredMode = REQUIRED) boolean artifactAvailable,
+    @Schema(
+            requiredMode = REQUIRED,
+            types = {"string", "null"})
+        @Nullable String sourceRef,
+    @Schema(
+            requiredMode = REQUIRED,
+            types = {"integer", "null"})
+        @Nullable Integer previewPrNumber) {}
