@@ -21,6 +21,9 @@ public final class Queues {
   /** Dead-letter queue for jobs that exhaust their attempts. */
   public static final String DLQ = "generation.dlq";
 
+  /** Topic exchange that carries domain events. Routing key = event type. */
+  public static final String EVENTS_EXCHANGE = "emitkit.events";
+
   /** Fanout exchange that delivers control commands to every worker. */
   public static final String CONTROL_EXCHANGE = "emitkit.control";
 

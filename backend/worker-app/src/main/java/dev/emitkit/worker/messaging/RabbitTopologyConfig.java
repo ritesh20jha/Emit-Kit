@@ -12,6 +12,7 @@ import org.springframework.amqp.core.DirectExchange;
 import org.springframework.amqp.core.FanoutExchange;
 import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.QueueBuilder;
+import org.springframework.amqp.core.TopicExchange;
 import org.springframework.amqp.support.converter.JacksonJsonMessageConverter;
 import org.springframework.amqp.support.converter.MessageConverter;
 import org.springframework.context.annotation.Bean;
@@ -45,6 +46,8 @@ class RabbitTopologyConfig {
     declarables.add(BindingBuilder.bind(jobsQueue).to(jobsExchange).with(Queues.JOBS_ROUTING_KEY));
     declarables.add(QueueBuilder.durable(Queues.DLQ).build());
     declarables.add(controlExchange);
+    // Must match the api-app declaration (EventsRabbitConfig); the worker only declares it.
+    declarables.add(new TopicExchange(Queues.EVENTS_EXCHANGE));
     declarables.add(BindingBuilder.bind(workerControlQueue).to(controlExchange));
 
     for (int i = 0; i < ttls.size(); i++) {
