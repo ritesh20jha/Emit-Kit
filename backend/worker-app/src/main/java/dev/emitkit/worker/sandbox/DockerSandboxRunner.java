@@ -1,6 +1,7 @@
 package dev.emitkit.worker.sandbox;
 
 import com.github.dockerjava.api.DockerClient;
+import com.github.dockerjava.api.command.CreateContainerCmd;
 import com.github.dockerjava.api.exception.DockerClientException;
 import com.github.dockerjava.api.exception.DockerException;
 import com.github.dockerjava.api.model.Capability;
@@ -46,9 +47,6 @@ public class DockerSandboxRunner implements SandboxRunner {
   private static final String IO = "/io";
   private static final String OUT_TAR = "out/out.tar";
   private static final String REPORT = "out/report.json";
-  private static final String WRAPPER =
-      "cp /io/in.tar /work/in.tar && %s; rc=$?; "
-          + "cp /work/out.tar /work/report.json /io/out/ 2>/dev/null; exit $rc";
 
   /** Label on every sandbox container; the sweeper removes stale ones by it. */
   static final String LABEL_SANDBOX = "emitkit.sandbox";
@@ -58,12 +56,21 @@ public class DockerSandboxRunner implements SandboxRunner {
 
   private final DockerClient docker;
   private final SandboxProperties properties;
+  private final ContainerProfile profile;
   private final Semaphore permits;
 
-  /** Creates a runner. {@code maxConcurrent} must be at least 1. */
+  /** Creates a runner for check containers. {@code maxConcurrent} must be at least 1. */
   public DockerSandboxRunner(DockerClient docker, SandboxProperties properties) {
+    this(
+        docker,
+        properties,
+        ContainerProfile.check(Objects.requireNonNull(properties, "properties")));
+  }
+
+  DockerSandboxRunner(DockerClient docker, SandboxProperties properties, ContainerProfile profile) {
     this.docker = Objects.requireNonNull(docker, "docker");
     this.properties = Objects.requireNonNull(properties, "properties");
+    this.profile = Objects.requireNonNull(profile, "profile");
     if (properties.maxConcurrent() < 1) {
       throw new IllegalArgumentException("emitkit.sandbox.max-concurrent must be at least 1");
     }
@@ -107,7 +114,7 @@ public class DockerSandboxRunner implements SandboxRunner {
     try {
       archive = Files.createTempFile("sandbox-in-", ".tar");
       writeInputArchive(req.inputTar(), archive);
-      containerId = create(image);
+      containerId = create(image, profile);
       try (InputStream in = Files.newInputStream(archive)) {
         var copy = docker.copyArchiveToContainerCmd(containerId);
         copy.withRemotePath(IO).withTarInputStream(in).exec();
@@ -192,27 +199,33 @@ public class DockerSandboxRunner implements SandboxRunner {
     }
   }
 
-  private String create(String image) {
-    return docker
-        .createContainerCmd(image)
-        .withUser("10001")
-        .withLabels(Map.of(LABEL_SANDBOX, "true", "emitkit.run", Ids.newUlid()))
-        .withEntrypoint("/bin/sh", "-c", WRAPPER.replace("%s", properties.checkCommand()))
-        .withVolumes(new Volume(IO))
-        .withHostConfig(
-            HostConfig.newHostConfig()
-                .withRuntime(properties.runtime())
-                .withNetworkMode("none")
-                .withReadonlyRootfs(true)
-                .withTmpFs(Map.of("/work", "rw,size=512m,uid=10001"))
-                .withNanoCPUs(1_000_000_000L)
-                .withMemory(1L << 30)
-                .withMemorySwap(1L << 30)
-                .withPidsLimit(256L)
-                .withCapDrop(Capability.ALL)
-                .withSecurityOpts(List.of("no-new-privileges")))
-        .exec()
-        .getId();
+  String create(String image, ContainerProfile profile) {
+    CreateContainerCmd cmd =
+        docker
+            .createContainerCmd(image)
+            .withUser("10001")
+            .withLabels(Map.of(LABEL_SANDBOX, "true", "emitkit.run", Ids.newUlid()))
+            .withEntrypoint("/bin/sh", "-c", profile.entrypointTemplate())
+            .withVolumes(new Volume(IO))
+            .withHostConfig(
+                HostConfig.newHostConfig()
+                    .withRuntime(properties.runtime())
+                    .withNetworkMode(profile.networkMode())
+                    .withReadonlyRootfs(true)
+                    .withTmpFs(profile.tmpfs())
+                    .withNanoCPUs(1_000_000_000L)
+                    .withMemory(1L << 30)
+                    .withMemorySwap(1L << 30)
+                    .withPidsLimit(256L)
+                    .withCapDrop(Capability.ALL)
+                    .withSecurityOpts(List.of("no-new-privileges")));
+    if (!profile.env().isEmpty()) {
+      cmd.withEnv(profile.env());
+    }
+    if (profile.stdin()) {
+      cmd.withStdinOpen(true).withStdInOnce(true);
+    }
+    return cmd.exec().getId();
   }
 
   /** Writes {@code in.tar} and an {@code out/} directory that the check user can write to. */
