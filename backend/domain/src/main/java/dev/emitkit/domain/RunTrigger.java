@@ -4,5 +4,7 @@ package dev.emitkit.domain;
 public enum RunTrigger {
   MANUAL,
   WEBHOOK,
-  RERUN
+  RERUN,
+  SCHEDULE,
+  PR_PREVIEW
 }

@@ -34,7 +34,10 @@ export function run(
 ): RunSummary {
   const createdAt = new Date(Date.now() - hours * 3_600_000).toISOString();
   const prUrl = pull === null ? null : `https://github.com/acme/billing-api/pull/${pull}`;
-  return { id, status, trigger, createdAt, durationMs, prNumber: pull, prUrl, sdkVersion: null, dryRun: false };
+  return {
+    id, status, trigger, createdAt, durationMs, prNumber: pull, prUrl, sdkVersion: null, dryRun: false,
+    sourceRef: null, previewPrNumber: null,
+  };
 }
 
 /** Six runs, newest first. The overview lists five, so the sixth shows that the limit applies. */
@@ -74,6 +77,8 @@ export function runDetail(summary: RunSummary): RunDetail {
     parentRunId: null,
     prUrl: summary.prUrl,
     sdkVersion: summary.sdkVersion,
+    sourceRef: summary.sourceRef,
+    previewPrNumber: summary.previewPrNumber,
   };
 }
 

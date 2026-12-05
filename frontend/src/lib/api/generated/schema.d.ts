@@ -751,8 +751,15 @@ export interface components {
             lint: components["schemas"]["LintCounts"];
             parentRunId: string | null;
             prUrl: string | null;
+            /**
+             * Format: int32
+             * @description The pull request this preview run reports on; null unless trigger is PR_PREVIEW.
+             */
+            previewPrNumber: number | null;
             projectId: string;
             sdkVersion: string | null;
+            /** @description The commit the run was asked to fetch the spec at (for a PR preview, the PR head sha). Null means the branch head at fetch time; the sha actually fetched is commitSha. */
+            sourceRef: string | null;
             /** Format: date-time */
             startedAt: string | null;
             status: components["schemas"]["RunStatus"];
@@ -771,12 +778,19 @@ export interface components {
             /** Format: int32 */
             prNumber: number | null;
             prUrl: string | null;
+            /**
+             * Format: int32
+             * @description The pull request this preview run reports on; null unless trigger is PR_PREVIEW.
+             */
+            previewPrNumber: number | null;
             sdkVersion: string | null;
+            /** @description The commit the run was asked to fetch the spec at (for a PR preview, the PR head sha). Null means the branch head at fetch time; the sha actually fetched is commitSha. */
+            sourceRef: string | null;
             status: components["schemas"]["RunStatus"];
             trigger: components["schemas"]["RunTrigger"];
         };
         /** @enum {string} */
-        RunTrigger: "MANUAL" | "WEBHOOK" | "RERUN";
+        RunTrigger: "MANUAL" | "WEBHOOK" | "RERUN" | "SCHEDULE" | "PR_PREVIEW";
         SaveSpecRequest: {
             content: string;
             generate: boolean;

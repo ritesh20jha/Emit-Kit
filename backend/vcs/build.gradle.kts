@@ -11,6 +11,8 @@ dependencies {
     compileOnly(libs.spring.boot.core)
     // RedisRateLimitStore; the apps supply the Redis connection factory.
     compileOnly(libs.spring.data.redis)
+    // @Nullable is part of the public VcsClient signature, so consumers and testFixtures need it too.
+    api(libs.jspecify)
 
     testFixturesImplementation(project(":common"))
     testFixturesImplementation(platform(libs.junit.bom))

@@ -3,7 +3,13 @@ import type { components } from "@/lib/api/generated/schema";
 type RunStatus = components["schemas"]["RunStatus"];
 type RunTrigger = components["schemas"]["RunTrigger"];
 
-export const TRIGGER_LABEL: Record<RunTrigger, string> = { MANUAL: "Manual", WEBHOOK: "Webhook", RERUN: "Rerun" };
+export const TRIGGER_LABEL: Record<RunTrigger, string> = {
+  MANUAL: "Manual",
+  WEBHOOK: "Webhook",
+  RERUN: "Rerun",
+  SCHEDULE: "Schedule",
+  PR_PREVIEW: "PR preview",
+};
 
 const UNFINISHED: ReadonlySet<RunStatus> = new Set(["QUEUED", "RUNNING", "AWAITING_APPROVAL"]);
 

@@ -75,6 +75,17 @@ public class GenerationRun extends BaseEntity {
   @Column(name = "commit_sha", length = 64)
   private String commitSha;
 
+  /**
+   * The commit the run was asked to fetch the spec at (for a PR preview, the PR head sha). Null
+   * means the branch head at fetch time; the sha actually fetched is {@code commitSha}.
+   */
+  @Column(name = "source_ref", length = 64)
+  private String sourceRef;
+
+  /** The pull request a preview run belongs to. Null unless the trigger is {@code PR_PREVIEW}. */
+  @Column(name = "preview_pr_number")
+  private Integer previewPrNumber;
+
   @Column(name = "sdk_version", length = 64)
   private String sdkVersion;
 
@@ -240,6 +251,22 @@ public class GenerationRun extends BaseEntity {
 
   public void setCommitSha(String commitSha) {
     this.commitSha = commitSha;
+  }
+
+  public String getSourceRef() {
+    return sourceRef;
+  }
+
+  public void setSourceRef(String sourceRef) {
+    this.sourceRef = sourceRef;
+  }
+
+  public Integer getPreviewPrNumber() {
+    return previewPrNumber;
+  }
+
+  public void setPreviewPrNumber(Integer previewPrNumber) {
+    this.previewPrNumber = previewPrNumber;
   }
 
   public String getSdkVersion() {

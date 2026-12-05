@@ -3,6 +3,7 @@ package dev.emitkit.vcs;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /** Operations on repositories of one version-control provider, acting as one identity. */
 public interface VcsClient {
@@ -58,6 +59,31 @@ public interface VcsClient {
 
   /** Adds a comment to a pull request. */
   void comment(String repo, int prNumber, String body);
+
+  /** Comments on the pull request, oldest first. */
+  List<IssueComment> listComments(String repo, int prNumber);
+
+  /**
+   * Replaces the body of comment {@code commentId} on pull request {@code prNumber}. Fails with
+   * not-found if the PR has no such comment.
+   */
+  void updateComment(String repo, int prNumber, long commentId, String body);
+
+  /**
+   * Sets the commit status {@code context} on {@code sha}. {@code targetUrl} may be null. GitHub
+   * rejects an unknown sha or a description longer than 140 characters (422, mapped to {@link
+   * dev.emitkit.vcs.error.VcsConflictException}).
+   */
+  void setCommitStatus(
+      String repo,
+      String sha,
+      String context,
+      CommitState state,
+      String description,
+      @Nullable String targetUrl);
+
+  /** Files changed by the pull request, across all pages. */
+  List<PullRequestFile> listPullRequestFiles(String repo, int prNumber);
 
   /** Creates {@code tag} at {@code sha}. Returns false if the tag already existed. */
   boolean createTag(String repo, String tag, String sha);

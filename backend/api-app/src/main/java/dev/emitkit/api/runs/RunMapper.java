@@ -55,7 +55,9 @@ class RunMapper {
         elapsedMs(run.getStartedAt(), run.getFinishedAt()),
         run.getPrNumber(),
         run.getPrUrl(),
-        run.getCreatedAt());
+        run.getCreatedAt(),
+        run.getSourceRef(),
+        run.getPreviewPrNumber());
   }
 
   RunDetail toDetail(GenerationRun run) {
@@ -82,7 +84,9 @@ class RunMapper {
         run.getCreatedAt(),
         run.getStartedAt(),
         run.getFinishedAt(),
-        artifacts.findByRunId(runId).isPresent());
+        artifacts.findByRunId(runId).isPresent(),
+        run.getSourceRef(),
+        run.getPreviewPrNumber());
   }
 
   /** Steps before the current one are DONE with log lines, else SKIPPED. */

@@ -30,4 +30,16 @@ public record RunSummary(
             requiredMode = REQUIRED,
             types = {"string", "null"})
         @Nullable String prUrl,
-    @Schema(requiredMode = REQUIRED) Instant createdAt) {}
+    @Schema(requiredMode = REQUIRED) Instant createdAt,
+    @Schema(
+            requiredMode = REQUIRED,
+            types = {"string", "null"},
+            description =
+                "The commit the run was asked to fetch the spec at (for a PR preview, the PR head sha). Null means the branch head at fetch time; the sha actually fetched is commitSha.")
+        @Nullable String sourceRef,
+    @Schema(
+            requiredMode = REQUIRED,
+            types = {"integer", "null"},
+            description =
+                "The pull request this preview run reports on; null unless trigger is PR_PREVIEW.")
+        @Nullable Integer previewPrNumber) {}

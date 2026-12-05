@@ -1091,10 +1091,25 @@
               "null"
             ]
           },
+          "previewPrNumber": {
+            "description": "The pull request this preview run reports on; null unless trigger is PR_PREVIEW.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "projectId": {
             "type": "string"
           },
           "sdkVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceRef": {
+            "description": "The commit the run was asked to fetch the spec at (for a PR preview, the PR head sha). Null means the branch head at fetch time; the sha actually fetched is commitSha.",
             "type": [
               "string",
               "null"
@@ -1137,8 +1152,10 @@
           "lint",
           "parentRunId",
           "prUrl",
+          "previewPrNumber",
           "projectId",
           "sdkVersion",
+          "sourceRef",
           "startedAt",
           "status",
           "steps",
@@ -1189,7 +1206,22 @@
               "null"
             ]
           },
+          "previewPrNumber": {
+            "description": "The pull request this preview run reports on; null unless trigger is PR_PREVIEW.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "sdkVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceRef": {
+            "description": "The commit the run was asked to fetch the spec at (for a PR preview, the PR head sha). Null means the branch head at fetch time; the sha actually fetched is commitSha.",
             "type": [
               "string",
               "null"
@@ -1209,7 +1241,9 @@
           "id",
           "prNumber",
           "prUrl",
+          "previewPrNumber",
           "sdkVersion",
+          "sourceRef",
           "status",
           "trigger"
         ],
@@ -1219,7 +1253,9 @@
         "enum": [
           "MANUAL",
           "WEBHOOK",
-          "RERUN"
+          "RERUN",
+          "SCHEDULE",
+          "PR_PREVIEW"
         ],
         "type": "string"
       },
