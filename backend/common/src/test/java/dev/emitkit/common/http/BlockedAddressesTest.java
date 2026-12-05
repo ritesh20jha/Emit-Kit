@@ -2,6 +2,7 @@ package dev.emitkit.common.http;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import org.junit.jupiter.api.Test;
@@ -140,6 +141,25 @@ class BlockedAddressesTest {
     assertAllowed("100.63.255.255"); // just below CGNAT
     assertAllowed("2606:4700::1111");
     assertAllowed("::ffff:8.8.8.8"); // mapped public
+  }
+
+  @Test
+  void mappedInet6Address_unwrappedAndChecked() throws UnknownHostException {
+    // getByName maps ::ffff:x.x.x.x to Inet4Address, so build the Inet6Address form directly.
+    assertThat(BlockedAddresses.isBlocked(mappedInet6("10.0.0.1"))).isTrue();
+    assertThat(BlockedAddresses.isBlocked(mappedInet6("169.254.169.254"))).isTrue();
+    assertThat(BlockedAddresses.isBlocked(mappedInet6("8.8.8.8"))).isFalse();
+  }
+
+  private static InetAddress mappedInet6(String ipv4Literal) throws UnknownHostException {
+    byte[] v4 = InetAddress.getByName(ipv4Literal).getAddress();
+    byte[] bytes = new byte[16];
+    bytes[10] = (byte) 0xff;
+    bytes[11] = (byte) 0xff;
+    System.arraycopy(v4, 0, bytes, 12, 4);
+    InetAddress address = Inet6Address.getByAddress(null, bytes, 0);
+    assertThat(address).isInstanceOf(Inet6Address.class);
+    return address;
   }
 
   private static void assertBlocked(String literal) {
