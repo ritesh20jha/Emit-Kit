@@ -22,6 +22,8 @@ import dev.emitkit.common.error.AppException;
 import dev.emitkit.common.error.ErrorCode;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.net.InetAddress;
 import java.net.Proxy;
 import java.net.ProxySelector;
@@ -203,6 +205,26 @@ class SafeHttpFetcherTest {
             fetcher(true)
                 .fetch(http("x.test", "/s"), new AuthHeader("Authorization", "x\r\nHost: evil")));
     server.verify(0, anyRequestedFor(anyUrl()));
+  }
+
+  @Test
+  void invalidAuthHeaderValue_neverAppearsInTheExceptionChain() {
+    // OkHttp redacts Authorization and Cookie in its messages but not other names, so use a custom
+    // one.
+    resolver.add("x.test", "127.0.0.1");
+
+    AppException e =
+        assertFails(
+            SPEC_FETCH_FAILED,
+            "auth header is invalid",
+            () ->
+                fetcher(true)
+                    .fetch(
+                        http("x.test", "/s"), new AuthHeader("X-Api-Key", "s3cr3t\r\nX-Evil: 1")));
+    StringWriter trace = new StringWriter();
+    e.printStackTrace(new PrintWriter(trace));
+    assertThat(e.getCause()).isNull();
+    assertThat(trace.toString()).doesNotContain("s3cr3t");
   }
 
   @Test

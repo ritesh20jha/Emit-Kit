@@ -111,7 +111,8 @@ public final class SafeHttpFetcher {
     } catch (IOException e) {
       throw fetchFailed(UNREACHABLE, true, e);
     } catch (RuntimeException e) {
-      throw fetchFailed(UNREACHABLE, false, e);
+      // No cause: an unexpected exception could carry the URL or a header value.
+      throw fetchFailed(UNREACHABLE, false, null);
     }
   }
 
@@ -136,7 +137,8 @@ public final class SafeHttpFetcher {
       try {
         request.header(auth.name(), auth.value());
       } catch (IllegalArgumentException e) {
-        throw fetchFailed("auth header is invalid", false, e);
+        // No cause: OkHttp's message can quote the header value (for names it does not redact).
+        throw fetchFailed("auth header is invalid", false, null);
       }
     }
     List<InetAddress> addresses = resolve(url.host());
