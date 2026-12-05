@@ -1,7 +1,9 @@
 package dev.emitkit.worker.messaging;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 
+import com.rabbitmq.client.BuiltinExchangeType;
 import dev.emitkit.common.messaging.ControlMessage;
 import dev.emitkit.common.messaging.GenerationJob;
 import dev.emitkit.common.messaging.Queues;
@@ -60,6 +62,19 @@ class RabbitTopologyIT {
 
     assertThat(controlRecorder.received.poll(5, TimeUnit.SECONDS))
         .isEqualTo(new ControlMessage("CANCEL", "r1"));
+  }
+
+  @Test
+  void eventsExchangeIsDurableTopic() {
+    // Passive declare proves the exchange exists; the typed declare then fails unless it is a
+    // durable topic exchange (a mismatch closes the channel with PRECONDITION_FAILED).
+    assertThatCode(() ->
+            rabbitTemplate.execute(channel -> {
+              channel.exchangeDeclarePassive(Queues.EVENTS_EXCHANGE);
+              channel.exchangeDeclare(Queues.EVENTS_EXCHANGE, BuiltinExchangeType.TOPIC, true);
+              return null;
+            }))
+        .doesNotThrowAnyException();
   }
 
   @Test

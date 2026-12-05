@@ -21,6 +21,8 @@ spring:
     username: ${SPRING_RABBITMQ_USERNAME:emitkit}
     password: ${SPRING_RABBITMQ_PASSWORD:emitkit}
     connection-timeout: 5s
+    # Simple confirms let the outbox relay wait for each send (RabbitTemplate.waitForConfirmsOrDie).
+    publisher-confirm-type: simple
   session:
     data:
       redis:
