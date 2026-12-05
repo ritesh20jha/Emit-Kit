@@ -11,6 +11,7 @@ import dev.emitkit.domain.RunArtifactRepository;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.SeverityCount;
 import dev.emitkit.domain.StepName;
+import dev.emitkit.domain.StepRunStatus;
 import dev.emitkit.domain.StepSpan;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
@@ -92,7 +93,7 @@ class RunMapper {
 
   /**
    * Steps before the current one are DONE with log lines, else SKIPPED. A step's duration comes
-   * from its row in {@code generation_run_steps} when it has one, else from its log span.
+   * from its row in {@code generation_run_steps} when the row can give one, else from its log span.
    */
   private List<StepState> steps(GenerationRun run) {
     String runId = run.getId();
@@ -107,7 +108,7 @@ class RunMapper {
     return Arrays.stream(StepName.values())
         .map(step -> {
           StepSpan span = spans.get(step);
-          Long durationMs = durationMs(rows.get(step), span);
+          Long durationMs = durationMs(run.getStatus(), rows.get(step), span);
           return new StepState(
               step,
               stepStatus(run.getStatus(), run.isDryRun(), step, currentIndex, span != null),
@@ -161,11 +162,21 @@ class RunMapper {
     return userId == null ? null : users.findById(userId).map(User::getLogin).orElse(null);
   }
 
-  /** The step row's duration when it has a row (null while running), else the log span's. */
+  /**
+   * The step row's duration when the row can give one, else the log span's. A SKIPPED row records
+   * no work, so it counts as no row. An open row (still RUNNING) is null while its run is live,
+   * since the step is running or parked. On a finished run it can stay open after a rejection,
+   * cancel, exhausted retries or crash, so the log span stands in.
+   */
   private static @Nullable Long durationMs(
-      @Nullable GenerationRunStep row, @Nullable StepSpan span) {
-    if (row != null) {
-      return elapsedMs(row.getStartedAt(), row.getFinishedAt());
+      RunStatus runStatus, @Nullable GenerationRunStep row, @Nullable StepSpan span) {
+    if (row != null && row.getStatus() != StepRunStatus.SKIPPED) {
+      if (row.getFinishedAt() != null) {
+        return elapsedMs(row.getStartedAt(), row.getFinishedAt());
+      }
+      if (!runStatus.isTerminal()) {
+        return null;
+      }
     }
     return span == null ? null : elapsedMs(span.first(), span.last());
   }

@@ -16,6 +16,7 @@ import dev.emitkit.domain.RunArtifactRepository;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
 import dev.emitkit.domain.StepName;
+import dev.emitkit.domain.StepRunStatus;
 import dev.emitkit.domain.StepSpan;
 import dev.emitkit.domain.UserRepository;
 import java.time.Instant;
@@ -24,6 +25,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /** The step states of a run, from its status, its current step and which steps logged. */
 class RunMapperStepsTest {
@@ -76,7 +78,8 @@ class RunMapperStepsTest {
     GenerationRun run = newRun();
     when(logs.findStepSpans(run.getId()))
         .thenReturn(List.of(new StepSpan(StepName.FETCH_SPEC, T0, T0.plusMillis(1000))));
-    GenerationRunStep row = row(run.getId(), StepName.FETCH_SPEC, T0, T0.plusMillis(4200));
+    GenerationRunStep row =
+        row(run.getId(), StepName.FETCH_SPEC, StepRunStatus.SUCCESS, T0, T0.plusMillis(4200));
     when(steps.findByKeyRunId(run.getId())).thenReturn(List.of(row));
 
     assertThat(fetchSpec(stepsOf(run))).extracting(StepState::durationMs).isEqualTo(4200L);
@@ -85,12 +88,62 @@ class RunMapperStepsTest {
   @Test
   void runningStepHasNullDuration() {
     GenerationRun run = newRun();
+    run.setStatus(RunStatus.RUNNING);
     when(logs.findStepSpans(run.getId()))
         .thenReturn(List.of(new StepSpan(StepName.FETCH_SPEC, T0, T0.plusMillis(1000))));
-    GenerationRunStep row = row(run.getId(), StepName.FETCH_SPEC, T0, null);
+    GenerationRunStep row = row(run.getId(), StepName.FETCH_SPEC, StepRunStatus.RUNNING, T0, null);
     when(steps.findByKeyRunId(run.getId())).thenReturn(List.of(row));
 
     assertThat(fetchSpec(stepsOf(run))).extracting(StepState::durationMs).isNull();
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = RunStatus.class,
+      names = {"FAILED", "CANCELLED"})
+  void runningRowOnTerminalRun_fallsBackToLogSpan(RunStatus status) {
+    GenerationRun run = newRun();
+    run.setStatus(status);
+    when(logs.findStepSpans(run.getId()))
+        .thenReturn(List.of(new StepSpan(StepName.FETCH_SPEC, T0, T0.plusMillis(1000))));
+    GenerationRunStep row = row(run.getId(), StepName.FETCH_SPEC, StepRunStatus.RUNNING, T0, null);
+    when(steps.findByKeyRunId(run.getId())).thenReturn(List.of(row));
+
+    assertThat(fetchSpec(stepsOf(run))).extracting(StepState::durationMs).isEqualTo(1000L);
+  }
+
+  @Test
+  void skippedRow_fallsBackToLogSpan() {
+    GenerationRun run = newRun();
+    when(logs.findStepSpans(run.getId()))
+        .thenReturn(List.of(new StepSpan(StepName.FETCH_SPEC, T0, T0.plusMillis(1000))));
+    GenerationRunStep row = row(run.getId(), StepName.FETCH_SPEC, StepRunStatus.SKIPPED, T0, T0);
+    when(steps.findByKeyRunId(run.getId())).thenReturn(List.of(row));
+
+    assertThat(fetchSpec(stepsOf(run))).extracting(StepState::durationMs).isEqualTo(1000L);
+  }
+
+  @Test
+  void mixedRowsAndNoRows_eachStepUsesItsOwnSource() {
+    GenerationRun run = newRun();
+    run.setStatus(RunStatus.SUCCESS);
+    when(logs.findStepSpans(run.getId()))
+        .thenReturn(
+            List.of(
+                new StepSpan(StepName.FETCH_SPEC, T0, T0.plusMillis(1000)),
+                new StepSpan(StepName.PARSE_SPEC, T0, T0.plusMillis(1000))));
+    GenerationRunStep row =
+        row(run.getId(), StepName.FETCH_SPEC, StepRunStatus.SUCCESS, T0, T0.plusMillis(4200));
+    when(steps.findByKeyRunId(run.getId())).thenReturn(List.of(row));
+
+    List<StepState> states = stepsOf(run);
+
+    assertThat(stepNamed(states, StepName.FETCH_SPEC))
+        .extracting(StepState::durationMs)
+        .isEqualTo(4200L);
+    assertThat(stepNamed(states, StepName.PARSE_SPEC))
+        .extracting(StepState::durationMs)
+        .isEqualTo(1000L);
   }
 
   @Test
@@ -112,17 +165,19 @@ class RunMapperStepsTest {
   }
 
   private static StepState fetchSpec(List<StepState> states) {
-    return states.stream()
-        .filter(state -> state.name() == StepName.FETCH_SPEC)
-        .findFirst()
-        .orElseThrow();
+    return stepNamed(states, StepName.FETCH_SPEC);
+  }
+
+  private static StepState stepNamed(List<StepState> states, StepName step) {
+    return states.stream().filter(state -> state.name() == step).findFirst().orElseThrow();
   }
 
   /** A step row as the repository returns it; a null {@code finishedAt} means still running. */
   private static GenerationRunStep row(
-      String runId, StepName step, Instant startedAt, Instant finishedAt) {
+      String runId, StepName step, StepRunStatus status, Instant startedAt, Instant finishedAt) {
     GenerationRunStep row = mock(GenerationRunStep.class);
     when(row.getKey()).thenReturn(new GenerationRunStepKey(runId, step));
+    when(row.getStatus()).thenReturn(status);
     when(row.getStartedAt()).thenReturn(startedAt);
     when(row.getFinishedAt()).thenReturn(finishedAt);
     return row;
