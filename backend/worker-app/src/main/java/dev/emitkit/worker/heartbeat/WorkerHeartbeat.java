@@ -65,10 +65,10 @@ public class WorkerHeartbeat {
   }
 
   private HeartbeatPayload payload() {
-    SandboxSlots sandbox = slots.getIfAvailable();
+    SandboxSlots sandbox = slots.getIfUnique();
     SandboxSlotSnapshot sandboxSlots =
         sandbox == null ? new SandboxSlotSnapshot(0, 0, 0) : sandbox.snapshot();
-    CancellationRegistry runs = registry.getIfAvailable();
+    CancellationRegistry runs = registry.getIfUnique();
     List<String> inFlight = runs == null ? List.of() : List.copyOf(runs.activeRunIds());
     return new HeartbeatPayload(
         instance.value(),

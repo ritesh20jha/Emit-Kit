@@ -29,8 +29,11 @@ public class User extends BaseEntity {
   @Column(name = "avatar_url", nullable = false, length = 255)
   private String avatarUrl;
 
-  /** Platform operator flag. Set by hand via SQL (see V24), never written by the app. */
-  @Column(name = "is_platform_admin", nullable = false)
+  /**
+   * Platform operator flag. Set by hand via SQL (see V24). Read-only to the app: Hibernate never
+   * writes it, so new rows take the database default and a login's profile update cannot change it.
+   */
+  @Column(name = "is_platform_admin", nullable = false, insertable = false, updatable = false)
   private boolean platformAdmin;
 
   @CreationTimestamp

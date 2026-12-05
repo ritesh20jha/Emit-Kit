@@ -28,6 +28,10 @@ class SandboxSlotsWiringTest {
     }
   }
 
+  /**
+   * End-to-end check that the lookup resolves. It also passed before the bean-type fix, so {@link
+   * #sandboxRunnerBeanIsDeclaredAsDockerSandboxRunner} is the regression guard.
+   */
   @Test
   void sandboxSlotsLookupResolvesTheDockerRunner() {
     try (ConfigurableApplicationContext ctx = app().run()) {

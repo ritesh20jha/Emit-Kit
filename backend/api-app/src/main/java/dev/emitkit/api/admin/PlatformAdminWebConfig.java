@@ -4,7 +4,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
-/** Registers {@link PlatformAdminInterceptor} on the admin API. */
+/** Registers {@link PlatformAdminInterceptor} on every path: the guard decides per request. */
 @Configuration(proxyBeanMethods = false)
 class PlatformAdminWebConfig implements WebMvcConfigurer {
 
@@ -16,6 +16,6 @@ class PlatformAdminWebConfig implements WebMvcConfigurer {
 
   @Override
   public void addInterceptors(InterceptorRegistry registry) {
-    registry.addInterceptor(interceptor).addPathPatterns("/api/v1/admin/**");
+    registry.addInterceptor(interceptor).addPathPatterns("/**");
   }
 }
