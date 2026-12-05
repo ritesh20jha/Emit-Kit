@@ -16,6 +16,10 @@ const table = {
 };
 
 describe("ChartCard", () => {
+  it("names the section region by its title", () => {
+    render(<ChartCard title="Runs per day" state="ready" chart={<div>CHART</div>} table={table} />);
+    expect(screen.getByRole("region", { name: "Runs per day" })).toBeInTheDocument();
+  });
   it("shows a skeleton while loading and no chart or toggle", () => {
     render(<ChartCard title="Runs per day" state="loading" chart={<div>CHART</div>} table={table} />);
     expect(screen.queryByText("CHART")).not.toBeInTheDocument();

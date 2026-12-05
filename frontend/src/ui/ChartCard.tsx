@@ -1,5 +1,5 @@
 import { ChartColumn } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { cn } from "@/lib/utils/cn";
 import { Button } from "./Button";
 import { EmptyState } from "./EmptyState";
@@ -52,14 +52,18 @@ export function ChartCard({
   table,
   className,
 }: ChartCardProps) {
+  const titleId = useId();
   // Kept across refetches: the toggle is hidden outside the ready state, but the choice survives.
   const [showTable, setShowTable] = useState(false);
 
   return (
-    <section className={cn("flex flex-col gap-3 rounded-card border border-border bg-surface p-4 shadow-raised", className)}>
+    <section
+      aria-labelledby={titleId}
+      className={cn("flex flex-col gap-3 rounded-card border border-border bg-surface p-4 shadow-raised", className)}
+    >
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
-          <h2 className="text-base font-medium text-fg">{title}</h2>
+          <h2 id={titleId} className="text-base font-medium text-fg">{title}</h2>
           {description && <p className="text-sm text-fg-muted">{description}</p>}
         </div>
         {state === "ready" && (
