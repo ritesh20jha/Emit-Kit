@@ -15,6 +15,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -43,7 +44,8 @@ public class AuditRecorder {
 
   /**
    * Adds an audit row. Fails with {@code IllegalTransactionStateException} when no transaction is
-   * active, so a row is never written on its own.
+   * active, so a row is never written on its own. Fails with {@code IllegalStateException} inside a
+   * read-only transaction, where Hibernate does not flush, so the row would be silently dropped.
    *
    * @param orgId the organization, or {@code null} for platform scope
    * @param action the action, for example {@code token.create}
@@ -58,6 +60,9 @@ public class AuditRecorder {
       @Nullable String targetType,
       @Nullable String targetId,
       Map<String, ?> metadata) {
+    if (TransactionSynchronizationManager.isCurrentTransactionReadOnly()) {
+      throw new IllegalStateException("audit rows cannot be recorded in a read-only transaction");
+    }
     Actor actor = actor();
     HttpServletRequest request = currentRequest();
     Map<String, Object> copy = new LinkedHashMap<>(metadata);

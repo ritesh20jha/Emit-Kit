@@ -20,11 +20,14 @@ import dev.emitkit.common.id.Ids;
 import dev.emitkit.common.secret.SecretCipher;
 import dev.emitkit.common.secret.SecretContext;
 import dev.emitkit.domain.AuditActorType;
+import dev.emitkit.domain.GenerationRun;
+import dev.emitkit.domain.GenerationRunRepository;
 import dev.emitkit.domain.Organization;
 import dev.emitkit.domain.OrganizationRepository;
 import dev.emitkit.domain.OutputMode;
 import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectRepository;
+import dev.emitkit.domain.RunTrigger;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
 import java.nio.charset.StandardCharsets;
@@ -86,13 +89,36 @@ class AUD01AuditAspectIT {
     }
 
     @Bean
-    AuditedSample auditedSample() {
-      return new AuditedSample();
+    AuditedSample auditedSample(JdbcTemplate jdbc) {
+      return new AuditedSample(jdbc);
     }
   }
 
   /** A test-only service whose methods are audited, each inside its own transaction. */
   static class AuditedSample {
+
+    private final JdbcTemplate jdbc;
+
+    AuditedSample(JdbcTemplate jdbc) {
+      this.jdbc = jdbc;
+    }
+
+    /** Writes a user row, then audits against a project that does not exist, so the audit fails. */
+    @Transactional
+    @Audited(
+        action = "test.insertUser",
+        targetType = "user",
+        target = "#userId",
+        org = "@auditScopes.orgOfProject('01MISSINGPROJECT0000000000')")
+    public void insertUserThenAudit(String userId, long githubId) {
+      jdbc.update(
+          "insert into users (id, github_id, login, avatar_url, created_at, updated_at)"
+              + " values (?, ?, ?, ?, now(), now())",
+          userId,
+          githubId,
+          "user-" + userId,
+          "https://avatars.example.com/u/" + githubId);
+    }
 
     @Transactional
     @Audited(
@@ -138,6 +164,7 @@ class AUD01AuditAspectIT {
   @Autowired private ProjectRepository projects;
   @Autowired private OrganizationRepository organizations;
   @Autowired private UserRepository users;
+  @Autowired private GenerationRunRepository runs;
   @MockitoBean private WebhookDispatcher dispatcher;
 
   @AfterEach
@@ -338,6 +365,61 @@ class AUD01AuditAspectIT {
   }
 
   @Test
+  void auditScopes_seePendingWritesOfTheSameTransaction() {
+    Project existing = connectedProject("webhook-secret");
+    String configId = insertConfig(existing);
+    TransactionTemplate caller = new TransactionTemplate(transactions);
+
+    // Both rows are only queued for INSERT when the lookups run, so the lookups must flush first.
+    caller.executeWithoutResult(status -> {
+      Project created =
+          projects.save(
+              new Project(
+                  null,
+                  existing.getOrgId(),
+                  "acme/pending-" + UUID.randomUUID(),
+                  "openapi.yaml",
+                  "main",
+                  OutputMode.APPEND,
+                  existing.getCreatedBy()));
+      GenerationRun run =
+          runs.save(
+              new GenerationRun(null, existing.getId(), configId, RunTrigger.MANUAL, false, null));
+
+      assertThat(scopes.orgOfProject(created.getId())).isEqualTo(existing.getOrgId());
+      assertThat(scopes.orgOfRun(run.getId())).isEqualTo(existing.getOrgId());
+    });
+  }
+
+  @Test
+  void recordInReadOnlyTransaction_failsFast() {
+    String targetId = Ids.newUlid();
+    TransactionTemplate readOnly = new TransactionTemplate(transactions);
+    readOnly.setReadOnly(true);
+
+    assertThatThrownBy(() ->
+            readOnly.executeWithoutResult(status ->
+                recorder.record(Ids.newUlid(), "test.readOnly", null, targetId, Map.of())))
+        .isInstanceOf(IllegalStateException.class);
+
+    assertThat(rowsFor(targetId)).isEmpty();
+  }
+
+  @Test
+  void auditFailure_rollsBackTheBusinessWrite() {
+    String userId = Ids.newUlid();
+    long githubId = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
+
+    assertThatThrownBy(() -> auditedSample.insertUserThenAudit(userId, githubId))
+        .isInstanceOfSatisfying(
+            AppException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.NOT_FOUND));
+
+    assertThat(
+            jdbc.queryForObject("select count(*) from users where id = ?", Integer.class, userId))
+        .isZero();
+  }
+
+  @Test
   void auditRow_visibleOnlyAfterCommit() {
     String projectId = Ids.newUlid();
     TransactionTemplate caller = new TransactionTemplate(transactions);
@@ -365,8 +447,8 @@ class AUD01AuditAspectIT {
     projects.save(project);
   }
 
-  /** A run of {@code project}, inserted directly with the config it needs. */
-  private String insertRun(Project project) {
+  /** A config of {@code project}, inserted directly. */
+  private String insertConfig(Project project) {
     String configId = Ids.newUlid();
     jdbc.update(
         "insert into project_configs (id, project_id, version, version_strategy, created_by,"
@@ -374,6 +456,12 @@ class AUD01AuditAspectIT {
         configId,
         project.getId(),
         project.getCreatedBy());
+    return configId;
+  }
+
+  /** A run of {@code project}, inserted directly with the config it needs. */
+  private String insertRun(Project project) {
+    String configId = insertConfig(project);
     String runId = Ids.newUlid();
     jdbc.update(
         "insert into generation_runs (id, project_id, config_id, trigger, status, created_at)"

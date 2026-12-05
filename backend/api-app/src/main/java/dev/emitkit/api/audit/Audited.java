@@ -15,7 +15,12 @@ import java.lang.annotation.Target;
  * change it describes.
  *
  * <p>The SpEL expressions see {@code #result}, the parameters by name, {@code #a0}-style indexes,
- * and bean references such as {@code @auditScopes}.
+ * and bean references such as {@code @auditScopes}. {@code #result} is the return value, so it
+ * shadows a parameter that is also named {@code result}; name that parameter something else.
+ *
+ * <p>The audit is applied by the Spring proxy. A call from inside the same class (a
+ * self-invocation) bypasses the proxy and records nothing, so audited methods are called through
+ * another bean.
  */
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)

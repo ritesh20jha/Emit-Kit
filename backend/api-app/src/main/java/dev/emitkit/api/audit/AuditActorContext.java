@@ -10,10 +10,14 @@ import org.jspecify.annotations.Nullable;
  * webhook delivery or an API token names its own actor even when a session is present.
  *
  * <p>Actors nest: {@link #open} pushes, and closing the returned handle restores the previous one.
+ *
+ * <p>The actor is bound to the thread that opened it. Work handed to an executor, an {@code @Async}
+ * method or a message listener runs on another thread, so it records {@code SYSTEM} unless that
+ * work opens its own context.
  */
 public final class AuditActorContext {
 
-  private static final ThreadLocal<Deque<Actor>> ACTORS = ThreadLocal.withInitial(ArrayDeque::new);
+  private static final ThreadLocal<Deque<Actor>> ACTORS = new ThreadLocal<>();
 
   private AuditActorContext() {}
 
@@ -27,14 +31,20 @@ public final class AuditActorContext {
    */
   public static Handle open(AuditActorType type, @Nullable String actorId) {
     Actor actor = new Actor(type, actorId);
-    ACTORS.get().push(actor);
+    Deque<Actor> actors = ACTORS.get();
+    if (actors == null) {
+      actors = new ArrayDeque<>();
+      ACTORS.set(actors);
+    }
+    actors.push(actor);
     return new Scope(actor);
   }
 
   /** The innermost open actor on this thread, or {@code null} when none is open. */
   @Nullable
   static Actor current() {
-    return ACTORS.get().peek();
+    Deque<Actor> actors = ACTORS.get();
+    return actors == null ? null : actors.peek();
   }
 
   /** An actor in scope: its type and its id, which is {@code null} for a type without one. */
@@ -62,6 +72,9 @@ public final class AuditActorContext {
       }
       closed = true;
       Deque<Actor> actors = ACTORS.get();
+      if (actors == null) {
+        return;
+      }
       actors.removeFirstOccurrence(actor);
       if (actors.isEmpty()) {
         ACTORS.remove();

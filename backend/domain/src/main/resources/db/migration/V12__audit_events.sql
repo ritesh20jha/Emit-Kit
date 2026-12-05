@@ -4,7 +4,7 @@
 
 CREATE TABLE audit_events (
     id          varchar(26)  PRIMARY KEY,
-    org_id      varchar(26),   -- NULL = platform scope (HLT-03). No FK, see the note below.
+    org_id      varchar(26),   -- NULL = platform scope (HLT-03). No FK: audit rows outlive their org.
     actor_type  varchar(16)  NOT NULL CONSTRAINT audit_events_actor_type_check
                     CHECK (actor_type IN ('USER', 'TOKEN', 'SYSTEM', 'WEBHOOK')),
     actor_id    varchar(255),
@@ -18,11 +18,14 @@ CREATE TABLE audit_events (
 );
 CREATE INDEX audit_events_org_created_idx ON audit_events (org_id, created_at DESC);
 
--- Append-only guard. It holds for every role, the table owner included, so it protects the
--- table today, when the app connects as the owner (see "Limitation" below).
+-- Append-only guard: UPDATE, DELETE and TRUNCATE are refused for every role, the table owner
+-- included. It is enforced by this trigger alone while the app connects as the table owner. A
+-- non-owner app DB role is an ops follow-up; until it ships, the owner can still drop the trigger.
 CREATE FUNCTION audit_events_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  -- Only audit_events_purge() sets this flag, and only for the rest of its own transaction.
+  -- Any session can set this GUC, so the guard stops application bugs, not a hostile connection.
+  -- The follow-up's REVOKE DELETE closes that gap. audit_events_purge() sets it, for its own
+  -- transaction only.
   IF TG_OP = 'DELETE' AND current_setting('emitkit.audit_purge', true) = 'on' THEN
     RETURN OLD;
   END IF;
@@ -35,7 +38,7 @@ CREATE TRIGGER audit_events_no_truncate BEFORE TRUNCATE ON audit_events
 
 -- Retention goes through this function. It takes no cutoff, so a caller cannot purge recent rows.
 CREATE FUNCTION audit_events_purge() RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path = public AS $$
+    SET search_path = public, pg_temp AS $$
 DECLARE purged bigint;
 BEGIN
   PERFORM set_config('emitkit.audit_purge', 'on', true);          -- true = this transaction only
