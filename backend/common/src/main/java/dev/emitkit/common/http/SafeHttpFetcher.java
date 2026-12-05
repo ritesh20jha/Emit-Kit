@@ -11,9 +11,11 @@ import java.net.UnknownHostException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import javax.net.SocketFactory;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
@@ -36,6 +38,12 @@ public final class SafeHttpFetcher {
   public static final int MAX_REDIRECTS = 3;
 
   private static final String UNREACHABLE = "spec URL could not be fetched";
+  private static final String HOST_BLOCKED = "host resolves to a blocked address";
+  private static final String REDIRECT_BLOCKED = "redirect target is not allowed";
+  private static final Set<Integer> REDIRECT_STATUSES = Set.of(301, 302, 303, 307, 308);
+
+  /** A scheme before the first colon, such as {@code file:} or {@code ftp:}. */
+  private static final Pattern SCHEME_PREFIX = Pattern.compile("[a-zA-Z][a-zA-Z0-9+.-]*:");
 
   /**
    * OkHttp calls only the no-argument form for a direct connection. The JDK's {@code new Socket()}
@@ -105,7 +113,7 @@ public final class SafeHttpFetcher {
   public String fetch(URI uri, @Nullable AuthHeader auth) {
     long deadline = System.nanoTime() + callTimeout.toNanos();
     try {
-      return get(checkUrl(uri), auth, deadline);
+      return followRedirects(checkUrl(uri), auth, deadline);
     } catch (AppException e) {
       throw e;
     } catch (IOException e) {
@@ -131,7 +139,33 @@ public final class SafeHttpFetcher {
     return url;
   }
 
-  private String get(HttpUrl url, @Nullable AuthHeader auth, long deadline) throws IOException {
+  /**
+   * Runs the per-hop check for every URL in the chain: one resolve, then one request. The auth
+   * header goes only to the origin of the first URL.
+   */
+  private String followRedirects(HttpUrl first, @Nullable AuthHeader auth, long deadline)
+      throws IOException {
+    HttpUrl url = first;
+    List<InetAddress> addresses = resolve(url.host(), HOST_BLOCKED);
+    for (int followed = 0; ; followed++) {
+      Reply reply = get(url, addresses, sameOrigin(first, url) ? auth : null, deadline);
+      if (reply.body() != null) {
+        return reply.body();
+      }
+      if (followed == MAX_REDIRECTS) {
+        throw fetchFailed("too many redirects", false, null);
+      }
+      url = redirectTarget(url, reply.location());
+      addresses = resolve(url.host(), REDIRECT_BLOCKED);
+    }
+  }
+
+  /** The body of a 2xx reply, or the Location of a redirect (then body is null). */
+  private record Reply(@Nullable String body, @Nullable String location) {}
+
+  private Reply get(
+      HttpUrl url, List<InetAddress> addresses, @Nullable AuthHeader auth, long deadline)
+      throws IOException {
     Request.Builder request = new Request.Builder().url(url).header("Accept", "*/*");
     if (auth != null) {
       try {
@@ -141,7 +175,6 @@ public final class SafeHttpFetcher {
         throw fetchFailed("auth header is invalid", false, null);
       }
     }
-    List<InetAddress> addresses = resolve(url.host());
     long remainingNanos = deadline - System.nanoTime();
     if (remainingNanos <= 0) {
       throw fetchFailed(UNREACHABLE, true, null);
@@ -167,9 +200,12 @@ public final class SafeHttpFetcher {
     }
   }
 
-  private static String send(OkHttpClient client, Request request) throws IOException {
+  private static Reply send(OkHttpClient client, Request request) throws IOException {
     try (Response response = client.newCall(request).execute()) {
       int status = response.code();
+      if (REDIRECT_STATUSES.contains(status)) {
+        return new Reply(null, response.header("Location"));
+      }
       if (status < 200 || status > 299) {
         boolean retryable = status == 408 || status == 429 || status >= 500;
         throw new AppException(
@@ -178,8 +214,36 @@ public final class SafeHttpFetcher {
             Map.of("status", status, "retryable", retryable),
             null);
       }
-      return readCapped(response.body().source());
+      return new Reply(readCapped(response.body().source()), null);
     }
+  }
+
+  /**
+   * Resolves a redirect's Location against the current URL. A Location that OkHttp cannot parse is
+   * a failed fetch, unless it names another scheme, which is a blocked target.
+   */
+  private HttpUrl redirectTarget(HttpUrl current, @Nullable String location) {
+    if (location == null) {
+      throw fetchFailed(UNREACHABLE, false, null);
+    }
+    HttpUrl next = current.resolve(location);
+    if (next == null) {
+      if (SCHEME_PREFIX.matcher(location).lookingAt()) {
+        throw blockedError(REDIRECT_BLOCKED);
+      }
+      throw fetchFailed(UNREACHABLE, false, null);
+    }
+    if (!next.isHttps() && !allowHttp) {
+      throw blockedError(REDIRECT_BLOCKED);
+    }
+    if (!next.encodedUsername().isEmpty() || !next.encodedPassword().isEmpty()) {
+      throw blockedError(REDIRECT_BLOCKED);
+    }
+    return next;
+  }
+
+  private static boolean sameOrigin(HttpUrl a, HttpUrl b) {
+    return a.scheme().equals(b.scheme()) && a.host().equals(b.host()) && a.port() == b.port();
   }
 
   /**
@@ -195,7 +259,7 @@ public final class SafeHttpFetcher {
     throw new AppException(ErrorCode.SPEC_TOO_LARGE, "spec is larger than 2 MB");
   }
 
-  private List<InetAddress> resolve(String host) {
+  private List<InetAddress> resolve(String host, String blockedDetail) {
     List<InetAddress> addresses;
     try {
       addresses = resolver.resolve(host);
@@ -207,7 +271,7 @@ public final class SafeHttpFetcher {
     }
     for (InetAddress address : addresses) {
       if (blocked.test(address)) {
-        throw blockedError("host resolves to a blocked address");
+        throw blockedError(blockedDetail);
       }
     }
     return addresses;

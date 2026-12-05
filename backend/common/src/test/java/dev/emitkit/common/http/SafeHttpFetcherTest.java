@@ -1,6 +1,7 @@
 package dev.emitkit.common.http;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.absent;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
@@ -18,6 +19,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import dev.emitkit.common.error.AppException;
 import dev.emitkit.common.error.ErrorCode;
 import java.io.ByteArrayOutputStream;
@@ -30,6 +32,8 @@ import java.net.ProxySelector;
 import java.net.SocketAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
+import java.security.GeneralSecurityException;
+import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -38,13 +42,20 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.zip.GZIPOutputStream;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
+import okhttp3.OkHttpClient;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class SafeHttpFetcherTest {
 
@@ -341,12 +352,231 @@ class SafeHttpFetcherTest {
     assertThat(unknown.extra()).containsEntry("retryable", false);
   }
 
+  @Test
+  void redirectToPrivateRange_blocked() {
+    resolver.add("public.test", "127.0.0.1");
+    resolver.add("internal.test", "10.0.0.5");
+    server.stubFor(
+        get(urlPathEqualTo("/a")).willReturn(redirect(302, http("internal.test", "/secret"))));
+
+    assertFails(
+        SPEC_FETCH_BLOCKED,
+        "redirect target is not allowed",
+        () -> fetcher(true).fetch(http("public.test", "/a"), null));
+    assertThat(resolver.callsFor("internal.test")).isEqualTo(1);
+    server.verify(1, anyRequestedFor(anyUrl()));
+  }
+
+  @Test
+  void redirectToHttp_whenAllowHttpFalse_blocked() throws GeneralSecurityException {
+    WireMockServer https = new WireMockServer(options().dynamicPort().dynamicHttpsPort());
+    https.start();
+    try {
+      resolver.add("secure.test", "127.0.0.1");
+      resolver.add("public.test", "127.0.0.1");
+      https.stubFor(get(urlPathEqualTo("/a")).willReturn(redirect(302, http("public.test", "/b"))));
+      server.stubFor(get(urlPathEqualTo("/b")).willReturn(ok("plain")));
+      URI start = URI.create("https://secure.test:" + https.httpsPort() + "/a");
+
+      assertFails(
+          SPEC_FETCH_BLOCKED,
+          "redirect target is not allowed",
+          () ->
+              fetcher(false, SafeHttpFetcher.CALL_TIMEOUT, trustWireMockForSecureTest())
+                  .fetch(start, null));
+      https.verify(getRequestedFor(urlPathEqualTo("/a")));
+      server.verify(0, anyRequestedFor(anyUrl()));
+    } finally {
+      https.stop();
+    }
+  }
+
+  @Test
+  void badRedirectTargets_failWithTheRightCode() {
+    resolver.add("x.test", "127.0.0.1");
+    server.stubFor(get(urlPathEqualTo("/none")).willReturn(aResponse().withStatus(302)));
+    server.stubFor(get(urlPathEqualTo("/file")).willReturn(redirect(302, "file:///etc/passwd")));
+    server.stubFor(get(urlPathEqualTo("/gone")).willReturn(redirect(302, "http://nope.test:1/s")));
+
+    AppException noLocation =
+        assertFails(
+            SPEC_FETCH_FAILED,
+            "spec URL could not be fetched",
+            () -> fetcher(true).fetch(http("x.test", "/none"), null));
+    assertThat(noLocation.extra()).containsEntry("retryable", false);
+    assertFails(
+        SPEC_FETCH_BLOCKED,
+        "redirect target is not allowed",
+        () -> fetcher(true).fetch(http("x.test", "/file"), null));
+    AppException unknownHost =
+        assertFails(
+            SPEC_FETCH_FAILED,
+            "host not found",
+            () -> fetcher(true).fetch(http("x.test", "/gone"), null));
+    assertThat(unknownHost.extra()).containsEntry("retryable", false);
+  }
+
+  @Test
+  void totalTimeoutCoversAllRedirects() {
+    resolver.add("x.test", "127.0.0.1");
+    for (int i = 0; i < 4; i++) {
+      server.stubFor(
+          get(urlPathEqualTo("/t" + i))
+              .willReturn(redirect(302, "/t" + (i + 1)).withFixedDelay(400)));
+    }
+
+    AppException e =
+        assertFails(
+            SPEC_FETCH_FAILED,
+            "spec URL could not be fetched",
+            () -> fetcher(true, Duration.ofSeconds(1)).fetch(http("x.test", "/t0"), null));
+    assertThat(e.extra()).containsEntry("retryable", true);
+  }
+
+  @Test
+  void redirectToPublicHost_followed() {
+    resolver.add("public.test", "127.0.0.1");
+    resolver.add("other.test", "127.0.0.1");
+    server.stubFor(get(urlPathEqualTo("/a")).willReturn(redirect(302, http("other.test", "/b"))));
+    server.stubFor(get(urlPathEqualTo("/b")).willReturn(ok("target")));
+
+    assertThat(fetcher(true).fetch(http("public.test", "/a"), null)).isEqualTo("target");
+  }
+
+  @Test
+  void redirectLimit_failsAfterThreeRedirects() {
+    resolver.add("x.test", "127.0.0.1");
+    stubChain("c", 4);
+
+    AppException e =
+        assertFails(
+            SPEC_FETCH_FAILED,
+            "too many redirects",
+            () -> fetcher(true).fetch(http("x.test", "/c0"), null));
+    assertThat(e.extra()).containsEntry("retryable", false);
+    server.verify(4, anyRequestedFor(anyUrl()));
+  }
+
+  @Test
+  void threeRedirects_allowed() {
+    resolver.add("x.test", "127.0.0.1");
+    stubChain("c", 3);
+
+    assertThat(fetcher(true).fetch(http("x.test", "/c0"), null)).isEqualTo("end");
+  }
+
+  @Test
+  void redirectWithRelativeLocation_resolvedAgainstCurrentUrl() {
+    resolver.add("x.test", "127.0.0.1");
+    server.stubFor(get(urlPathEqualTo("/v1/spec.yaml")).willReturn(redirect(302, "/v2/spec.yaml")));
+    server.stubFor(get(urlPathEqualTo("/v2/spec.yaml")).willReturn(ok("v2")));
+
+    assertThat(fetcher(true).fetch(http("x.test", "/v1/spec.yaml"), null)).isEqualTo("v2");
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {303, 307, 308})
+  void redirectStatus_followed(int status) {
+    resolver.add("x.test", "127.0.0.1");
+    server.stubFor(get(urlPathEqualTo("/moved")).willReturn(redirect(status, "/final")));
+    server.stubFor(get(urlPathEqualTo("/final")).willReturn(ok("body")));
+
+    assertThat(fetcher(true).fetch(http("x.test", "/moved"), null)).isEqualTo("body");
+  }
+
+  @Test
+  void authHeaderSentOnlyToFirstOrigin() {
+    resolver.add("first.test", "127.0.0.1");
+    resolver.add("second.test", "127.0.0.1");
+    server.stubFor(get(urlPathEqualTo("/a")).willReturn(redirect(302, http("second.test", "/b"))));
+    server.stubFor(get(urlPathEqualTo("/b")).willReturn(ok("body")));
+
+    String body =
+        fetcher(true)
+            .fetch(http("first.test", "/a"), new AuthHeader("Authorization", "Bearer s3cret"));
+
+    assertThat(body).isEqualTo("body");
+    server.verify(
+        getRequestedFor(urlEqualTo("/a")).withHeader("Authorization", equalTo("Bearer s3cret")));
+    server.verify(getRequestedFor(urlEqualTo("/b")).withHeader("Authorization", absent()));
+  }
+
+  @Test
+  void errorMessage_neverContainsAuthValueOrQuery() {
+    resolver.add("x.test", "127.0.0.1");
+    server.stubFor(get(urlPathEqualTo("/s")).willReturn(aResponse().withStatus(500)));
+
+    AppException e =
+        assertFails(
+            SPEC_FETCH_FAILED,
+            "spec URL returned HTTP 500",
+            () ->
+                fetcher(true)
+                    .fetch(
+                        http("x.test", "/s?token=q1"),
+                        new AuthHeader("Authorization", "Bearer s3cret")));
+    assertThat(e.getMessage()).doesNotContain("s3cret", "q1");
+    assertThat(e.extra().toString()).doesNotContain("s3cret", "q1");
+  }
+
+  @Test
+  void authHeaderToString_redactsValue() {
+    assertThat(new AuthHeader("Authorization", "Bearer s3cret").toString())
+        .isEqualTo("AuthHeader[name=Authorization, value=***]");
+  }
+
   private SafeHttpFetcher fetcher(boolean allowHttp) {
     return fetcher(allowHttp, SafeHttpFetcher.CALL_TIMEOUT);
   }
 
   private SafeHttpFetcher fetcher(boolean allowHttp, Duration callTimeout) {
-    return new SafeHttpFetcher(resolver, TEST_BLOCKED, allowHttp, callTimeout, builder -> {});
+    return fetcher(allowHttp, callTimeout, builder -> {});
+  }
+
+  private SafeHttpFetcher fetcher(
+      boolean allowHttp, Duration callTimeout, Consumer<OkHttpClient.Builder> customizer) {
+    return new SafeHttpFetcher(resolver, TEST_BLOCKED, allowHttp, callTimeout, customizer);
+  }
+
+  /** Test only: trusts WireMock's self-signed certificate, and only for the host the test uses. */
+  private static Consumer<OkHttpClient.Builder> trustWireMockForSecureTest()
+      throws GeneralSecurityException {
+    X509TrustManager trustAll =
+        new X509TrustManager() {
+          @Override
+          public void checkClientTrusted(X509Certificate[] chain, String authType) {}
+
+          @Override
+          public void checkServerTrusted(X509Certificate[] chain, String authType) {}
+
+          @Override
+          public X509Certificate[] getAcceptedIssuers() {
+            return new X509Certificate[0];
+          }
+        };
+    SSLContext ssl = SSLContext.getInstance("TLS");
+    ssl.init(null, new TrustManager[] {trustAll}, null);
+    return builder ->
+        builder
+            .sslSocketFactory(ssl.getSocketFactory(), trustAll)
+            .hostnameVerifier((hostname, session) -> "secure.test".equals(hostname));
+  }
+
+  /** Stubs {@code /<prefix>0} through {@code /<prefix><redirects>}, each a 302 to the next. */
+  private static void stubChain(String prefix, int redirects) {
+    for (int i = 0; i < redirects; i++) {
+      server.stubFor(
+          get(urlPathEqualTo("/" + prefix + i)).willReturn(redirect(302, "/" + prefix + (i + 1))));
+    }
+    server.stubFor(get(urlPathEqualTo("/" + prefix + redirects)).willReturn(ok("end")));
+  }
+
+  private static ResponseDefinitionBuilder redirect(int status, String location) {
+    return aResponse().withStatus(status).withHeader("Location", location);
+  }
+
+  private static ResponseDefinitionBuilder redirect(int status, URI location) {
+    return redirect(status, location.toString());
   }
 
   private static URI http(String host, String path) {
