@@ -26,7 +26,11 @@ export interface ChartCardProps {
   onRetry?: () => void;
   /** Shown in the empty state. Defaults to "No data for this range." */
   emptyMessage?: string;
-  /** The chart: a single Recharts <ResponsiveContainer> child. Rendered when state is "ready" and the table view is off. */
+  /**
+   * The chart: a single Recharts <ResponsiveContainer> child. Rendered when state is "ready" and the table view is off.
+   * Charts must set accessibilityLayer={false} on the Recharts chart: the wrapper is role="img", and the
+   * "Show as table" view is the accessible alternative.
+   */
   chart: ReactNode;
   /** The same data as the chart, rendered as <table> when "Show as table" is on. */
   table: {
@@ -59,6 +63,7 @@ export function ChartCard({
   return (
     <section
       aria-labelledby={titleId}
+      aria-busy={state === "loading" || undefined}
       className={cn("flex flex-col gap-3 rounded-card border border-border bg-surface p-4 shadow-raised", className)}
     >
       <div className="flex items-start justify-between gap-3">
@@ -67,7 +72,7 @@ export function ChartCard({
           {description && <p className="text-sm text-fg-muted">{description}</p>}
         </div>
         {state === "ready" && (
-          <Button variant="ghost" size="sm" aria-pressed={showTable} onClick={() => setShowTable((on) => !on)}>
+          <Button variant="ghost" size="sm" onClick={() => setShowTable((on) => !on)}>
             {showTable ? "Show as chart" : "Show as table"}
           </Button>
         )}
@@ -91,37 +96,40 @@ export function ChartCard({
 }
 
 function ChartDataTable({ table }: { table: ChartCardProps["table"] }) {
+  // Scrolls both ways inside the card: wide tables and long row lists stay within the card's height.
   return (
-    <table className="w-full text-sm">
-      <caption className="text-left text-xs text-fg-muted">{table.caption}</caption>
-      <thead>
-        <tr className="border-b border-border">
-          {table.columns.map((column) => (
-            <th key={column.key} scope="col" className="px-2 py-1.5 text-left font-medium text-fg-muted">
-              {column.label}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {table.rows.map((row, rowIndex) => (
-          <tr key={rowIndex} className="border-b border-border last:border-0">
-            {table.columns.map((column, columnIndex) => {
-              const value = row[column.key] ?? null;
-              const text = column.format ? column.format(value) : value === null ? "–" : String(value);
-              return columnIndex === 0 ? (
-                <th key={column.key} scope="row" className="px-2 py-1.5 text-left font-normal text-fg">
-                  {text}
-                </th>
-              ) : (
-                <td key={column.key} className="px-2 py-1.5 text-fg tabular-nums">
-                  {text}
-                </td>
-              );
-            })}
+    <div role="region" aria-label={table.caption} tabIndex={0} className="max-h-64 overflow-auto">
+      <table className="w-full text-sm">
+        <caption className="text-left text-xs text-fg-muted">{table.caption}</caption>
+        <thead>
+          <tr className="border-b border-border">
+            {table.columns.map((column) => (
+              <th key={column.key} scope="col" className="px-2 py-1.5 text-left font-medium text-fg-muted">
+                {column.label}
+              </th>
+            ))}
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {table.rows.map((row, rowIndex) => (
+            <tr key={rowIndex} className="border-b border-border last:border-0">
+              {table.columns.map((column, columnIndex) => {
+                const value = row[column.key] ?? null;
+                const text = column.format ? column.format(value) : value === null ? "–" : String(value);
+                return columnIndex === 0 ? (
+                  <th key={column.key} scope="row" className="px-2 py-1.5 text-left font-normal text-fg">
+                    {text}
+                  </th>
+                ) : (
+                  <td key={column.key} className="px-2 py-1.5 text-fg tabular-nums">
+                    {text}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

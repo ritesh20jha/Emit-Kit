@@ -56,9 +56,49 @@ describe("ChartCard", () => {
     expect(screen.getByRole("columnheader", { name: "Succeeded" })).toBeInTheDocument();
     expect(screen.getByRole("rowheader", { name: "2026-11-27" })).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: "–" })).toBeInTheDocument(); // null shows an en dash
-    expect(screen.getByRole("button", { name: "Show as chart" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Show as chart" })).not.toHaveAttribute("aria-pressed");
     await userEvent.click(screen.getByRole("button", { name: "Show as chart" }));
     expect(screen.getByText("CHART")).toBeInTheDocument();
+  });
+  it("labels the chart wrapper as an image named by the title", () => {
+    render(<ChartCard title="Runs per day" state="ready" chart={<div>CHART</div>} table={table} />);
+    expect(screen.getByRole("img", { name: "Runs per day" })).toHaveTextContent("CHART");
+  });
+  it("marks the section aria-busy only while loading", () => {
+    const { rerender } = render(<ChartCard title="Runs per day" state="loading" chart={null} table={table} />);
+    expect(screen.getByRole("region", { name: "Runs per day" })).toHaveAttribute("aria-busy", "true");
+    rerender(<ChartCard title="Runs per day" state="ready" chart={<div>CHART</div>} table={table} />);
+    expect(screen.getByRole("region", { name: "Runs per day" })).not.toHaveAttribute("aria-busy");
+  });
+  it("applies a column format to each cell", async () => {
+    const percent = {
+      caption: "Success rate",
+      columns: [
+        { key: "day", label: "Day" },
+        { key: "rate", label: "Rate", format: (value: number | string | null) => (value === null ? "n/a" : `${value}%`) },
+      ],
+      rows: [
+        { day: "2026-11-27", rate: 4 },
+        { day: "2026-11-28", rate: null },
+      ],
+    };
+    render(<ChartCard title="Success rate" state="ready" chart={<div>CHART</div>} table={percent} />);
+    await userEvent.click(screen.getByRole("button", { name: "Show as table" }));
+    expect(screen.getByRole("cell", { name: "4%" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "n/a" })).toBeInTheDocument();
+  });
+  it("shows numbers with String(value) when a column has no format", async () => {
+    render(<ChartCard title="Runs per day" state="ready" chart={<div>CHART</div>} table={table} />);
+    await userEvent.click(screen.getByRole("button", { name: "Show as table" }));
+    expect(screen.getByRole("cell", { name: "4" })).toBeInTheDocument();
+  });
+  it("keeps the table view across a refetch", async () => {
+    const { rerender } = render(<ChartCard title="Runs per day" state="ready" chart={<div>CHART</div>} table={table} />);
+    await userEvent.click(screen.getByRole("button", { name: "Show as table" }));
+    rerender(<ChartCard title="Runs per day" state="loading" chart={<div>CHART</div>} table={table} />);
+    rerender(<ChartCard title="Runs per day" state="ready" chart={<div>CHART</div>} table={table} />);
+    expect(screen.getByRole("table", { name: "Runs per day" })).toBeInTheDocument();
+    expect(screen.queryByText("CHART")).not.toBeInTheDocument();
   });
   it("exports ChartCard from the ui barrel", async () => {
     const barrel = await import("./index");

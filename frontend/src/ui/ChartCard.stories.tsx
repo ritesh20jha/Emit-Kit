@@ -30,11 +30,12 @@ const axisStyle = {
 function RunsChart() {
   return (
     <ResponsiveContainer width="100%" height="100%">
-      <BarChart data={RUNS_BY_DAY}>
+      <BarChart data={RUNS_BY_DAY} accessibilityLayer={false}>
         <CartesianGrid vertical={false} stroke="var(--color-border)" />
         <XAxis dataKey="day" tickLine={false} {...axisStyle} />
         <YAxis allowDecimals={false} tickLine={false} axisLine={false} {...axisStyle} />
-        <Legend />
+        {/* itemSorter={null}: keep the series order (stack and table order), not Recharts' alphabetical default. */}
+        <Legend itemSorter={null} />
         {SERIES.map(({ status, label }) => (
           <Bar
             key={status}
