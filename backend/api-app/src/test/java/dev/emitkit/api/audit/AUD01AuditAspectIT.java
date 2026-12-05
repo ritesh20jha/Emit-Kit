@@ -28,6 +28,7 @@ import dev.emitkit.domain.ProjectRepository;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -316,6 +317,27 @@ class AUD01AuditAspectIT {
   }
 
   @Test
+  void softDeletedProject_stillResolvesOrgForProjectAndRun() {
+    Project project = connectedProject("webhook-secret");
+    String runId = insertRun(project);
+    softDelete(project);
+
+    assertThat(projects.findById(project.getId())).isEmpty();
+    assertThat(scopes.orgOfProject(project.getId())).isEqualTo(project.getOrgId());
+    assertThat(scopes.orgOfRun(runId)).isEqualTo(project.getOrgId());
+  }
+
+  @Test
+  void softDeletedProject_auditRowIsStillWritten() {
+    Project project = connectedProject("webhook-secret");
+    softDelete(project);
+
+    auditedSample.scopedProject(project.getId());
+
+    assertThat(onlyRowFor(project.getId())).containsEntry("org_id", project.getOrgId());
+  }
+
+  @Test
   void auditRow_visibleOnlyAfterCommit() {
     String projectId = Ids.newUlid();
     TransactionTemplate caller = new TransactionTemplate(transactions);
@@ -335,6 +357,12 @@ class AUD01AuditAspectIT {
     Project handled = invocation.getArgument(0);
     auditedSample.createProject(handled.getOrgId(), handled.getId());
     return WebhookOutcome.ignored("test");
+  }
+
+  /** Soft-deletes the project as the app does: the row stays, and the entity hides it. */
+  private void softDelete(Project project) {
+    project.markDeleted(Instant.now());
+    projects.save(project);
   }
 
   /** A run of {@code project}, inserted directly with the config it needs. */

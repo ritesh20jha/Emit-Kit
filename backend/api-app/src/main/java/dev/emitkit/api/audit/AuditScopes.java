@@ -2,49 +2,52 @@ package dev.emitkit.api.audit;
 
 import dev.emitkit.common.error.AppException;
 import dev.emitkit.common.error.ErrorCode;
-import dev.emitkit.domain.GenerationRun;
-import dev.emitkit.domain.GenerationRunRepository;
-import dev.emitkit.domain.Project;
-import dev.emitkit.domain.ProjectRepository;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
 /**
  * Resolves the organization of a project or a run, for {@link Audited#org()} expressions such as
- * {@code @auditScopes.orgOfRun(#runId)}. A project that is soft-deleted is missing here, as it is
- * for every lookup by id.
+ * {@code @auditScopes.orgOfRun(#runId)}.
+ *
+ * <p>Deleted projects still resolve: audit rows outlive their targets, and a soft-deleted project
+ * is the target of its own {@code project.delete} row. So the lookups read the tables directly
+ * rather than through the entities, whose {@code deleted_at} restriction would hide those rows.
  */
 @Component("auditScopes")
 public class AuditScopes {
 
-  private final ProjectRepository projects;
-  private final GenerationRunRepository runs;
+  private final JdbcClient jdbc;
 
-  AuditScopes(ProjectRepository projects, GenerationRunRepository runs) {
-    this.projects = projects;
-    this.runs = runs;
+  AuditScopes(JdbcClient jdbc) {
+    this.jdbc = jdbc;
   }
 
   /**
-   * The organization id of a project.
+   * The organization id of a project, deleted or not.
    *
-   * @throws AppException NOT_FOUND when the project is missing
+   * @throws AppException NOT_FOUND when no project has this id
    */
   public String orgOfProject(String projectId) {
-    return projects
-        .findById(projectId)
-        .map(Project::getOrgId)
+    return jdbc.sql("select org_id from projects where id = :id")
+        .param("id", projectId)
+        .query(String.class)
+        .optional()
         .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "project not found"));
   }
 
   /**
-   * The organization id of a run's project.
+   * The organization id of a run's project, deleted or not. A run's project always exists, since
+   * the run references it, so the join finds nothing only when the run is missing.
    *
-   * @throws AppException NOT_FOUND when the run is missing, or when its project is
+   * @throws AppException NOT_FOUND when no run has this id
    */
   public String orgOfRun(String runId) {
-    GenerationRun run =
-        runs.findById(runId)
-            .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "run not found"));
-    return orgOfProject(run.getProjectId());
+    return jdbc.sql(
+            "select p.org_id from generation_runs r join projects p on p.id = r.project_id"
+                + " where r.id = :id")
+        .param("id", runId)
+        .query(String.class)
+        .optional()
+        .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "run not found"));
   }
 }
