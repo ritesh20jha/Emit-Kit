@@ -131,6 +131,7 @@ public class PipelineRunner {
     RunLogger log = loggers.apply(runId);
     // Resolved on first use inside a step, so a run whose steps never need VCS never asks.
     Supplier<VcsClient> vcs = once(() -> vcsProvider.forProject(project.getCreatedBy()));
+    cancellation.begin(runId);
     try {
       Optional<GenerationRun> started =
           update(
