@@ -5,6 +5,7 @@ import static dev.emitkit.domain.StepName.PARSE_SPEC;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 import dev.emitkit.common.error.TransientException;
 import dev.emitkit.domain.GenerationRun;
@@ -46,6 +47,7 @@ import dev.emitkit.worker.pipeline.RunContext;
 import dev.emitkit.worker.pipeline.RunLogger;
 import dev.emitkit.worker.pipeline.StepOutputs;
 import dev.emitkit.worker.pipeline.StepResult;
+import dev.emitkit.worker.pipeline.StepTimings;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
@@ -535,7 +537,8 @@ class WRK03FetchParseTest {
         new CancellationRegistry(runs),
         runId -> RunLogger.NOOP,
         InstantSource.system(),
-        new WorkDir(Path.of(System.getProperty("java.io.tmpdir"), "emitkit-wrk03")));
+        new WorkDir(Path.of(System.getProperty("java.io.tmpdir"), "emitkit-wrk03")),
+        mock(StepTimings.class));
   }
 
   private static PipelineStep noOp(StepName name) {

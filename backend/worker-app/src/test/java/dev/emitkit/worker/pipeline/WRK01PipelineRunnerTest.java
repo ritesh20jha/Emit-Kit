@@ -12,6 +12,7 @@ import static dev.emitkit.domain.StepName.RUN_GENERATORS;
 import static dev.emitkit.domain.StepName.SYNTAX_CHECK;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 import dev.emitkit.ai.AiProperties;
 import dev.emitkit.ai.ChatModelFactory;
@@ -530,7 +531,8 @@ class WRK01PipelineRunnerTest {
         cancellation,
         id -> recorder,
         clock,
-        new WorkDir(workRoot));
+        new WorkDir(workRoot),
+        mock(StepTimings.class));
   }
 
   private GenerationRun reload() {

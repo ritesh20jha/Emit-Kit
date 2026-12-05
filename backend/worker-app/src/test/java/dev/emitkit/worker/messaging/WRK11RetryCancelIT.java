@@ -6,6 +6,7 @@ import static dev.emitkit.domain.StepName.LINT_SPEC;
 import static dev.emitkit.domain.StepName.SYNTAX_CHECK;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.Mockito.mock;
 
 import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.common.error.TransientException;
@@ -42,6 +43,7 @@ import dev.emitkit.worker.pipeline.PipelineStep;
 import dev.emitkit.worker.pipeline.RunContext;
 import dev.emitkit.worker.pipeline.RunLogger;
 import dev.emitkit.worker.pipeline.StepResult;
+import dev.emitkit.worker.pipeline.StepTimings;
 import dev.emitkit.worker.steps.CalcVersionStep;
 import dev.emitkit.worker.steps.FinalizeStep;
 import dev.emitkit.worker.steps.RunGeneratorsStep;
@@ -660,7 +662,8 @@ class WRK11RetryCancelIT {
           transactions,
           cancellation,
           loggers,
-          workDir);
+          workDir,
+          mock(StepTimings.class));
     }
   }
 }
