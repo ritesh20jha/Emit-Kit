@@ -75,7 +75,10 @@ public class GenerationRun extends BaseEntity {
   @Column(name = "commit_sha", length = 64)
   private String commitSha;
 
-  /** The commit sha the spec was fetched at. Null until the fetch step has run. */
+  /**
+   * The commit the run was asked to fetch the spec at (for a PR preview, the PR head sha). Null
+   * means the branch head at fetch time; the sha actually fetched is {@code commitSha}.
+   */
   @Column(name = "source_ref", length = 64)
   private String sourceRef;
 

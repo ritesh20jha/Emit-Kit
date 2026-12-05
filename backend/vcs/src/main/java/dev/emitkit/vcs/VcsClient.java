@@ -69,7 +69,11 @@ public interface VcsClient {
    */
   void updateComment(String repo, int prNumber, long commentId, String body);
 
-  /** Sets the commit status {@code context} on {@code sha}. {@code targetUrl} may be null. */
+  /**
+   * Sets the commit status {@code context} on {@code sha}. {@code targetUrl} may be null. GitHub
+   * rejects an unknown sha or a description longer than 140 characters (422, mapped to {@link
+   * dev.emitkit.vcs.error.VcsConflictException}).
+   */
   void setCommitStatus(
       String repo,
       String sha,

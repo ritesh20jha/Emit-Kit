@@ -190,6 +190,14 @@ class InMemoryVcsClientTest extends VcsClientContractTest {
   }
 
   @Test
+  void inMemory_listComments_unknownPr_throwsNotFound() {
+    openPullRequest();
+
+    assertThatThrownBy(() -> fake.listComments("acme/api", 5))
+        .isInstanceOf(VcsNotFoundException.class);
+  }
+
+  @Test
   void inMemory_failNextOnNewMethods_throws() {
     openPullRequest();
     var error = new VcsAuthException("bad credentials");

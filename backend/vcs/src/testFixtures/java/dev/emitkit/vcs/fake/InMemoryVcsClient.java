@@ -298,7 +298,9 @@ public final class InMemoryVcsClient implements VcsClient {
   @Override
   public synchronized List<IssueComment> listComments(String repo, int prNumber) {
     recordCall("listComments", repo);
-    return List.copyOf(repo(repo).comments.getOrDefault(prNumber, List.of()));
+    Repo r = repo(repo);
+    requirePullRequest(r, prNumber);
+    return List.copyOf(r.comments.getOrDefault(prNumber, List.of()));
   }
 
   @Override

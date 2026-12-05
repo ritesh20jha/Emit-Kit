@@ -4,6 +4,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.findAll;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.patch;
@@ -68,6 +69,21 @@ class GitHubVcsClientCommentsTest {
     assertThat(client.listComments("acme/api", 7))
         .containsExactly(
             new IssueComment(11, "first", "emitkit-bot"), new IssueComment(12, "second", "ritesh"));
+    verify(
+        getRequestedFor(urlPathEqualTo(COMMENTS_OF_7)).withQueryParam("per_page", equalTo("100")));
+  }
+
+  @Test
+  void listComments_deletedAuthor_hasNullAuthor() {
+    stubIssue(7);
+    // GitHub sends "user": null for a comment whose account was deleted.
+    stubComments(
+        7,
+        "{\"id\":11,\"body\":\"gone\",\"url\":\"%s%s/issues/comments/11\",\"user\":null}"
+            .formatted(base, REPO));
+
+    assertThat(client.listComments("acme/api", 7))
+        .containsExactly(new IssueComment(11, "gone", null));
   }
 
   @Test
@@ -209,6 +225,11 @@ class GitHubVcsClientCommentsTest {
     assertThat(files).hasSize(101);
     assertThat(files.getFirst()).isEqualTo(new PullRequestFile("f0.yaml", "added"));
     assertThat(files.getLast()).isEqualTo(new PullRequestFile("f100.yaml", "removed"));
+    // The first request is the one without a page parameter.
+    verify(
+        getRequestedFor(urlPathEqualTo(REPO + "/pulls/7/files"))
+            .withQueryParam("per_page", equalTo("100"))
+            .withoutQueryParam("page"));
   }
 
   /** The issue payload, with its URLs pointed at the WireMock server. */

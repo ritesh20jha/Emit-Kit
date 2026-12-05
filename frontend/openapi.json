@@ -1092,6 +1092,7 @@
             ]
           },
           "previewPrNumber": {
+            "description": "The pull request this preview run reports on; null unless trigger is PR_PREVIEW.",
             "format": "int32",
             "type": [
               "integer",
@@ -1108,6 +1109,7 @@
             ]
           },
           "sourceRef": {
+            "description": "The commit the run was asked to fetch the spec at (for a PR preview, the PR head sha). Null means the branch head at fetch time; the sha actually fetched is commitSha.",
             "type": [
               "string",
               "null"
@@ -1205,6 +1207,7 @@
             ]
           },
           "previewPrNumber": {
+            "description": "The pull request this preview run reports on; null unless trigger is PR_PREVIEW.",
             "format": "int32",
             "type": [
               "integer",
@@ -1218,6 +1221,7 @@
             ]
           },
           "sourceRef": {
+            "description": "The commit the run was asked to fetch the spec at (for a PR preview, the PR head sha). Null means the branch head at fetch time; the sha actually fetched is commitSha.",
             "type": [
               "string",
               "null"

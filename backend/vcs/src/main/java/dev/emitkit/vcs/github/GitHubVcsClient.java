@@ -65,7 +65,9 @@ final class GitHubVcsClient implements VcsClient {
   private static final int REPO_PAGE_SIZE = 100;
   private static final String TAG_REF_PREFIX = "refs/tags/";
   private static final int REPO_LIMIT = 300;
-  private static final int PULL_FILES_PAGE_SIZE = 100;
+
+  /** Page size for the pull request comment and file listings, which GitHub defaults to 30. */
+  private static final int PAGE_SIZE = 100;
 
   /** Entries per tree write. Larger commits chain several trees, one per chunk. */
   private static final int TREE_ENTRY_LIMIT = 1000;
@@ -301,12 +303,10 @@ final class GitHubVcsClient implements VcsClient {
 
   /** Reads the comments through the issue, which shares the pull request's number. */
   @Override
-  // getUserName() reads the login already in the payload; getUser() costs one call per comment.
-  @SuppressWarnings("deprecation")
   public List<IssueComment> listComments(String repo, int prNumber) {
     try {
-      return github.getRepository(repo).getIssue(prNumber).getComments().stream()
-          .map(c -> new IssueComment(c.getId(), c.getBody(), c.getUserName()))
+      return prComments(repo, prNumber).stream()
+          .map(c -> new IssueComment(c.getId(), c.getBody(), authorLogin(c)))
           .toList();
     } catch (IOException | GHException e) {
       throw GitHubErrors.map(e);
@@ -318,7 +318,7 @@ final class GitHubVcsClient implements VcsClient {
   public void updateComment(String repo, int prNumber, long commentId, String body) {
     try {
       GHIssueComment comment =
-          github.getRepository(repo).getIssue(prNumber).getComments().stream()
+          prComments(repo, prNumber).stream()
               .filter(c -> c.getId() == commentId)
               .findFirst()
               .orElseThrow(() -> new VcsNotFoundException("comment not found: " + commentId));
@@ -353,7 +353,7 @@ final class GitHubVcsClient implements VcsClient {
           .getRepository(repo)
           .getPullRequest(prNumber)
           .listFiles()
-          .withPageSize(PULL_FILES_PAGE_SIZE)
+          .withPageSize(PAGE_SIZE)
           .toList()
           .stream()
           .map(f -> new PullRequestFile(f.getFilename(), f.getStatus()))
@@ -447,6 +447,34 @@ final class GitHubVcsClient implements VcsClient {
           core.getLimit(), core.getRemaining(), Instant.ofEpochSecond(core.getResetEpochSeconds()));
     } catch (IOException e) {
       throw GitHubErrors.map(e);
+    }
+  }
+
+  /**
+   * The pull request's comments, oldest first, in pages of {@link #PAGE_SIZE}. The default page of
+   * 30 would drop the comments past it.
+   */
+  private List<GHIssueComment> prComments(String repo, int prNumber) throws IOException {
+    return github
+        .getRepository(repo)
+        .getIssue(prNumber)
+        .listComments()
+        .withPageSize(PAGE_SIZE)
+        .toList();
+  }
+
+  /**
+   * The login of the comment's author, or null when GitHub sends no user for it (a deleted
+   * account). getUserName() reads the login already in the payload; getUser() costs one call per
+   * comment.
+   */
+  @SuppressWarnings("deprecation")
+  private static @Nullable String authorLogin(GHIssueComment comment) {
+    try {
+      return comment.getUserName();
+    } catch (NullPointerException deletedAuthor) {
+      // kohsuke calls user.getLogin() with no null check, and the payload's "user" is null here.
+      return null;
     }
   }
 
