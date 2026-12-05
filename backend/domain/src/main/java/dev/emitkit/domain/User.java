@@ -29,6 +29,10 @@ public class User extends BaseEntity {
   @Column(name = "avatar_url", nullable = false, length = 255)
   private String avatarUrl;
 
+  /** Platform operator flag. Set by hand via SQL (see V24), never written by the app. */
+  @Column(name = "is_platform_admin", nullable = false)
+  private boolean platformAdmin;
+
   @CreationTimestamp
   @Column(name = "created_at", nullable = false, updatable = false)
   private Instant createdAt;
@@ -79,6 +83,11 @@ public class User extends BaseEntity {
 
   public String getAvatarUrl() {
     return avatarUrl;
+  }
+
+  /** Whether this user is a platform operator. There is no setter: the flag is set by SQL only. */
+  public boolean isPlatformAdmin() {
+    return platformAdmin;
   }
 
   public Instant getCreatedAt() {
