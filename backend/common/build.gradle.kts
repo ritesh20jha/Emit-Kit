@@ -11,7 +11,7 @@ dependencies {
     compileOnly(libs.spring.boot.core)
     compileOnly(libs.spring.boot.autoconfigure)
     compileOnly(libs.spring.boot.health)
-    compileOnly(libs.jspecify)
+    api(libs.jspecify)
     testImplementation(libs.testcontainers.junit.jupiter)
     testImplementation(libs.testcontainers.vault)
     testImplementation(libs.wiremock.standalone)
