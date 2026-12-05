@@ -1,0 +1,26 @@
+# Egress proxy for publish sandbox containers (PUB-03). Only the sandbox daemon runs this.
+# Start: DOCKER_HOST=unix:///run/emitkit-sandbox/docker.sock docker compose -f deploy/sandbox/publish-egress/docker-compose.yml up -d
+# Test:  deploy/sandbox/publish-egress/test.sh
+# Network names and the container name are fixed by the ticket, so one stack per daemon.
+services:
+  proxy:
+    container_name: emitkit-publish-proxy
+    image: ubuntu/squid:6.6-24.04_beta
+    restart: unless-stopped
+    environment:
+      PUBLISH_ALLOWLIST: ${PUBLISH_ALLOWLIST:-}
+      PUBLISH_PLAIN_HTTP_HOSTS: ${PUBLISH_PLAIN_HTTP_HOSTS:-}
+      PUBLISH_PLAIN_HTTP_PORTS: ${PUBLISH_PLAIN_HTTP_PORTS:-}
+    entrypoint: ["sh", "-c", "/render-allowlist.sh && (tail -n0 -F /var/log/squid/access.log &) && exec squid -N -f /etc/squid/squid.conf"]
+    volumes:
+      - ./render-allowlist.sh:/render-allowlist.sh:ro
+      - ./squid.conf:/etc/squid/squid.conf:ro
+      - ./overlay.d:/etc/squid/overlay.d:ro
+    networks: [emitkit-publish, publish-egress]
+
+networks:
+  emitkit-publish:
+    name: emitkit-publish
+    internal: true
+  publish-egress:
+    name: publish-egress
