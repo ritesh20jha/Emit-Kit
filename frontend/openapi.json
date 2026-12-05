@@ -559,6 +559,9 @@
           "id": {
             "type": "string"
           },
+          "isPlatformAdmin": {
+            "type": "boolean"
+          },
           "login": {
             "type": "string"
           },
@@ -579,6 +582,7 @@
           "avatarUrl",
           "features",
           "id",
+          "isPlatformAdmin",
           "login",
           "name",
           "orgs"

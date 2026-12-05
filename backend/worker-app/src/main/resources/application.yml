@@ -2,6 +2,12 @@ spring:
   # Migrations belong to the API (the domain's Flyway scripts); the worker only validates the schema.
   flyway:
     enabled: false
+  # The heartbeat shares the scheduler with SandboxSweeper and WorkDirSweeper; one thread would let a
+  # slow sweep delay the heartbeat past its 30 s TTL.
+  task:
+    scheduling:
+      pool:
+        size: 4
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/emitkit}
     username: ${SPRING_DATASOURCE_USERNAME:emitkit}

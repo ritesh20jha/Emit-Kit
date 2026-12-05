@@ -627,6 +627,7 @@ export interface components {
             avatarUrl: string;
             features: components["schemas"]["FeatureFlag"][];
             id: string;
+            isPlatformAdmin: boolean;
             login: string;
             name: string | null;
             orgs: components["schemas"]["OrgMembership"][];

@@ -41,7 +41,7 @@ import org.slf4j.LoggerFactory;
  * rootfs) and memory-backed under runsc. So "cannot write outside /work" means no persistent
  * writes.
  */
-public class DockerSandboxRunner implements SandboxRunner {
+public class DockerSandboxRunner implements SandboxRunner, SandboxSlots {
 
   private static final String IO = "/io";
   private static final String OUT_TAR = "out/out.tar";
@@ -85,6 +85,13 @@ public class DockerSandboxRunner implements SandboxRunner {
     } finally {
       permits.release();
     }
+  }
+
+  @Override
+  public SandboxSlotSnapshot snapshot() {
+    int total = properties.maxConcurrent();
+    return new SandboxSlotSnapshot(
+        total - permits.availablePermits(), total, permits.getQueueLength());
   }
 
   private void acquirePermit(CancellationToken token) {
