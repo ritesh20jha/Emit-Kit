@@ -203,6 +203,7 @@ class OutboxRelayIT {
 
     brokerDownRelay().relay();
 
+    assertThat(output.getAll()).doesNotContain(canary);
     String line =
         output
             .getAll()
@@ -210,7 +211,7 @@ class OutboxRelayIT {
             .filter(l -> l.contains("outbox relay stopped"))
             .findFirst()
             .orElseThrow(() -> new AssertionError("no relay WARN line captured"));
-    assertThat(line).contains(event.id()).contains("RunFinished").doesNotContain(canary);
+    assertThat(line).contains(event.id()).contains("RunFinished");
   }
 
   /** A transaction template whose transactions always roll back, after their callback has run. */

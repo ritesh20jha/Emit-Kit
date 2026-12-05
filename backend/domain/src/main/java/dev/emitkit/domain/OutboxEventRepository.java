@@ -21,7 +21,10 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, String
       nativeQuery = true)
   List<OutboxEvent> lockUnpublished(@Param("limit") int limit);
 
-  /** Deletes published rows older than the cutoff and returns how many were removed. */
+  /**
+   * Deletes published rows older than the cutoff and returns how many were removed. Call only
+   * inside a transaction.
+   */
   @Modifying
   @Query(value = "DELETE FROM outbox_events WHERE published_at < :cutoff", nativeQuery = true)
   int deletePublishedBefore(@Param("cutoff") Instant cutoff);

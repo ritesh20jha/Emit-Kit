@@ -3,6 +3,10 @@ spring:
     execution:
       # Keep Boot's applicationTaskExecutor even though OrgSyncConfig declares its own Executor bean.
       mode: force
+    scheduling:
+      pool:
+        # The outbox relay ticks every second and must not wait behind nightly jobs (each is ShedLocked).
+        size: 4
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/emitkit}
     username: ${SPRING_DATASOURCE_USERNAME:emitkit}

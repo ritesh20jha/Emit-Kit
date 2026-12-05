@@ -62,8 +62,11 @@ class OutboxRelay {
           row.markPublished(Instant.now());
         } catch (RuntimeException e) {
           row.recordFailedAttempt();
-          // Id and type only: the payload is never logged.
-          LOG.warn("outbox relay stopped: event {} ({})", row.getId(), row.getType(), e);
+          // Id and type only: the payload is never logged. The stack trace goes to DEBUG so a
+          // failing broker does not log one per tick.
+          LOG.warn(
+              "outbox relay stopped: event {} ({}): {}", row.getId(), row.getType(), e.toString());
+          LOG.debug("outbox relay failure detail", e);
           return;
         }
       }

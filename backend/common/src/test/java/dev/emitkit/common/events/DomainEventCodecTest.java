@@ -4,10 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -17,6 +19,8 @@ class DomainEventCodecTest {
   private static final String ID = "01HZ0000000000000000000001";
   private static final String ORG = "01HZ0000000000000000000002";
   private static final Instant OCCURRED = Instant.parse("2026-11-29T10:15:30Z");
+  private static final String TEST_NOTIFICATION_DATA =
+      "{\"channelId\":\"chan-1\",\"requestedByUserId\":\"user-1\"}";
 
   @Test
   void runFinished_toJson_envelopeHasFixedKeysAndNullsWritten() {
@@ -46,58 +50,11 @@ class DomainEventCodecTest {
 
   @Test
   void everyType_roundTripsThroughFromJson() {
-    List<DomainEvent> events =
-        List.of(
-            new RunFinished(
-                ID,
-                ORG,
-                OCCURRED,
-                "run-1",
-                "proj-1",
-                "acme/sdk",
-                null,
-                "FAILED",
-                "SCHEDULED",
-                null,
-                null,
-                "BUILD_FAILED"),
-            new ApprovalRequested(ID, ORG, OCCURRED, "run-1", "proj-1", "acme/sdk", 3),
-            new PrOpened(
-                ID,
-                ORG,
-                OCCURRED,
-                "run-1",
-                "proj-1",
-                "acme/sdk",
-                42,
-                "https://github.com/acme/sdk/pull/42"),
-            new ReleaseTagged(ID, ORG, OCCURRED, "proj-1", "acme/sdk", "sdk/v1.2.0", "abc123", 42),
-            new PublishFinished(
-                ID, ORG, OCCURRED, "pub-1", "proj-1", "tgt-1", "NPM", "FAILED", null, "E_PUBLISH"),
-            new InviteCreated(
-                ID,
-                ORG,
-                OCCURRED,
-                "inv-1",
-                "dev@example.com",
-                "ADMIN",
-                "user-1",
-                OCCURRED.plusSeconds(86_400)),
-            new TestNotification(ID, ORG, OCCURRED, "chan-1", "user-1"));
+    List<DomainEvent> roundTripped =
+        samples().stream().map(DomainEventCodec::toJson).map(DomainEventCodec::fromJson).toList();
 
-    assertThat(events)
-        .extracting(DomainEvent::type)
-        .containsExactlyInAnyOrder(
-            "RunFinished",
-            "ApprovalRequested",
-            "PrOpened",
-            "ReleaseTagged",
-            "PublishFinished",
-            "InviteCreated",
-            "TestNotification");
-    for (DomainEvent e : events) {
-      assertThat(DomainEventCodec.fromJson(DomainEventCodec.toJson(e))).as(e.type()).isEqualTo(e);
-    }
+    assertThat(roundTripped).isEqualTo(samples());
+    assertThat(roundTripped).extracting(DomainEvent::type).containsOnly(permittedTypeNames());
   }
 
   @Test
@@ -123,44 +80,11 @@ class DomainEventCodecTest {
 
   @Test
   void projectId_isTheComponentForProjectEvents_andNullForOrgEvents() {
-    assertThat(
-            new RunFinished(
-                    ID,
-                    ORG,
-                    OCCURRED,
-                    "run-1",
-                    "proj-1",
-                    "acme/sdk",
-                    null,
-                    "SUCCESS",
-                    "MANUAL",
-                    null,
-                    null,
-                    null)
-                .projectId())
-        .isEqualTo("proj-1");
-    assertThat(
-            new ApprovalRequested(ID, ORG, OCCURRED, "run-1", "proj-1", "acme/sdk", 1).projectId())
-        .isEqualTo("proj-1");
-    assertThat(
-            new PrOpened(ID, ORG, OCCURRED, "run-1", "proj-1", "acme/sdk", 1, "https://x/pull/1")
-                .projectId())
-        .isEqualTo("proj-1");
-    assertThat(
-            new ReleaseTagged(ID, ORG, OCCURRED, "proj-1", "acme/sdk", "sdk/v1", "abc", 1)
-                .projectId())
-        .isEqualTo("proj-1");
-    assertThat(
-            new PublishFinished(
-                    ID, ORG, OCCURRED, "pub-1", "proj-1", "tgt-1", "NPM", "SUCCEEDED", null, null)
-                .projectId())
-        .isEqualTo("proj-1");
-    assertThat(
-            new InviteCreated(
-                    ID, ORG, OCCURRED, "inv-1", "dev@example.com", "ADMIN", "user-1", OCCURRED)
-                .projectId())
-        .isNull();
-    assertThat(new TestNotification(ID, ORG, OCCURRED, "chan-1", "user-1").projectId()).isNull();
+    for (DomainEvent e : samples()) {
+      String expected =
+          e instanceof InviteCreated || e instanceof TestNotification ? null : "proj-1";
+      assertThat(e.projectId()).as(e.type()).isEqualTo(expected);
+    }
   }
 
   @Test
@@ -226,48 +150,114 @@ class DomainEventCodecTest {
   }
 
   @ParameterizedTest
-  @ValueSource(
-      strings = {
+  @MethodSource("malformedEnvelopes")
+  void fromJson_malformedEnvelope_throwsIllegalArgument(String json) {
+    assertThatThrownBy(() -> DomainEventCodec.fromJson(json))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  /** One sample per permitted type, plus a second RunFinished with every nullable field set. */
+  private static List<DomainEvent> samples() {
+    return List.of(
+        new RunFinished(
+            ID,
+            ORG,
+            OCCURRED,
+            "run-1",
+            "proj-1",
+            "acme/sdk",
+            null,
+            "FAILED",
+            "SCHEDULED",
+            null,
+            null,
+            "BUILD_FAILED"),
+        new RunFinished(
+            ID,
+            ORG,
+            OCCURRED,
+            "run-2",
+            "proj-1",
+            "acme/sdk",
+            "src-1",
+            "FAILED",
+            "MANUAL",
+            "1.2.0",
+            1234L,
+            "BUILD_FAILED"),
+        new ApprovalRequested(ID, ORG, OCCURRED, "run-1", "proj-1", "acme/sdk", 3),
+        new PrOpened(
+            ID,
+            ORG,
+            OCCURRED,
+            "run-1",
+            "proj-1",
+            "acme/sdk",
+            42,
+            "https://github.com/acme/sdk/pull/42"),
+        new ReleaseTagged(ID, ORG, OCCURRED, "proj-1", "acme/sdk", "sdk/v1.2.0", "abc123", 42),
+        new PublishFinished(
+            ID, ORG, OCCURRED, "pub-1", "proj-1", "tgt-1", "NPM", "FAILED", null, "E_PUBLISH"),
+        new InviteCreated(
+            ID,
+            ORG,
+            OCCURRED,
+            "inv-1",
+            "dev@example.com",
+            "ADMIN",
+            "user-1",
+            OCCURRED.plusSeconds(86_400)),
+        new TestNotification(ID, ORG, OCCURRED, "chan-1", "user-1"));
+  }
+
+  private static String[] permittedTypeNames() {
+    return Arrays.stream(DomainEvent.class.getPermittedSubclasses())
+        .map(Class::getSimpleName)
+        .toArray(String[]::new);
+  }
+
+  /** Builds an envelope from the given parts. A null id, occurredAt or data leaves that key out. */
+  private static String envelope(String type, String id, String occurredAt, String data) {
+    List<String> fields = new ArrayList<>();
+    if (id != null) {
+      fields.add("\"id\":\"" + id + "\"");
+    }
+    fields.add("\"type\":\"" + type + "\"");
+    fields.add("\"orgId\":\"" + ORG + "\"");
+    if (occurredAt != null) {
+      fields.add("\"occurredAt\":\"" + occurredAt + "\"");
+    }
+    if (data != null) {
+      fields.add("\"data\":" + data);
+    }
+    return "{" + String.join(",", fields) + "}";
+  }
+
+  static List<String> malformedEnvelopes() {
+    String when = OCCURRED.toString();
+    return List.of(
         // not JSON at all
         "{not json",
         // valid JSON, but not an object
         "[]",
         // no data object
-        "{\"id\":\""
-            + ID
-            + "\",\"type\":\"TestNotification\",\"orgId\":\""
-            + ORG
-            + "\",\"occurredAt\":\"2026-11-29T10:15:30Z\"}",
+        envelope("TestNotification", ID, when, null),
         // data is not an object
-        "{\"id\":\""
-            + ID
-            + "\",\"type\":\"TestNotification\",\"orgId\":\""
-            + ORG
-            + "\",\"occurredAt\":\"2026-11-29T10:15:30Z\",\"data\":[]}",
+        envelope("TestNotification", ID, when, "[]"),
         // required data field missing
-        "{\"id\":\""
-            + ID
-            + "\",\"type\":\"TestNotification\",\"orgId\":\""
-            + ORG
-            + "\",\"occurredAt\":\"2026-11-29T10:15:30Z\",\"data\":{\"channelId\":\"chan-1\"}}",
+        envelope("TestNotification", ID, when, "{\"channelId\":\"chan-1\"}"),
+        // id missing
+        envelope("TestNotification", null, when, TEST_NOTIFICATION_DATA),
+        // occurredAt missing
+        envelope("TestNotification", ID, null, TEST_NOTIFICATION_DATA),
         // occurredAt is not an Instant
-        "{\"id\":\""
-            + ID
-            + "\",\"type\":\"TestNotification\",\"orgId\":\""
-            + ORG
-            + "\",\"occurredAt\":\"yesterday\",\"data\":{\"channelId\":\"chan-1\","
-            + "\"requestedByUserId\":\"user-1\"}}",
+        envelope("TestNotification", ID, "yesterday", TEST_NOTIFICATION_DATA),
         // integer field given as a string
-        "{\"id\":\""
-            + ID
-            + "\",\"type\":\"PrOpened\",\"orgId\":\""
-            + ORG
-            + "\",\"occurredAt\":\"2026-11-29T10:15:30Z\",\"data\":{\"runId\":\"r\","
-            + "\"projectId\":\"p\",\"repoFullName\":\"a/b\",\"prNumber\":\"42\","
-            + "\"prUrl\":\"https://x/pull/42\"}}"
-      })
-  void fromJson_malformedEnvelope_throwsIllegalArgument(String json) {
-    assertThatThrownBy(() -> DomainEventCodec.fromJson(json))
-        .isInstanceOf(IllegalArgumentException.class);
+        envelope(
+            "PrOpened",
+            ID,
+            when,
+            "{\"runId\":\"r\",\"projectId\":\"p\",\"repoFullName\":\"a/b\","
+                + "\"prNumber\":\"42\",\"prUrl\":\"https://x/pull/42\"}"));
   }
 }
