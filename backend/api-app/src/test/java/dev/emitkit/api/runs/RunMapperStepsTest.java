@@ -7,6 +7,9 @@ import static org.mockito.Mockito.when;
 import dev.emitkit.api.runs.StepState.StepStatus;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunLogRepository;
+import dev.emitkit.domain.GenerationRunStep;
+import dev.emitkit.domain.GenerationRunStepKey;
+import dev.emitkit.domain.GenerationRunStepRepository;
 import dev.emitkit.domain.LintResultRepository;
 import dev.emitkit.domain.RunApprovalRepository;
 import dev.emitkit.domain.RunArtifactRepository;
@@ -18,6 +21,7 @@ import dev.emitkit.domain.UserRepository;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -27,9 +31,11 @@ class RunMapperStepsTest {
   private static final Instant T0 = Instant.parse("2026-03-01T10:00:00Z");
 
   private final GenerationRunLogRepository logs = mock(GenerationRunLogRepository.class);
+  private final GenerationRunStepRepository steps = mock(GenerationRunStepRepository.class);
   private final RunMapper mapper =
       new RunMapper(
           logs,
+          steps,
           mock(LintResultRepository.class),
           mock(RunApprovalRepository.class),
           mock(RunArtifactRepository.class),
@@ -63,6 +69,63 @@ class RunMapperStepsTest {
     assertThat(states)
         .containsExactly(
             Arrays.stream(expected.split(",")).map(StepStatus::valueOf).toArray(StepStatus[]::new));
+  }
+
+  @Test
+  void stepDurationComesFromTheStepTable() {
+    GenerationRun run = newRun();
+    when(logs.findStepSpans(run.getId()))
+        .thenReturn(List.of(new StepSpan(StepName.FETCH_SPEC, T0, T0.plusMillis(1000))));
+    GenerationRunStep row = row(run.getId(), StepName.FETCH_SPEC, T0, T0.plusMillis(4200));
+    when(steps.findByKeyRunId(run.getId())).thenReturn(List.of(row));
+
+    assertThat(fetchSpec(stepsOf(run))).extracting(StepState::durationMs).isEqualTo(4200L);
+  }
+
+  @Test
+  void runningStepHasNullDuration() {
+    GenerationRun run = newRun();
+    when(logs.findStepSpans(run.getId()))
+        .thenReturn(List.of(new StepSpan(StepName.FETCH_SPEC, T0, T0.plusMillis(1000))));
+    GenerationRunStep row = row(run.getId(), StepName.FETCH_SPEC, T0, null);
+    when(steps.findByKeyRunId(run.getId())).thenReturn(List.of(row));
+
+    assertThat(fetchSpec(stepsOf(run))).extracting(StepState::durationMs).isNull();
+  }
+
+  @Test
+  void noRows_fallsBackToLogSpan() {
+    GenerationRun run = newRun();
+    when(steps.findByKeyRunId(run.getId())).thenReturn(List.of());
+    when(logs.findStepSpans(run.getId()))
+        .thenReturn(List.of(new StepSpan(StepName.FETCH_SPEC, T0, T0.plusMillis(1000))));
+
+    assertThat(fetchSpec(stepsOf(run))).extracting(StepState::durationMs).isEqualTo(1000L);
+  }
+
+  private static GenerationRun newRun() {
+    return new GenerationRun(null, "project", "config", RunTrigger.MANUAL, false, T0);
+  }
+
+  private List<StepState> stepsOf(GenerationRun run) {
+    return mapper.toDetail(run).steps();
+  }
+
+  private static StepState fetchSpec(List<StepState> states) {
+    return states.stream()
+        .filter(state -> state.name() == StepName.FETCH_SPEC)
+        .findFirst()
+        .orElseThrow();
+  }
+
+  /** A step row as the repository returns it; a null {@code finishedAt} means still running. */
+  private static GenerationRunStep row(
+      String runId, StepName step, Instant startedAt, Instant finishedAt) {
+    GenerationRunStep row = mock(GenerationRunStep.class);
+    when(row.getKey()).thenReturn(new GenerationRunStepKey(runId, step));
+    when(row.getStartedAt()).thenReturn(startedAt);
+    when(row.getFinishedAt()).thenReturn(finishedAt);
+    return row;
   }
 
   private static List<StepSpan> spans(String logged, StepName current) {

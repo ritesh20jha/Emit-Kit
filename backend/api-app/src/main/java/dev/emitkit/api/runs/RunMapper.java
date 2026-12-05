@@ -3,6 +3,8 @@ package dev.emitkit.api.runs;
 import dev.emitkit.api.runs.StepState.StepStatus;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunLogRepository;
+import dev.emitkit.domain.GenerationRunStep;
+import dev.emitkit.domain.GenerationRunStepRepository;
 import dev.emitkit.domain.LintResultRepository;
 import dev.emitkit.domain.RunApprovalRepository;
 import dev.emitkit.domain.RunArtifactRepository;
@@ -27,6 +29,7 @@ import org.springframework.stereotype.Component;
 class RunMapper {
 
   private final GenerationRunLogRepository logs;
+  private final GenerationRunStepRepository stepRows;
   private final LintResultRepository lintResults;
   private final RunApprovalRepository approvals;
   private final RunArtifactRepository artifacts;
@@ -34,11 +37,13 @@ class RunMapper {
 
   RunMapper(
       GenerationRunLogRepository logs,
+      GenerationRunStepRepository stepRows,
       LintResultRepository lintResults,
       RunApprovalRepository approvals,
       RunArtifactRepository artifacts,
       UserRepository users) {
     this.logs = logs;
+    this.stepRows = stepRows;
     this.lintResults = lintResults;
     this.approvals = approvals;
     this.artifacts = artifacts;
@@ -85,17 +90,24 @@ class RunMapper {
         artifacts.findByRunId(runId).isPresent());
   }
 
-  /** Steps before the current one are DONE with log lines, else SKIPPED. */
+  /**
+   * Steps before the current one are DONE with log lines, else SKIPPED. A step's duration comes
+   * from its row in {@code generation_run_steps} when it has one, else from its log span.
+   */
   private List<StepState> steps(GenerationRun run) {
+    String runId = run.getId();
     Map<StepName, StepSpan> spans =
-        logs.findStepSpans(run.getId()).stream()
+        logs.findStepSpans(runId).stream()
             .collect(Collectors.toMap(StepSpan::step, Function.identity()));
+    Map<StepName, GenerationRunStep> rows =
+        stepRows.findByKeyRunId(runId).stream()
+            .collect(Collectors.toMap(row -> row.getKey().getStep(), Function.identity()));
     StepName current = run.getCurrentStep();
     int currentIndex = current == null ? -1 : current.ordinal();
     return Arrays.stream(StepName.values())
         .map(step -> {
           StepSpan span = spans.get(step);
-          Long durationMs = span == null ? null : elapsedMs(span.first(), span.last());
+          Long durationMs = durationMs(rows.get(step), span);
           return new StepState(
               step,
               stepStatus(run.getStatus(), run.isDryRun(), step, currentIndex, span != null),
@@ -147,6 +159,15 @@ class RunMapper {
 
   private @Nullable String loginOf(@Nullable String userId) {
     return userId == null ? null : users.findById(userId).map(User::getLogin).orElse(null);
+  }
+
+  /** The step row's duration when it has a row (null while running), else the log span's. */
+  private static @Nullable Long durationMs(
+      @Nullable GenerationRunStep row, @Nullable StepSpan span) {
+    if (row != null) {
+      return elapsedMs(row.getStartedAt(), row.getFinishedAt());
+    }
+    return span == null ? null : elapsedMs(span.first(), span.last());
   }
 
   private static @Nullable Long elapsedMs(@Nullable Instant from, @Nullable Instant to) {
