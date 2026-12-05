@@ -66,6 +66,8 @@ lettuce-core = { module = "io.lettuce:lettuce-core" }
 spring-boot-data-redis = { module = "org.springframework.boot:spring-boot-data-redis" }
 awaitility = { module = "org.awaitility:awaitility", version.ref = "awaitility" }
 spring-boot-starter-amqp = { module = "org.springframework.boot:spring-boot-starter-amqp" }
+# AOP for @Audited. Boot 4 names the AOP starter "aspectj" (Boot 3 called it "aop"); AspectJ is BOM-managed.
+spring-boot-starter-aspectj = { module = "org.springframework.boot:spring-boot-starter-aspectj" }
 spring-boot-testcontainers = { module = "org.springframework.boot:spring-boot-testcontainers" }
 springdoc-openapi-webmvc = { module = "org.springdoc:springdoc-openapi-starter-webmvc-api", version.ref = "springdoc" }
 spring-vault-core = { module = "org.springframework.vault:spring-vault-core", version.ref = "spring-vault" }
