@@ -35,6 +35,8 @@ dependencies {
     implementation(libs.spring.boot.starter.data.redis)
 
     testImplementation(libs.spring.boot.test)
+    // Mockito, for unit tests of the pipeline's collaborators (StepTimings, repositories).
+    testImplementation(libs.spring.boot.starter.test)
     testImplementation(libs.spring.boot.testcontainers)
     testImplementation(libs.testcontainers.junit.jupiter)
     testImplementation(libs.testcontainers.rabbitmq)

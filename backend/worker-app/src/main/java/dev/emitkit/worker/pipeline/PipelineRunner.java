@@ -11,6 +11,7 @@ import dev.emitkit.domain.ProjectConfigRepository;
 import dev.emitkit.domain.ProjectRepository;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.StepName;
+import dev.emitkit.domain.StepRunStatus;
 import dev.emitkit.vcs.VcsClient;
 import dev.emitkit.vcs.VcsProvider;
 import dev.emitkit.worker.logs.RunLoggerFactory;
@@ -60,6 +61,7 @@ public class PipelineRunner {
   private final Function<String, RunLogger> loggers;
   private final InstantSource clock;
   private final WorkDir workDir;
+  private final StepTimings timings;
 
   @Autowired
   public PipelineRunner(
@@ -71,7 +73,8 @@ public class PipelineRunner {
       PlatformTransactionManager transactionManager,
       CancellationRegistry cancellation,
       RunLoggerFactory loggers,
-      WorkDir workDir) {
+      WorkDir workDir,
+      StepTimings timings) {
     this(
         steps,
         runs,
@@ -82,7 +85,8 @@ public class PipelineRunner {
         cancellation,
         loggers::create,
         InstantSource.system(),
-        workDir);
+        workDir,
+        timings);
   }
 
   public PipelineRunner(
@@ -95,7 +99,8 @@ public class PipelineRunner {
       CancellationRegistry cancellation,
       Function<String, RunLogger> loggers,
       InstantSource clock,
-      WorkDir workDir) {
+      WorkDir workDir,
+      StepTimings timings) {
     this.steps = indexSteps(steps);
     this.runs = runs;
     this.projects = projects;
@@ -106,6 +111,7 @@ public class PipelineRunner {
     this.loggers = loggers;
     this.clock = clock;
     this.workDir = workDir;
+    this.timings = timings;
   }
 
   /**
@@ -153,21 +159,37 @@ public class PipelineRunner {
         boolean regenerate = workDirLost && FILE_STEPS.contains(name);
         if (!regenerate && StepOutputs.has(run.getStepOutputs(), name)) {
           LOG.debug("generation run {}: step {} already has a saved output, skipping", runId, name);
+          timings.skipped(runId, name, clock.instant());
           continue;
         }
         cancellation.checkCancelled(runId);
         log.step(name);
+        timings.started(runId, name, clock.instant());
         // current_step names the running step, so it is written before the step runs.
         Optional<GenerationRun> entered = update(runId, r -> r.setCurrentStep(name));
         if (entered.isEmpty()) {
           return;
         }
         run = entered.get();
-        StepResult result =
-            execute(steps.get(name), new RunContext(run, project, config, vcs, log, cancellation));
+        StepResult result;
+        try {
+          result =
+              execute(
+                  steps.get(name), new RunContext(run, project, config, vcs, log, cancellation));
+        } catch (CancelledException e) {
+          // The caller must see the cancellation, so a failed timing write is only attached to it.
+          try {
+            timings.finished(runId, name, StepRunStatus.CANCELLED, clock.instant());
+          } catch (RuntimeException writeFailure) {
+            e.addSuppressed(writeFailure);
+          }
+          throw e;
+        }
         switch (result) {
           case StepResult.Continue c -> {
             Optional<GenerationRun> saved = update(runId, r -> saveOutput(r, name, c.output()));
+            // Also written when the run was already terminal: FINALIZE sets SUCCESS in its step.
+            timings.finished(runId, name, StepRunStatus.SUCCESS, clock.instant());
             if (saved.isEmpty()) {
               return;
             }
@@ -180,6 +202,7 @@ public class PipelineRunner {
             if (update(runId, r -> markFailed(r, name, f)).isPresent()) {
               log.error(f.message());
             }
+            timings.finished(runId, name, StepRunStatus.FAILED, clock.instant());
             log.done();
             return;
           }

@@ -7,7 +7,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import org.jspecify.annotations.Nullable;
 
 /**
- * One pipeline step of a run. {@code durationMs} runs from the step's first to its last log line.
+ * One pipeline step of a run. {@code durationMs} runs from the step's start to its finish: its
+ * {@code generation_run_steps} row when it has one, else its first to last log line.
  */
 public record StepState(
     @Schema(requiredMode = REQUIRED) StepName name,

@@ -8,6 +8,7 @@ import static dev.emitkit.domain.StepName.RUN_GENERATORS;
 import static dev.emitkit.domain.StepName.SYNTAX_CHECK;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.domain.BreakingGate;
@@ -43,6 +44,7 @@ import dev.emitkit.worker.pipeline.RunContext;
 import dev.emitkit.worker.pipeline.RunLogger;
 import dev.emitkit.worker.pipeline.StepOutputs;
 import dev.emitkit.worker.pipeline.StepResult;
+import dev.emitkit.worker.pipeline.StepTimings;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -280,7 +282,8 @@ class WRK05BreakingGateTest {
         new CancellationRegistry(runs),
         id -> RunLogger.NOOP,
         InstantSource.system(),
-        new WorkDir(workRoot));
+        new WorkDir(workRoot),
+        mock(StepTimings.class));
   }
 
   /** Adds the step's name to {@code executed} when it runs, then runs the step. */
