@@ -22,6 +22,7 @@ function detail(overrides: Partial<RunDetail> = {}): RunDetail {
     currentStep: null, steps: [], lint: { errors: 0, warnings: 0, infos: 0 }, approval: null, artifactAvailable: false,
     branchName: "emitkit/generate", changeType: null, commitSha: "9f1c2ab4e5d6f7a8b9c0d1e2f3a4b5c6d7e8f9a0",
     diffSummary: null, failureCode: null, failureMessage: null, parentRunId: null, prUrl: null,
+    sourceRef: null, previewPrNumber: null,
     ...overrides,
   };
 }

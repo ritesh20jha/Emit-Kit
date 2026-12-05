@@ -1091,10 +1091,23 @@
               "null"
             ]
           },
+          "previewPrNumber": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "projectId": {
             "type": "string"
           },
           "sdkVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceRef": {
             "type": [
               "string",
               "null"
@@ -1137,8 +1150,10 @@
           "lint",
           "parentRunId",
           "prUrl",
+          "previewPrNumber",
           "projectId",
           "sdkVersion",
+          "sourceRef",
           "startedAt",
           "status",
           "steps",
@@ -1189,7 +1204,20 @@
               "null"
             ]
           },
+          "previewPrNumber": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "sdkVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceRef": {
             "type": [
               "string",
               "null"
@@ -1209,7 +1237,9 @@
           "id",
           "prNumber",
           "prUrl",
+          "previewPrNumber",
           "sdkVersion",
+          "sourceRef",
           "status",
           "trigger"
         ],
@@ -1219,7 +1249,9 @@
         "enum": [
           "MANUAL",
           "WEBHOOK",
-          "RERUN"
+          "RERUN",
+          "SCHEDULE",
+          "PR_PREVIEW"
         ],
         "type": "string"
       },
