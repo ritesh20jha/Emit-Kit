@@ -141,14 +141,16 @@ public final class SafeHttpFetcher {
 
   /**
    * Runs the per-hop check for every URL in the chain: one resolve, then one request. The auth
-   * header goes only to the origin of the first URL.
+   * header goes only to the origin of the first URL, and stays dropped once a redirect leaves it.
    */
   private String followRedirects(HttpUrl first, @Nullable AuthHeader auth, long deadline)
       throws IOException {
     HttpUrl url = first;
+    boolean sendAuth = true;
     List<InetAddress> addresses = resolve(url.host(), HOST_BLOCKED);
     for (int followed = 0; ; followed++) {
-      Reply reply = get(url, addresses, sameOrigin(first, url) ? auth : null, deadline);
+      sendAuth = sendAuth && sameOrigin(first, url);
+      Reply reply = get(url, addresses, sendAuth ? auth : null, deadline);
       if (reply.body() != null) {
         return reply.body();
       }
@@ -176,7 +178,8 @@ public final class SafeHttpFetcher {
       }
     }
     long remainingNanos = deadline - System.nanoTime();
-    if (remainingNanos <= 0) {
+    // OkHttp rejects a call timeout under 1 ms, so a sliver of time left is still a timeout.
+    if (remainingNanos < TimeUnit.MILLISECONDS.toNanos(1)) {
       throw fetchFailed(UNREACHABLE, true, null);
     }
     Map<String, List<InetAddress>> validated = Map.of(url.host(), addresses);

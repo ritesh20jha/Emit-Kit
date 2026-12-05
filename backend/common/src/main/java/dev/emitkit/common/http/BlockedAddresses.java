@@ -27,11 +27,11 @@ public final class BlockedAddresses {
           "240.0.0.0/4" // reserved, includes 255.255.255.255
           );
 
+  // No row for ::ffff:0:0/96 (IPv4-mapped): isBlocked unwraps it via isIpv4Mapped and checks IPV4.
   private static final List<Cidr> IPV6 =
       parse(
           "::/128", // unspecified
           "::1/128", // loopback
-          "::ffff:0:0/96", // IPv4-mapped; unwrapped and checked against IPV4 before this table
           "64:ff9b::/96", // NAT64, can embed a private IPv4 address
           "2002::/16", // 6to4, can embed a private IPv4 address
           "::/96", // IPv4-compatible (deprecated), can embed a private IPv4 address

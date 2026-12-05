@@ -296,6 +296,18 @@ class SafeHttpFetcherTest {
   }
 
   @Test
+  void subMillisecondCallTimeout_isRetryableTimeout() {
+    resolver.add("x.test", "127.0.0.1");
+
+    AppException e =
+        assertFails(
+            SPEC_FETCH_FAILED,
+            "spec URL could not be fetched",
+            () -> fetcher(true, Duration.ofNanos(900_000)).fetch(http("x.test", "/s"), null));
+    assertThat(e.extra()).containsEntry("retryable", true);
+  }
+
+  @Test
   void slowBody_countsAgainstTheCallTimeout() {
     server.stubFor(
         get(urlPathEqualTo("/s"))
@@ -444,6 +456,17 @@ class SafeHttpFetcherTest {
   }
 
   @Test
+  void redirectTargetResolvedOnce_notReboundOnLaterCall() {
+    resolver.add("x.test", "127.0.0.1");
+    resolver.rebind("hop2.test", "127.0.0.1", "10.0.0.5");
+    server.stubFor(get(urlPathEqualTo("/h1")).willReturn(redirect(302, http("hop2.test", "/h2"))));
+    server.stubFor(get(urlPathEqualTo("/h2")).willReturn(ok("landed")));
+
+    assertThat(fetcher(true).fetch(http("x.test", "/h1"), null)).isEqualTo("landed");
+    assertThat(resolver.callsFor("hop2.test")).isEqualTo(1);
+  }
+
+  @Test
   void redirectLimit_failsAfterThreeRedirects() {
     resolver.add("x.test", "127.0.0.1");
     stubChain("c", 4);
@@ -499,6 +522,33 @@ class SafeHttpFetcherTest {
     server.verify(
         getRequestedFor(urlEqualTo("/a")).withHeader("Authorization", equalTo("Bearer s3cret")));
     server.verify(getRequestedFor(urlEqualTo("/b")).withHeader("Authorization", absent()));
+  }
+
+  @Test
+  void authHeaderNotSentAgain_whenChainReturnsToFirstOrigin() {
+    // The second server shares the host name but not the port, so it is a different origin.
+    WireMockServer other = new WireMockServer(options().dynamicPort());
+    other.start();
+    try {
+      resolver.add("first.test", "127.0.0.1");
+      server.stubFor(
+          get(urlPathEqualTo("/a"))
+              .willReturn(redirect(302, "http://first.test:" + other.port() + "/b")));
+      other.stubFor(get(urlPathEqualTo("/b")).willReturn(redirect(302, http("first.test", "/c"))));
+      server.stubFor(get(urlPathEqualTo("/c")).willReturn(ok("body")));
+
+      String body =
+          fetcher(true)
+              .fetch(http("first.test", "/a"), new AuthHeader("Authorization", "Bearer s3cret"));
+
+      assertThat(body).isEqualTo("body");
+      server.verify(
+          getRequestedFor(urlEqualTo("/a")).withHeader("Authorization", equalTo("Bearer s3cret")));
+      other.verify(getRequestedFor(urlEqualTo("/b")).withHeader("Authorization", absent()));
+      server.verify(getRequestedFor(urlEqualTo("/c")).withHeader("Authorization", absent()));
+    } finally {
+      other.stop();
+    }
   }
 
   @Test
