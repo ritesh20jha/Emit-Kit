@@ -14,6 +14,8 @@ import dev.emitkit.api.RedisTestConfig;
 import dev.emitkit.api.auth.EmitKitUser;
 import dev.emitkit.api.webhooks.WebhookDispatcher;
 import dev.emitkit.api.webhooks.WebhookOutcome;
+import dev.emitkit.common.error.AppException;
+import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.common.id.Ids;
 import dev.emitkit.common.secret.SecretCipher;
 import dev.emitkit.common.secret.SecretContext;
@@ -107,11 +109,28 @@ class AUD01AuditAspectIT {
     public void failProject(@Nullable String orgId, String projectId) {
       throw new IllegalStateException("the audited work failed");
     }
+
+    @Transactional
+    @Audited(
+        action = "test.scoped",
+        targetType = "project",
+        target = "#projectId",
+        org = "@auditScopes.orgOfProject(#projectId)")
+    public void scopedProject(String projectId) {}
+
+    @Transactional
+    @Audited(
+        action = "test.scopedRun",
+        targetType = "run",
+        target = "#runId",
+        org = "@auditScopes.orgOfRun(#runId)")
+    public void scopedRun(String runId) {}
   }
 
   @Autowired private MockMvc mvc;
   @Autowired private AuditedSample auditedSample;
   @Autowired private AuditRecorder recorder;
+  @Autowired private AuditScopes scopes;
   @Autowired private PlatformTransactionManager transactions;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private SecretCipher cipher;
@@ -264,6 +283,39 @@ class AUD01AuditAspectIT {
   }
 
   @Test
+  void beanReferenceInOrgExpression_resolvesOrgFromProject() {
+    Project project = connectedProject("webhook-secret");
+
+    auditedSample.scopedProject(project.getId());
+
+    assertThat(onlyRowFor(project.getId())).containsEntry("org_id", project.getOrgId());
+  }
+
+  @Test
+  void beanReferenceInOrgExpression_resolvesOrgFromRun() {
+    Project project = connectedProject("webhook-secret");
+    String runId = insertRun(project);
+
+    auditedSample.scopedRun(runId);
+
+    assertThat(onlyRowFor(runId)).containsEntry("org_id", project.getOrgId());
+  }
+
+  @Test
+  void auditScopes_missingProject_isNotFound() {
+    assertThatThrownBy(() -> scopes.orgOfProject(Ids.newUlid()))
+        .isInstanceOfSatisfying(
+            AppException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.NOT_FOUND));
+  }
+
+  @Test
+  void auditScopes_missingRun_isNotFound() {
+    assertThatThrownBy(() -> scopes.orgOfRun(Ids.newUlid()))
+        .isInstanceOfSatisfying(
+            AppException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.NOT_FOUND));
+  }
+
+  @Test
   void auditRow_visibleOnlyAfterCommit() {
     String projectId = Ids.newUlid();
     TransactionTemplate caller = new TransactionTemplate(transactions);
@@ -283,6 +335,25 @@ class AUD01AuditAspectIT {
     Project handled = invocation.getArgument(0);
     auditedSample.createProject(handled.getOrgId(), handled.getId());
     return WebhookOutcome.ignored("test");
+  }
+
+  /** A run of {@code project}, inserted directly with the config it needs. */
+  private String insertRun(Project project) {
+    String configId = Ids.newUlid();
+    jdbc.update(
+        "insert into project_configs (id, project_id, version, version_strategy, created_by,"
+            + " created_at) values (?, ?, 1, 'EMITKIT_MANAGED', ?, now())",
+        configId,
+        project.getId(),
+        project.getCreatedBy());
+    String runId = Ids.newUlid();
+    jdbc.update(
+        "insert into generation_runs (id, project_id, config_id, trigger, status, created_at)"
+            + " values (?, ?, ?, 'MANUAL', 'SUCCESS', now())",
+        runId,
+        project.getId(),
+        configId);
+    return runId;
   }
 
   /** Makes the session principal the signed-in user with {@code userId}. */
