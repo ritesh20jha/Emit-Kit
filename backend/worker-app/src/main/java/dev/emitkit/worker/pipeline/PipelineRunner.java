@@ -177,17 +177,23 @@ public class PipelineRunner {
               execute(
                   steps.get(name), new RunContext(run, project, config, vcs, log, cancellation));
         } catch (CancelledException e) {
-          timings.finished(runId, name, StepRunStatus.CANCELLED, clock.instant());
+          // The caller must see the cancellation, so a failed timing write is only attached to it.
+          try {
+            timings.finished(runId, name, StepRunStatus.CANCELLED, clock.instant());
+          } catch (RuntimeException writeFailure) {
+            e.addSuppressed(writeFailure);
+          }
           throw e;
         }
         switch (result) {
           case StepResult.Continue c -> {
             Optional<GenerationRun> saved = update(runId, r -> saveOutput(r, name, c.output()));
+            // Also written when the run was already terminal: FINALIZE sets SUCCESS in its step.
+            timings.finished(runId, name, StepRunStatus.SUCCESS, clock.instant());
             if (saved.isEmpty()) {
               return;
             }
             run = saved.get();
-            timings.finished(runId, name, StepRunStatus.SUCCESS, clock.instant());
           }
           case StepResult.Park p -> {
             return;

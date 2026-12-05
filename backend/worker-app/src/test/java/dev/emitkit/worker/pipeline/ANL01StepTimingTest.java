@@ -3,9 +3,12 @@ package dev.emitkit.worker.pipeline;
 import static dev.emitkit.domain.StepName.BREAKING_GATE;
 import static dev.emitkit.domain.StepName.FETCH_SPEC;
 import static dev.emitkit.domain.StepName.RUN_GENERATORS;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -21,6 +24,7 @@ import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
 import dev.emitkit.domain.ProjectConfigRepository;
 import dev.emitkit.domain.ProjectRepository;
+import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
 import dev.emitkit.domain.StepName;
 import dev.emitkit.domain.StepRunStatus;
@@ -126,6 +130,33 @@ class ANL01StepTimingTest {
     when(steps.get(RUN_GENERATORS).execute(any())).thenThrow(new CancelledException(RUN_ID));
     assertThatThrownBy(() -> runner().run(RUN_ID)).isInstanceOf(CancelledException.class);
     verify(timings).finished(RUN_ID, RUN_GENERATORS, StepRunStatus.CANCELLED, T0);
+  }
+
+  @Test
+  void stepThatEndsTheRunStillWritesSuccess() throws Exception {
+    // FINALIZE sets SUCCESS itself, so the run is terminal when the runner comes to save its
+    // output.
+    when(steps.get(FETCH_SPEC).execute(any()))
+        .thenAnswer(invocation -> {
+          run.setStatus(RunStatus.SUCCESS);
+          return new StepResult.Continue("out");
+        });
+    runner().run(RUN_ID);
+    verify(timings).finished(RUN_ID, FETCH_SPEC, StepRunStatus.SUCCESS, T0);
+  }
+
+  @Test
+  void cancelledStep_timingWriteFails_stillThrowsCancelled() throws Exception {
+    when(steps.get(RUN_GENERATORS).execute(any())).thenThrow(new CancelledException(RUN_ID));
+    RuntimeException writeFailure = new RuntimeException("database unavailable");
+    doThrow(writeFailure)
+        .when(timings)
+        .finished(RUN_ID, RUN_GENERATORS, StepRunStatus.CANCELLED, T0);
+
+    Throwable thrown = catchThrowable(() -> runner().run(RUN_ID));
+
+    assertThat(thrown).isInstanceOf(CancelledException.class);
+    assertThat(thrown.getSuppressed()).containsExactly(writeFailure);
   }
 
   @Test
