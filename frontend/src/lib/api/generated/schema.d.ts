@@ -1310,6 +1310,7 @@ export interface operations {
     getSpec: {
         parameters: {
             query?: {
+                /** @description Read the spec of this spec source; the default source when absent */
                 specSource?: string;
             };
             header?: never;
@@ -1334,6 +1335,7 @@ export interface operations {
     saveSpec: {
         parameters: {
             query?: {
+                /** @description Save the spec of this spec source; the default source when absent */
                 specSource?: string;
             };
             header?: never;
@@ -1373,6 +1375,7 @@ export interface operations {
             query: {
                 from: string;
                 to: string;
+                /** @description Both snapshots must belong to this spec source; the default source when absent */
                 specSource?: string;
             };
             header?: never;
@@ -1397,6 +1400,7 @@ export interface operations {
     listSnapshots: {
         parameters: {
             query?: {
+                /** @description Only snapshots of this spec source; the default source when absent */
                 specSource?: string;
             };
             header?: never;

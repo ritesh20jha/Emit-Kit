@@ -3,6 +3,7 @@ package dev.emitkit.api.projects;
 import dev.emitkit.api.auth.CurrentUser;
 import dev.emitkit.api.auth.EmitKitUser;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -37,7 +38,9 @@ public class ProjectSpecController {
   @Operation(summary = "Read the current spec of a project, or of one of its spec sources")
   public SpecResponse getSpec(
       @PathVariable("id") String id,
-      @RequestParam(name = "specSource", required = false) @Nullable String specSource) {
+      @Parameter(description = "Read the spec of this spec source; the default source when absent")
+          @RequestParam(name = "specSource", required = false)
+          @Nullable String specSource) {
     return specs.get(id, specSource);
   }
 
@@ -54,7 +57,9 @@ public class ProjectSpecController {
   public ResponseEntity<SaveSpecResponse> saveSpec(
       @PathVariable("id") String id,
       @Valid @RequestBody SaveSpecRequest request,
-      @RequestParam(name = "specSource", required = false) @Nullable String specSource,
+      @Parameter(description = "Save the spec of this spec source; the default source when absent")
+          @RequestParam(name = "specSource", required = false)
+          @Nullable String specSource,
       @CurrentUser EmitKitUser user) {
     SaveSpecResponse saved = specs.save(id, request, user.userId(), specSource);
     HttpStatus status = saved.runError() == null ? HttpStatus.OK : HttpStatus.ACCEPTED;

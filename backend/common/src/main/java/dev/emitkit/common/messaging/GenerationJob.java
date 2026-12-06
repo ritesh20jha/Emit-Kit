@@ -8,7 +8,8 @@ import org.jspecify.annotations.Nullable;
  * @param runId the generation run this job belongs to
  * @param attempt the number of earlier retries; 0 for the first delivery
  * @param specSourceId the spec source of the run, or {@code null} for a job written before sources
- *     existed. For logs only: the worker resolves the source from the run row.
+ *     existed, and for retries, which the worker re-publishes without it. For logs only: the worker
+ *     resolves the source from the run row.
  */
 public record GenerationJob(String runId, int attempt, @Nullable String specSourceId) {
 

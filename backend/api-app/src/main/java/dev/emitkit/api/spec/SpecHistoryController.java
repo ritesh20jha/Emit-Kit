@@ -3,6 +3,7 @@ package dev.emitkit.api.spec;
 import dev.emitkit.api.projects.SnapshotSummary;
 import dev.emitkit.spec.diff.SpecDiff;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
@@ -29,7 +30,9 @@ public class SpecHistoryController {
       summary = "List the saved versions of the spec or one of its spec sources, newest first")
   public List<SnapshotSummary> listSnapshots(
       @PathVariable("id") String id,
-      @RequestParam(name = "specSource", required = false) @Nullable String specSource) {
+      @Parameter(description = "Only snapshots of this spec source; the default source when absent")
+          @RequestParam(name = "specSource", required = false)
+          @Nullable String specSource) {
     return history.listSnapshots(id, specSource);
   }
 
@@ -39,7 +42,11 @@ public class SpecHistoryController {
       @PathVariable("id") String id,
       @RequestParam(name = "from") String from,
       @RequestParam(name = "to") String to,
-      @RequestParam(name = "specSource", required = false) @Nullable String specSource) {
+      @Parameter(
+              description =
+                  "Both snapshots must belong to this spec source; the default source when absent")
+          @RequestParam(name = "specSource", required = false)
+          @Nullable String specSource) {
     return history.diff(id, specSource, from, to);
   }
 }
