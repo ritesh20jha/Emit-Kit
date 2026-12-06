@@ -5,13 +5,20 @@
 services:
   proxy:
     container_name: emitkit-publish-proxy
-    image: ubuntu/squid:6.6-24.04_beta
+    image: ubuntu/squid:6.6-24.04_beta@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029
     restart: unless-stopped
     environment:
       PUBLISH_ALLOWLIST: ${PUBLISH_ALLOWLIST:-}
       PUBLISH_PLAIN_HTTP_HOSTS: ${PUBLISH_PLAIN_HTTP_HOSTS:-}
       PUBLISH_PLAIN_HTTP_PORTS: ${PUBLISH_PLAIN_HTTP_PORTS:-}
-    entrypoint: ["sh", "-c", "/render-allowlist.sh && (tail -n0 -F /var/log/squid/access.log &) && exec squid -N -f /etc/squid/squid.conf"]
+    # The access log is a FIFO, so no copy of it sits in the container. The loop reopens it if squid does, and the
+    # stdout reader is the only copy, bounded by the logging driver below.
+    entrypoint: ["sh", "-c", "/render-allowlist.sh && rm -f /var/log/squid/access.log && mkfifo /var/log/squid/access.log && chown proxy:proxy /var/log/squid/access.log && (while :; do cat /var/log/squid/access.log; done &) && exec squid -N -f /etc/squid/squid.conf"]
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "5"
     volumes:
       - ./render-allowlist.sh:/render-allowlist.sh:ro
       - ./squid.conf:/etc/squid/squid.conf:ro

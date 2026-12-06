@@ -7,7 +7,7 @@ DIR=$(cd "$(dirname "$0")" && pwd)
 PROJECT=pubegress-test-$$
 TMP=$(mktemp -d)
 CLIENT=curlimages/curl:8.11.1
-PROXY_IMAGE=ubuntu/squid:6.6-24.04_beta # same tag as docker-compose.yml
+PROXY_IMAGE=$(docker compose -f "$DIR/docker-compose.yml" config --images) || exit 1 # the pinned image, from the compose file
 MOCK=busybox:1.37
 P=http://emitkit-publish-proxy:3128
 EXTRA=""
@@ -70,7 +70,6 @@ EOF
   ok "3b. CONNECT to the IP of an allowlisted name refused, got $c" test "$c" = 403
   client --noproxy '*' --max-time 10 https://1.1.1.1 >/dev/null 2>&1
   ok "4. no route out of emitkit-publish (curl rc $?)" test $? -ne 0
-
   c=$(code -x "$P" http://registry.npmjs.org/)
   ok "6. plain http to allowlisted host refused, got $c" test "$c" = 403
   c=$(code -x "$P" https://registry.npmjs.org:8443/)
@@ -90,6 +89,9 @@ EOF
   ok "6b. extramock allowed after overlay file and reconfigure, got $c" test "$c" = 200
   c=$(code -x "$P" https://example.org)
   ok "6b. overlay file does not open CONNECT to example.org, got $c" test "$c" = 403
+  ok "5b. access log is a FIFO, not a file" dc exec -T proxy test -p /var/log/squid/access.log
+  docker logs emitkit-publish-proxy 2>&1 | grep -q 'example.org:443'
+  ok "5b. refused request shows in docker logs" test $? -eq 0
   teardown
 }
 
