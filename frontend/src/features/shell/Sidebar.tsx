@@ -1,15 +1,26 @@
 import { Link } from "@tanstack/react-router";
-import { FolderGit2, Settings, Users } from "lucide-react";
+import { BarChart3, FolderGit2, type LucideIcon, ScrollText, Settings, Users } from "lucide-react";
 import type { components } from "@/lib/api/generated/schema";
+import { Feature, type FeatureFlag } from "@/lib/features";
 import { Brand } from "./Brand";
 import { OrgSwitcher } from "./OrgSwitcher";
 
 type OrgMembership = components["schemas"]["OrgMembership"];
 
-const SECTIONS = [
+interface Section {
+  label: string;
+  path: string;
+  icon: LucideIcon;
+  /** Hidden unless this flag is on for the current org. */
+  flag?: FeatureFlag;
+}
+
+const SECTIONS: Section[] = [
   { label: "Projects", path: "", icon: FolderGit2 },
   { label: "Members", path: "/members", icon: Users },
   { label: "Settings", path: "/settings", icon: Settings },
+  { label: "Analytics", path: "/analytics", icon: BarChart3, flag: "ANALYTICS" },
+  { label: "Audit", path: "/audit", icon: ScrollText, flag: "AUDIT_LOG" },
 ];
 
 export interface SidebarProps {
@@ -32,23 +43,34 @@ export function Sidebar({ orgs, currentOrgId, onNavigate }: SidebarProps) {
       </div>
       {currentOrgId && (
         <nav aria-label="Organization" onClick={onNavigate} className="flex flex-col gap-0.5">
-          {SECTIONS.map((section) => (
-            <Link
-              key={section.label}
-              // The org section routes arrive with WEB-04/05, so the typed router does not know these paths yet.
-              to={`/orgs/${currentOrgId}${section.path}` as "/"}
-              // Exact, so Projects (the org root) is not also current on /members and /settings.
-              activeOptions={{ exact: true }}
-              className="group relative flex h-8 items-center gap-2.5 rounded-control px-2 text-sm font-medium text-fg-muted transition-colors duration-(--duration-fast) hover:bg-bg-muted hover:text-fg aria-[current=page]:bg-bg-muted aria-[current=page]:text-fg"
-            >
-              {/* The accent tick marks the current section; the icon takes the accent too. */}
-              <span aria-hidden="true" className="absolute top-1.5 bottom-1.5 -left-3 w-0.5 rounded-full bg-accent opacity-0 group-aria-[current=page]:opacity-100" />
-              <section.icon aria-hidden="true" className="size-4 shrink-0 text-fg-subtle group-hover:text-fg-muted group-aria-[current=page]:text-accent" />
-              {section.label}
-            </Link>
-          ))}
+          {SECTIONS.map((section) =>
+            section.flag ? (
+              <Feature key={section.label} flag={section.flag} orgId={currentOrgId}>
+                <SidebarLink section={section} orgId={currentOrgId} />
+              </Feature>
+            ) : (
+              <SidebarLink key={section.label} section={section} orgId={currentOrgId} />
+            ),
+          )}
         </nav>
       )}
     </div>
+  );
+}
+
+function SidebarLink({ section, orgId }: { section: Section; orgId: string }) {
+  return (
+    <Link
+      // The org section routes arrive with WEB-04/05, so the typed router does not know these paths yet.
+      to={`/orgs/${orgId}${section.path}` as "/"}
+      // Only Projects (the org root, path "") is exact, so it is not current on every section. The other sections stay current on their sub-pages, e.g. Settings on /settings/tokens.
+      activeOptions={{ exact: section.path === "" }}
+      className="group relative flex h-8 items-center gap-2.5 rounded-control px-2 text-sm font-medium text-fg-muted transition-colors duration-(--duration-fast) hover:bg-bg-muted hover:text-fg aria-[current=page]:bg-bg-muted aria-[current=page]:text-fg"
+    >
+      {/* The accent tick marks the current section; the icon takes the accent too. */}
+      <span aria-hidden="true" className="absolute top-1.5 bottom-1.5 -left-3 w-0.5 rounded-full bg-accent opacity-0 group-aria-[current=page]:opacity-100" />
+      <section.icon aria-hidden="true" className="size-4 shrink-0 text-fg-subtle group-hover:text-fg-muted group-aria-[current=page]:text-accent" />
+      {section.label}
+    </Link>
   );
 }

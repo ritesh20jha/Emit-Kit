@@ -30,6 +30,7 @@ import { Route as AppRunsRunIdFilesRouteImport } from './routes/_app/runs/$runId
 import { Route as AppRunsRunIdLintRouteImport } from './routes/_app/runs/$runId/lint'
 import { Route as AppRunsRunIdLogsRouteImport } from './routes/_app/runs/$runId/logs'
 import { Route as AppOrgsOrgIdProjectsNewRouteImport } from './routes/_app/orgs/$orgId/projects/new'
+import { Route as AppOrgsOrgIdSettingsIndexRouteImport } from './routes/_app/orgs/$orgId/settings/index'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -135,6 +136,12 @@ const AppOrgsOrgIdProjectsNewRoute = AppOrgsOrgIdProjectsNewRouteImport.update({
   path: '/orgs/$orgId/projects/new',
   getParentRoute: () => AppRoute,
 } as any)
+const AppOrgsOrgIdSettingsIndexRoute =
+  AppOrgsOrgIdSettingsIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppOrgsOrgIdSettingsRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -142,7 +149,7 @@ export interface FileRoutesByFullPath {
   '/projects/$id': typeof AppProjectsIdRouteWithChildren
   '/runs/$runId': typeof AppRunsRunIdRouteWithChildren
   '/orgs/$orgId/members': typeof AppOrgsOrgIdMembersRoute
-  '/orgs/$orgId/settings': typeof AppOrgsOrgIdSettingsRoute
+  '/orgs/$orgId/settings': typeof AppOrgsOrgIdSettingsRouteWithChildren
   '/projects/$id/config': typeof AppProjectsIdConfigRoute
   '/projects/$id/diff': typeof AppProjectsIdDiffRoute
   '/projects/$id/editor': typeof AppProjectsIdEditorRoute
@@ -157,12 +164,12 @@ export interface FileRoutesByFullPath {
   '/projects/$id/': typeof AppProjectsIdIndexRoute
   '/runs/$runId/': typeof AppRunsRunIdIndexRoute
   '/orgs/$orgId/projects/new': typeof AppOrgsOrgIdProjectsNewRoute
+  '/orgs/$orgId/settings/': typeof AppOrgsOrgIdSettingsIndexRoute
 }
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/': typeof AppIndexRoute
   '/orgs/$orgId/members': typeof AppOrgsOrgIdMembersRoute
-  '/orgs/$orgId/settings': typeof AppOrgsOrgIdSettingsRoute
   '/projects/$id/config': typeof AppProjectsIdConfigRoute
   '/projects/$id/diff': typeof AppProjectsIdDiffRoute
   '/projects/$id/editor': typeof AppProjectsIdEditorRoute
@@ -177,6 +184,7 @@ export interface FileRoutesByTo {
   '/projects/$id': typeof AppProjectsIdIndexRoute
   '/runs/$runId': typeof AppRunsRunIdIndexRoute
   '/orgs/$orgId/projects/new': typeof AppOrgsOrgIdProjectsNewRoute
+  '/orgs/$orgId/settings': typeof AppOrgsOrgIdSettingsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -186,7 +194,7 @@ export interface FileRoutesById {
   '/_app/projects/$id': typeof AppProjectsIdRouteWithChildren
   '/_app/runs/$runId': typeof AppRunsRunIdRouteWithChildren
   '/_app/orgs/$orgId/members': typeof AppOrgsOrgIdMembersRoute
-  '/_app/orgs/$orgId/settings': typeof AppOrgsOrgIdSettingsRoute
+  '/_app/orgs/$orgId/settings': typeof AppOrgsOrgIdSettingsRouteWithChildren
   '/_app/projects/$id/config': typeof AppProjectsIdConfigRoute
   '/_app/projects/$id/diff': typeof AppProjectsIdDiffRoute
   '/_app/projects/$id/editor': typeof AppProjectsIdEditorRoute
@@ -201,6 +209,7 @@ export interface FileRoutesById {
   '/_app/projects/$id/': typeof AppProjectsIdIndexRoute
   '/_app/runs/$runId/': typeof AppRunsRunIdIndexRoute
   '/_app/orgs/$orgId/projects/new': typeof AppOrgsOrgIdProjectsNewRoute
+  '/_app/orgs/$orgId/settings/': typeof AppOrgsOrgIdSettingsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -225,12 +234,12 @@ export interface FileRouteTypes {
     | '/projects/$id/'
     | '/runs/$runId/'
     | '/orgs/$orgId/projects/new'
+    | '/orgs/$orgId/settings/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/login'
     | '/'
     | '/orgs/$orgId/members'
-    | '/orgs/$orgId/settings'
     | '/projects/$id/config'
     | '/projects/$id/diff'
     | '/projects/$id/editor'
@@ -245,6 +254,7 @@ export interface FileRouteTypes {
     | '/projects/$id'
     | '/runs/$runId'
     | '/orgs/$orgId/projects/new'
+    | '/orgs/$orgId/settings'
   id:
     | '__root__'
     | '/_app'
@@ -268,6 +278,7 @@ export interface FileRouteTypes {
     | '/_app/projects/$id/'
     | '/_app/runs/$runId/'
     | '/_app/orgs/$orgId/projects/new'
+    | '/_app/orgs/$orgId/settings/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -424,6 +435,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgsOrgIdProjectsNewRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/orgs/$orgId/settings/': {
+      id: '/_app/orgs/$orgId/settings/'
+      path: '/'
+      fullPath: '/orgs/$orgId/settings/'
+      preLoaderRoute: typeof AppOrgsOrgIdSettingsIndexRouteImport
+      parentRoute: typeof AppOrgsOrgIdSettingsRoute
+    }
   }
 }
 
@@ -471,12 +489,23 @@ const AppRunsRunIdRouteWithChildren = AppRunsRunIdRoute._addFileChildren(
   AppRunsRunIdRouteChildren,
 )
 
+interface AppOrgsOrgIdSettingsRouteChildren {
+  AppOrgsOrgIdSettingsIndexRoute: typeof AppOrgsOrgIdSettingsIndexRoute
+}
+
+const AppOrgsOrgIdSettingsRouteChildren: AppOrgsOrgIdSettingsRouteChildren = {
+  AppOrgsOrgIdSettingsIndexRoute: AppOrgsOrgIdSettingsIndexRoute,
+}
+
+const AppOrgsOrgIdSettingsRouteWithChildren =
+  AppOrgsOrgIdSettingsRoute._addFileChildren(AppOrgsOrgIdSettingsRouteChildren)
+
 interface AppRouteChildren {
   AppIndexRoute: typeof AppIndexRoute
   AppProjectsIdRoute: typeof AppProjectsIdRouteWithChildren
   AppRunsRunIdRoute: typeof AppRunsRunIdRouteWithChildren
   AppOrgsOrgIdMembersRoute: typeof AppOrgsOrgIdMembersRoute
-  AppOrgsOrgIdSettingsRoute: typeof AppOrgsOrgIdSettingsRoute
+  AppOrgsOrgIdSettingsRoute: typeof AppOrgsOrgIdSettingsRouteWithChildren
   AppOrgsOrgIdIndexRoute: typeof AppOrgsOrgIdIndexRoute
   AppOrgsOrgIdProjectsNewRoute: typeof AppOrgsOrgIdProjectsNewRoute
 }
@@ -486,7 +515,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppProjectsIdRoute: AppProjectsIdRouteWithChildren,
   AppRunsRunIdRoute: AppRunsRunIdRouteWithChildren,
   AppOrgsOrgIdMembersRoute: AppOrgsOrgIdMembersRoute,
-  AppOrgsOrgIdSettingsRoute: AppOrgsOrgIdSettingsRoute,
+  AppOrgsOrgIdSettingsRoute: AppOrgsOrgIdSettingsRouteWithChildren,
   AppOrgsOrgIdIndexRoute: AppOrgsOrgIdIndexRoute,
   AppOrgsOrgIdProjectsNewRoute: AppOrgsOrgIdProjectsNewRoute,
 }
