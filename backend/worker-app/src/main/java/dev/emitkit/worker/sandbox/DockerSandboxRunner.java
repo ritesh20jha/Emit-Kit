@@ -6,6 +6,7 @@ import com.github.dockerjava.api.exception.DockerClientException;
 import com.github.dockerjava.api.exception.DockerException;
 import com.github.dockerjava.api.model.Capability;
 import com.github.dockerjava.api.model.HostConfig;
+import com.github.dockerjava.api.model.LogConfig;
 import com.github.dockerjava.api.model.Volume;
 import dev.emitkit.common.id.Ids;
 import java.io.IOException;
@@ -208,6 +209,21 @@ public class DockerSandboxRunner implements SandboxRunner {
   /** Creates a stopped sandbox container under {@code runtime}. Stdin is opened only if asked. */
   static String createContainer(
       DockerClient docker, String runtime, String image, ContainerProfile profile) {
+    HostConfig host =
+        HostConfig.newHostConfig()
+            .withRuntime(runtime)
+            .withNetworkMode(profile.networkMode())
+            .withReadonlyRootfs(true)
+            .withTmpFs(profile.tmpfs())
+            .withNanoCPUs(1_000_000_000L)
+            .withMemory(1L << 30)
+            .withMemorySwap(1L << 30)
+            .withPidsLimit(256L)
+            .withCapDrop(Capability.ALL)
+            .withSecurityOpts(List.of("no-new-privileges"));
+    if (profile.logDriverNone()) {
+      host.withLogConfig(new LogConfig(LogConfig.LoggingType.NONE));
+    }
     CreateContainerCmd cmd =
         docker
             .createContainerCmd(image)
@@ -215,18 +231,7 @@ public class DockerSandboxRunner implements SandboxRunner {
             .withLabels(Map.of(LABEL_SANDBOX, "true", "emitkit.run", Ids.newUlid()))
             .withEntrypoint("/bin/sh", "-c", profile.entrypointTemplate())
             .withVolumes(new Volume(IO))
-            .withHostConfig(
-                HostConfig.newHostConfig()
-                    .withRuntime(runtime)
-                    .withNetworkMode(profile.networkMode())
-                    .withReadonlyRootfs(true)
-                    .withTmpFs(profile.tmpfs())
-                    .withNanoCPUs(1_000_000_000L)
-                    .withMemory(1L << 30)
-                    .withMemorySwap(1L << 30)
-                    .withPidsLimit(256L)
-                    .withCapDrop(Capability.ALL)
-                    .withSecurityOpts(List.of("no-new-privileges")));
+            .withHostConfig(host);
     if (!profile.env().isEmpty()) {
       cmd.withEnv(profile.env());
     }

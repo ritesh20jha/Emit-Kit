@@ -13,6 +13,7 @@ import com.github.dockerjava.api.command.InspectContainerResponse;
 import com.github.dockerjava.api.exception.NotFoundException;
 import com.github.dockerjava.api.model.Container;
 import com.github.dockerjava.api.model.ContainerNetwork;
+import com.github.dockerjava.api.model.LogConfig;
 import com.github.dockerjava.core.command.BuildImageResultCallback;
 import dev.emitkit.common.id.Ids;
 import java.io.ByteArrayInputStream;
@@ -187,6 +188,9 @@ class PublishSandboxRunnerIT {
       assertThat(dump).doesNotContain(TOKEN).doesNotContain(base64(TOKEN));
       assertThat(config.getStdinOpen()).isTrue();
       assertThat(config.getStdInOnce()).isTrue();
+      // The daemon keeps no log of the output, so none of it reaches the daemon's disk.
+      assertThat(inspect.getHostConfig().getLogConfig().getType())
+          .isEqualTo(LogConfig.LoggingType.NONE);
 
       assertThat(run.get(60, TimeUnit.SECONDS).exitCode()).isZero();
     }

@@ -8,14 +8,27 @@ import java.util.Map;
  * runtime, read-only rootfs, limits, dropped capabilities) is common to every profile.
  *
  * <p>{@code entrypointTemplate} is the shell script run as {@code /bin/sh -c <script>}, with the
- * command already substituted in.
+ * command already substituted in. {@code logDriverNone} turns off the daemon's log of the
+ * container, so its output is never written to the daemon's disk; the caller must then read the
+ * output through an attach.
  */
 record ContainerProfile(
     String networkMode,
     Map<String, String> tmpfs,
     List<String> env,
     boolean stdin,
+    boolean logDriverNone,
     String entrypointTemplate) {
+
+  /** A profile that keeps the daemon's default log driver. */
+  ContainerProfile(
+      String networkMode,
+      Map<String, String> tmpfs,
+      List<String> env,
+      boolean stdin,
+      String entrypointTemplate) {
+    this(networkMode, tmpfs, env, stdin, false, entrypointTemplate);
+  }
 
   private static final String CHECK_WRAPPER =
       "cp /io/in.tar /work/in.tar && %s; rc=$?; "

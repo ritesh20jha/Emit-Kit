@@ -30,7 +30,8 @@ import org.slf4j.LoggerFactory;
  * Runs a registry publish command in a container on the sandbox daemon. The container joins the
  * internal publish network, whose only exit is the egress proxy. Credentials arrive on stdin into a
  * tmpfs at {@code /run/publish}, so they never reach the command line, the environment, a volume or
- * the host disk. The container is removed on every path.
+ * the host disk. Output is read through an attach, with the daemon's log driver off, so it never
+ * reaches the daemon's disk either. The container is removed on every path.
  */
 public class PublishSandboxRunner {
 
@@ -112,6 +113,7 @@ public class PublishSandboxRunner {
     DockerSandboxRunner.throwIfCancelled(token);
     String image = req.image() != null ? req.image() : properties.image();
     ResultCallback.Adapter<Frame> attach = new ResultCallback.Adapter<>();
+    Capture logs = new Capture(properties.maxOutputBytes() + overlap(secrets));
     String containerId = null;
     Path archive = null;
     try {
@@ -129,11 +131,12 @@ public class PublishSandboxRunner {
       }
       Stdin stdin = new Stdin(stdinSource.apply(req.credentialsTar()));
       attachStdin(containerId, stdin, attach);
+      attachOutput(containerId, logs);
       docker.startContainerCmd(containerId).exec();
       feedCredentials(containerId, stdin, attach);
 
       boolean timedOut = DockerSandboxRunner.awaitExit(docker, containerId, timeout, token);
-      String output = readOutput(containerId, secrets);
+      String output = readOutput(logs, secrets);
       if (timedOut) {
         log.warn("publish sandbox container {} timed out", containerId);
         return new PublishSandboxResult(-1, output, true);
@@ -156,6 +159,7 @@ public class PublishSandboxRunner {
       boolean interrupted = Thread.interrupted();
       try {
         closeQuietly(attach);
+        closeQuietly(logs);
         if (containerId != null) {
           DockerSandboxRunner.remove(docker, containerId);
         }
@@ -193,6 +197,28 @@ public class PublishSandboxRunner {
   }
 
   /**
+   * Attaches stdout and stderr before the start, so no output is lost. This attach is the only
+   * reader of the output, since the daemon keeps no log of the container. It is separate from the
+   * stdin attach, so closing stdin does not end the capture.
+   */
+  private void attachOutput(String containerId, Capture logs) {
+    docker
+        .attachContainerCmd(containerId)
+        .withStdOut(true)
+        .withStdErr(true)
+        .withFollowStream(true)
+        .exec(logs);
+    try {
+      if (!logs.awaitStarted(STDIN_WAIT.toMillis(), TimeUnit.MILLISECONDS)) {
+        throw new SandboxInfraException("sandbox output did not attach in time", null);
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new CancellationException("interrupted while attaching the sandbox output");
+    }
+  }
+
+  /**
    * Waits until the credentials are fully written, then closes the attach stream. Closing it ends
    * stdin, so {@code tar} sees EOF; docker-java never half-closes the socket by itself. A failed
    * source is fatal. A container that exits first has nothing left to read.
@@ -225,38 +251,43 @@ public class PublishSandboxRunner {
   }
 
   /**
-   * Reads the logs after the container stopped, masks the secrets and caps the size. The capture
-   * keeps {@code cap + overlap} bytes. The overlap is at least twice the longest secret, so a
-   * secret the cap would split is whole in the capture and gets masked. When the output is cut, the
-   * last {@code overlap} characters are dropped too, because a straddling secret can leave a
-   * visible prefix shorter than its own length. The cap counts characters of the decoded text,
+   * Waits for the output attach to end (the container has stopped), masks the secrets and caps the
+   * size. The capture keeps {@code cap + overlap} bytes (see {@link #overlap}). When the output is
+   * cut, the last {@code overlap} characters are dropped too, because a straddling secret can leave
+   * a visible prefix shorter than its own length. The cap counts characters of the decoded text,
    * which is bytes for ASCII output.
    */
-  private String readOutput(String containerId, List<String> secrets) {
+  private String readOutput(Capture logs, List<String> secrets) {
     int cap = properties.maxOutputBytes();
+    int overlap = overlap(secrets);
+    try {
+      if (!logs.awaitCompletion(LOG_WAIT.toMillis(), TimeUnit.MILLISECONDS)) {
+        throw new SandboxInfraException("sandbox output did not finish in time", null);
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new CancellationException("interrupted while reading the sandbox output");
+    }
+    String redacted = SecretRedactor.redact(logs.text(), secrets);
+    if (!logs.exceeded() && redacted.length() <= cap) {
+      return redacted;
+    }
+    int keep = Math.max(0, Math.min(redacted.length(), cap) - overlap);
+    return redacted.substring(0, keep) + TRUNCATED;
+  }
+
+  /**
+   * Bytes kept beyond the cap. At least twice the longest secret, so a secret the cap would split
+   * is whole in the capture and gets masked.
+   */
+  private static int overlap(List<String> secrets) {
     int longest =
         secrets.stream()
             .filter(Objects::nonNull)
             .mapToInt(s -> s.getBytes(StandardCharsets.UTF_8).length)
             .max()
             .orElse(0);
-    int overlap = 2 * longest + 8;
-    var capture = new Capture(cap + overlap);
-    docker.logContainerCmd(containerId).withStdOut(true).withStdErr(true).exec(capture);
-    try {
-      if (!capture.awaitCompletion(LOG_WAIT.toMillis(), TimeUnit.MILLISECONDS)) {
-        throw new SandboxInfraException("sandbox logs did not finish in time", null);
-      }
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      throw new CancellationException("interrupted while reading the sandbox output");
-    }
-    String redacted = SecretRedactor.redact(capture.text(), secrets);
-    if (!capture.exceeded() && redacted.length() <= cap) {
-      return redacted;
-    }
-    int keep = Math.max(0, Math.min(redacted.length(), cap) - overlap);
-    return redacted.substring(0, keep) + TRUNCATED;
+    return 2 * longest + 8;
   }
 
   /** The publish container: the proxy network, the tmpfs for /work and the credentials, stdin. */
@@ -277,7 +308,8 @@ public class PublishSandboxRunner {
     return new ContainerProfile(
         properties.network(),
         Map.of(
-            // exec: Docker makes a tmpfs noexec unless asked, and the build runs its tools from /work.
+            // exec: Docker makes a tmpfs noexec unless asked, and the build runs its tools from
+            // /work.
             "/work", "rw,exec,size=512m,uid=10001",
             "/run/publish", "rw,noexec,nosuid,nodev,size=1m,uid=10001,gid=10001,mode=0700"),
         List.of(
@@ -286,6 +318,8 @@ public class PublishSandboxRunner {
             "https_proxy=" + proxyUrl,
             "http_proxy=" + proxyUrl,
             "JAVA_TOOL_OPTIONS=" + javaProxy),
+        true,
+        // No daemon log: the output is read through the attach only.
         true,
         "cp /io/in.tar /work/in.tar && tar -xf - -C /run/publish && chmod -R go-rwx /run/publish"
             + " && cd /work && tar -xf /work/in.tar && "
