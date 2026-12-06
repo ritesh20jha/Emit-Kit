@@ -912,7 +912,7 @@ export interface components {
             id: string;
             isDefault: boolean;
             kind: components["schemas"]["SpecSourceKind"];
-            lastFetch: components["schemas"]["LastFetch"];
+            lastFetch: components["schemas"]["LastFetch"] | null;
             name: string;
             packageSuffix: string | null;
             projectId: string;
@@ -940,10 +940,12 @@ export interface components {
         UpdateSpecSourceRequest: {
             kind?: components["schemas"]["SpecSourceKind"] | null;
             name?: string | null;
+            /** @description Absent or null keeps the stored value; an empty string clears it. */
             packageSuffix?: string | null;
             slug?: string | null;
             specPath?: string | null;
             url?: string | null;
+            /** @description Absent or null keeps the stored value; an empty string clears it. */
             urlAuthHeader?: string | null;
         };
         VersionResponse: {

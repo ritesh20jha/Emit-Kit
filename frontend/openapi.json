@@ -1545,7 +1545,14 @@
             "$ref": "#/components/schemas/SpecSourceKind"
           },
           "lastFetch": {
-            "$ref": "#/components/schemas/LastFetch"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LastFetch"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "type": "string"
@@ -1686,6 +1693,7 @@
             ]
           },
           "packageSuffix": {
+            "description": "Absent or null keeps the stored value; an empty string clears it.",
             "type": [
               "string",
               "null"
@@ -1710,6 +1718,7 @@
             ]
           },
           "urlAuthHeader": {
+            "description": "Absent or null keeps the stored value; an empty string clears it.",
             "type": [
               "string",
               "null"
