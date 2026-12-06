@@ -253,7 +253,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read the current spec of a project */
+        /** Read the current spec of a project, or of one of its spec sources */
         get: operations["getSpec"];
         /** Save the spec, optionally starting a generation run */
         put: operations["saveSpec"];
@@ -271,7 +271,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Diff two saved versions of the spec */
+        /** Diff two saved versions of one spec source of the project */
         get: operations["diffSpec"];
         put?: never;
         post?: never;
@@ -288,7 +288,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the saved versions of the spec, newest first */
+        /** List the saved versions of the spec or one of its spec sources, newest first */
         get: operations["listSnapshots"];
         put?: never;
         post?: never;
@@ -305,7 +305,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the published versions of a project, newest first */
+        /** List the published versions of a spec source, newest first */
         get: operations["listVersions"];
         put?: never;
         post?: never;
@@ -842,6 +842,7 @@ export interface components {
         StepStatus: "PENDING" | "RUNNING" | "DONE" | "SKIPPED" | "FAILED";
         TriggerRunRequest: {
             dryRun: boolean;
+            specSourceId?: string | null;
         };
         UpdateRoleRequest: {
             role: components["schemas"]["Role"];
@@ -1252,6 +1253,8 @@ export interface operations {
     listRuns: {
         parameters: {
             query?: {
+                /** @description Only runs of this spec source; the default source when absent */
+                specSource?: string;
                 cursor?: string;
                 limit?: number;
                 /** @description Only runs with this status */
@@ -1306,7 +1309,9 @@ export interface operations {
     };
     getSpec: {
         parameters: {
-            query?: never;
+            query?: {
+                specSource?: string;
+            };
             header?: never;
             path: {
                 id: string;
@@ -1328,7 +1333,9 @@ export interface operations {
     };
     saveSpec: {
         parameters: {
-            query?: never;
+            query?: {
+                specSource?: string;
+            };
             header?: never;
             path: {
                 id: string;
@@ -1366,6 +1373,7 @@ export interface operations {
             query: {
                 from: string;
                 to: string;
+                specSource?: string;
             };
             header?: never;
             path: {
@@ -1388,7 +1396,9 @@ export interface operations {
     };
     listSnapshots: {
         parameters: {
-            query?: never;
+            query?: {
+                specSource?: string;
+            };
             header?: never;
             path: {
                 id: string;
@@ -1410,7 +1420,10 @@ export interface operations {
     };
     listVersions: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Versions of this spec source; the default source when absent */
+                specSource?: string;
+            };
             header?: never;
             path: {
                 id: string;
