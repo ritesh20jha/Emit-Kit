@@ -18,6 +18,9 @@ public interface SpecSnapshotRepository extends JpaRepository<SpecSnapshot, Stri
   /** The snapshots of one spec source, newest first. */
   List<SpecSnapshot> findBySpecSourceIdOrderByCreatedAtDesc(String specSourceId);
 
+  /** The newest snapshot of one spec source; the id breaks ties in creation time. */
+  Optional<SpecSnapshot> findFirstBySpecSourceIdOrderByCreatedAtDescIdDesc(String specSourceId);
+
   /**
    * The 100 newest snapshots of one spec source, newest first; the id breaks ties in creation time.
    */

@@ -17,6 +17,7 @@ import dev.emitkit.api.orgs.OrgSyncService;
 import dev.emitkit.api.projects.ConfigService;
 import dev.emitkit.api.projects.ProjectService;
 import dev.emitkit.api.projects.SpecService;
+import dev.emitkit.api.projects.SpecSourceResolver;
 import dev.emitkit.api.runs.LogStreamService;
 import dev.emitkit.api.runs.RunFilesService;
 import dev.emitkit.api.runs.RunService;
@@ -92,6 +93,7 @@ class CON02ContractTest {
   @MockitoBean private LintRateLimiter lintRateLimiter;
   @MockitoBean private SpecHistoryService specHistory;
   @MockitoBean private ProjectAccess projectAccess;
+  @MockitoBean private SpecSourceResolver specSourceResolver;
   @MockitoBean private RunService runService;
   @MockitoBean private RunFilesService runFilesService;
   @MockitoBean private LogStreamService logStreamService;

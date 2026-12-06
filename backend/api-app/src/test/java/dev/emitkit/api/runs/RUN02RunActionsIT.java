@@ -44,6 +44,7 @@ import dev.emitkit.domain.RunApproval;
 import dev.emitkit.domain.RunApprovalRepository;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
+import dev.emitkit.domain.SpecSourceRepository;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
 import dev.emitkit.domain.VersionStrategy;
@@ -112,6 +113,7 @@ class RUN02RunActionsIT {
   @Autowired private OrgMemberRepository orgMembers;
   @Autowired private ProjectRepository projects;
   @Autowired private ProjectConfigRepository configs;
+  @Autowired private SpecSourceRepository specSources;
   @Autowired private GenerationRunRepository generationRuns;
   @Autowired private RunApprovalRepository approvals;
   @Autowired private OAuthAccountRepository oauth;
@@ -211,7 +213,7 @@ class RUN02RunActionsIT {
           assertThat(saved.getTriggeredByUserId()).isEqualTo(editor.getId());
         });
     assertThat(rabbit.receiveAndConvert(Queues.JOBS_QUEUE, 2000))
-        .isEqualTo(new GenerationJob(rerunId, 0));
+        .isEqualTo(new GenerationJob(rerunId, 0, defaultSourceId(f)));
   }
 
   @Test
@@ -226,7 +228,7 @@ class RUN02RunActionsIT {
         .andExpect(jsonPath("$.approval.decidedBy").value("owner"));
 
     assertThat(rabbit.receiveAndConvert(Queues.JOBS_QUEUE, 2000))
-        .isEqualTo(new GenerationJob(run.getId(), 0));
+        .isEqualTo(new GenerationJob(run.getId(), 0, defaultSourceId(f)));
     assertThat(generationRuns.findById(run.getId()))
         .hasValueSatisfying(saved -> assertThat(saved.getStatus()).isEqualTo(QUEUED));
     assertThat(approvals.findByRunId(run.getId()))
@@ -283,7 +285,7 @@ class RUN02RunActionsIT {
         .andExpect(jsonPath("$.code").value("CONFLICT"));
 
     assertThat(rabbit.receiveAndConvert(Queues.JOBS_QUEUE, 2000))
-        .isEqualTo(new GenerationJob(run.getId(), 0));
+        .isEqualTo(new GenerationJob(run.getId(), 0, defaultSourceId(f)));
     assertThat(rabbit.receiveAndConvert(Queues.JOBS_QUEUE, 1000)).isNull();
   }
 
@@ -310,7 +312,7 @@ class RUN02RunActionsIT {
         assertThat(generationRuns.findById(run.getId()))
             .hasValueSatisfying(saved -> assertThat(saved.getStatus()).isEqualTo(QUEUED));
         assertThat(rabbit.receiveAndConvert(Queues.JOBS_QUEUE, 2000))
-            .isEqualTo(new GenerationJob(run.getId(), 0));
+            .isEqualTo(new GenerationJob(run.getId(), 0, defaultSourceId(f)));
         assertThat(rabbit.receiveAndConvert(Queues.JOBS_QUEUE, 1000)).isNull();
       }
     }
@@ -412,6 +414,10 @@ class RUN02RunActionsIT {
             BASE.plusSeconds(second));
     run.setStatus(status);
     return generationRuns.saveAndFlush(run);
+  }
+
+  private String defaultSourceId(Fixture f) {
+    return specSources.findDefault(f.project().getId()).orElseThrow().getId();
   }
 
   /** A run waiting at the breaking-change gate, with its approval row still undecided. */

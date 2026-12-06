@@ -4,6 +4,7 @@ import dev.emitkit.api.runs.RunService;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.Project;
 import dev.emitkit.domain.RunTrigger;
+import dev.emitkit.domain.SpecSourceRepository;
 import java.util.List;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
@@ -18,9 +19,11 @@ class PushHandler {
   private static final List<String> CHANGE_KEYS = List.of("added", "modified", "removed");
 
   private final RunService runs;
+  private final SpecSourceRepository specSources;
 
-  PushHandler(RunService runs) {
+  PushHandler(RunService runs, SpecSourceRepository specSources) {
     this.runs = runs;
+    this.specSources = specSources;
   }
 
   WebhookOutcome handle(Project project, WebhookEvent event) {
@@ -37,7 +40,13 @@ class PushHandler {
     if (!specChanged(payload, project.getSpecPath())) {
       return WebhookOutcome.ignored("spec-not-changed");
     }
-    GenerationRun run = runs.create(project.getId(), RunTrigger.WEBHOOK, false, null, null);
+    GenerationRun run =
+        runs.create(
+            specSources.findDefault(project.getId()).orElseThrow(),
+            RunTrigger.WEBHOOK,
+            false,
+            null,
+            null);
     return WebhookOutcome.queued(run.getId());
   }
 

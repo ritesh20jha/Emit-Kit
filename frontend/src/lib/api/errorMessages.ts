@@ -8,6 +8,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   SPEC_INVALID: "The spec is not valid OpenAPI. Fix the errors and try again.",
   SPEC_FETCH_BLOCKED: "This spec URL is not allowed. Use a public https address.",
   SPEC_FETCH_FAILED: "We could not fetch the spec from that URL. Check the URL and try again.",
+  SPEC_READ_ONLY: "This spec comes from a URL and can't be edited here.",
   LINT_FAILED: "The spec has lint errors that block this action.",
   BREAKING_BLOCKED: "This change breaks the API and was blocked. Approve it or change the spec.",
   GENERATOR_ERROR: "A code generator failed. Try again, or check the run logs.",
