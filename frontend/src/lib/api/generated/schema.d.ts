@@ -523,6 +523,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/spec-sources/{sid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a spec source with its runs and versions */
+        delete: operations["deleteSource"];
+        options?: never;
+        head?: never;
+        /** Edit a spec source */
+        patch: operations["updateSource"];
+        trace?: never;
+    };
+    "/spec-sources/{sid}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Count the runs and released versions of a spec source */
+        get: operations["usage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -865,6 +900,12 @@ export interface components {
         };
         /** @enum {string} */
         SpecSourceKind: "REPO_FILE" | "URL";
+        SpecSourceUsage: {
+            /** Format: int32 */
+            runs: number;
+            /** Format: int32 */
+            versions: number;
+        };
         SpecSourceView: {
             /** Format: date-time */
             createdAt: string;
@@ -895,6 +936,15 @@ export interface components {
         };
         UpdateRoleRequest: {
             role: components["schemas"]["Role"];
+        };
+        UpdateSpecSourceRequest: {
+            kind?: components["schemas"]["SpecSourceKind"] | null;
+            name?: string | null;
+            packageSuffix?: string | null;
+            slug?: string | null;
+            specPath?: string | null;
+            url?: string | null;
+            urlAuthHeader?: string | null;
         };
         VersionResponse: {
             changeType: components["schemas"]["ChangeType"];
@@ -1779,6 +1829,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunDetail"];
+                };
+            };
+        };
+    };
+    deleteSource: {
+        parameters: {
+            query?: {
+                confirm?: boolean;
+            };
+            header?: never;
+            path: {
+                sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    updateSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSpecSourceRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpecSourceView"];
+                };
+            };
+        };
+    };
+    usage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpecSourceUsage"];
                 };
             };
         };
