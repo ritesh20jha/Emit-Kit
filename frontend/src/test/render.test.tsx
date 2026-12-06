@@ -18,7 +18,15 @@ describe("renderWithProviders", () => {
   });
 
   it("seeds the /me query when me is given", () => {
-    const me: Me = { id: "u9", login: "seeded", name: null, avatarUrl: "", orgs: [], features: [] };
+    const me: Me = {
+      id: "u9",
+      login: "seeded",
+      name: null,
+      avatarUrl: "",
+      orgs: [],
+      features: [],
+      isPlatformAdmin: false,
+    };
 
     const { queryClient } = renderWithProviders(<p>seeded</p>, { me });
 

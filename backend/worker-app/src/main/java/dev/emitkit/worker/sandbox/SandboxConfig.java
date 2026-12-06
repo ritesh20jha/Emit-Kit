@@ -23,7 +23,7 @@ class SandboxConfig {
   }
 
   @Bean
-  SandboxRunner sandboxRunner(DockerClient dockerClient, SandboxProperties properties) {
+  DockerSandboxRunner sandboxRunner(DockerClient dockerClient, SandboxProperties properties) {
     return new DockerSandboxRunner(dockerClient, properties);
   }
 

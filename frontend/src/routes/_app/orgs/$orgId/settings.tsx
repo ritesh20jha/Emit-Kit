@@ -1,12 +1,16 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { OrgSettings } from "@/features/orgs";
+import { createFileRoute, Outlet } from "@tanstack/react-router";
+import { SettingsLayout } from "@/features/orgs";
 
-/** Org details and the GitHub re-sync. */
+/** The org Settings header, its sub-nav and the section below (General, or a flagged tab). */
 export const Route = createFileRoute("/_app/orgs/$orgId/settings")({
   component: SettingsRoute,
 });
 
 function SettingsRoute() {
   const { orgId } = Route.useParams();
-  return <OrgSettings orgId={orgId} />;
+  return (
+    <SettingsLayout orgId={orgId}>
+      <Outlet />
+    </SettingsLayout>
+  );
 }

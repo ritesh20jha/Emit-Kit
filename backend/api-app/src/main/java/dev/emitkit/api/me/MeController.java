@@ -95,7 +95,13 @@ public class MeController {
             : null;
     List<FeatureFlag> features = flags.enabledFor(scope).stream().sorted().toList();
     return new MeResponse(
-        user.getId(), user.getLogin(), user.getName(), user.getAvatarUrl(), orgs, features);
+        user.getId(),
+        user.getLogin(),
+        user.getName(),
+        user.getAvatarUrl(),
+        orgs,
+        features,
+        user.isPlatformAdmin());
   }
 
   @GetMapping("/vcs-quota")
