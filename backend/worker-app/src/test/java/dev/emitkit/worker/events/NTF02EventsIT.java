@@ -14,10 +14,13 @@ import dev.emitkit.common.events.DomainEvent;
 import dev.emitkit.common.messaging.ControlMessage;
 import dev.emitkit.common.messaging.GenerationJob;
 import dev.emitkit.common.messaging.Queues;
+import dev.emitkit.domain.BreakingGate;
 import dev.emitkit.domain.ChangeType;
+import dev.emitkit.domain.Decision;
 import dev.emitkit.domain.DomainEventPublisher;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunRepository;
+import dev.emitkit.domain.LintResultRepository;
 import dev.emitkit.domain.Organization;
 import dev.emitkit.domain.OrganizationRepository;
 import dev.emitkit.domain.OutboxEvent;
@@ -27,6 +30,8 @@ import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
 import dev.emitkit.domain.ProjectConfigRepository;
 import dev.emitkit.domain.ProjectRepository;
+import dev.emitkit.domain.RunApproval;
+import dev.emitkit.domain.RunApprovalRepository;
 import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
@@ -35,16 +40,27 @@ import dev.emitkit.domain.StepName;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
 import dev.emitkit.domain.VersionStrategy;
+import dev.emitkit.gen.core.FileKind;
+import dev.emitkit.gen.core.GeneratedFile;
+import dev.emitkit.spec.diff.Change;
+import dev.emitkit.spec.diff.ChangeKind;
+import dev.emitkit.spec.diff.OpChange;
+import dev.emitkit.spec.diff.OpRef;
+import dev.emitkit.spec.diff.SpecDiff;
 import dev.emitkit.vcs.VcsProvider;
+import dev.emitkit.vcs.fake.InMemoryVcsClient;
 import dev.emitkit.worker.logs.RunLoggerFactory;
 import dev.emitkit.worker.messaging.MessagingTestBeans;
 import dev.emitkit.worker.pipeline.CancellationRegistry;
 import dev.emitkit.worker.pipeline.PipelineRunner;
 import dev.emitkit.worker.pipeline.PipelineStep;
 import dev.emitkit.worker.pipeline.RunContext;
+import dev.emitkit.worker.pipeline.RunLogger;
 import dev.emitkit.worker.pipeline.StepResult;
 import dev.emitkit.worker.pipeline.StepTimings;
+import dev.emitkit.worker.steps.BreakingGateStep;
 import dev.emitkit.worker.steps.CalcVersionStep;
+import dev.emitkit.worker.steps.CommitOutputStep;
 import dev.emitkit.worker.steps.FinalizeStep;
 import dev.emitkit.worker.steps.RunGeneratorsStep;
 import dev.emitkit.worker.steps.WorkDir;
@@ -105,6 +121,18 @@ class NTF02EventsIT {
   private static final Instant EPOCH = Instant.parse("2026-11-01T10:00:00Z");
   private static final String SDK_VERSION = "1.2.0";
   private static final AtomicLong SEQUENCE = new AtomicLong();
+
+  /** Two breaking changes: a removed operation and a removed parameter. */
+  private static final SpecDiff BREAKING_DIFF =
+      new SpecDiff(
+          List.of(),
+          List.of(new OpRef("deletePet", "DELETE", "/pets/{id}")),
+          List.of(
+              new OpChange(
+                  new OpRef("listPets", "GET", "/pets"),
+                  List.of(new Change(ChangeKind.PARAM_REMOVED, "query.limit", true)))));
+
+  private static final int BREAKING_CHANGES = 2;
   private static final Duration WAIT = Duration.ofSeconds(20);
   private static final Duration POLL = Duration.ofMillis(50);
 
@@ -129,12 +157,20 @@ class NTF02EventsIT {
   @Autowired private JdbcTemplate jdbc;
   @Autowired private PipelineRunner runner;
   @Autowired private Fakes fakes;
+  @Autowired private RunApprovalRepository approvals;
+  @Autowired private LintResultRepository lintResults;
+  @Autowired private CancellationRegistry cancellation;
+  @Autowired private BreakingGateStep breakingGate;
+  @Autowired private CommitOutputStep commitOutput;
+  @Autowired private WorkDir workDir;
 
   private String orgId;
   private String projectId;
   private String configId;
+  private String creatorId;
   private String repo;
   private String runId;
+  private InMemoryVcsClient vcs;
 
   @BeforeEach
   void seed() {
@@ -144,10 +180,13 @@ class NTF02EventsIT {
     User creator =
         users.saveAndFlush(
             new User(null, n, "user" + n, "User " + n, "user" + n + "@example.com", "https://a"));
+    creatorId = creator.getId();
     Organization org =
         orgs.saveAndFlush(
             new Organization(null, "github", "org-" + n, "org" + n, "Org " + n, false, null));
     repo = "acme/PetStore-" + n;
+    vcs = new InMemoryVcsClient();
+    vcs.createRepo("acme", "PetStore-" + n, false);
     Project project =
         projects.saveAndFlush(
             new Project(
@@ -328,6 +367,86 @@ class NTF02EventsIT {
     assertThat(data.get("projectId").asString()).isEqualTo(projectId);
   }
 
+  @Test
+  void breakingGatePause_publishesApprovalRequestedOnce() {
+    setBreakingGate(BreakingGate.REQUIRE_APPROVAL);
+    givenBreakingDiff();
+
+    assertThat(breakingGate.execute(contextFor(runId))).isEqualTo(new StepResult.Park());
+    JsonNode data = singleEvent("ApprovalRequested", runId).get("data");
+    assertThat(data.get("breakingChangeCount").asInt()).isEqualTo(BREAKING_CHANGES);
+
+    // The reviewer approves and the run resumes. The approval exists, so no second event.
+    approve();
+    assertThat(breakingGate.execute(contextFor(runId)))
+        .isEqualTo(new StepResult.Continue(new BreakingGateStep.Output(BREAKING_CHANGES)));
+    singleEvent("ApprovalRequested", runId);
+  }
+
+  @Test
+  void commitOutput_createdPr_publishesPrOpened() {
+    givenGeneratedFiles();
+
+    CommitOutputStep.Output output =
+        (CommitOutputStep.Output)
+            ((StepResult.Continue) commitOutput.execute(contextFor(runId))).output();
+
+    JsonNode data = singleEvent("PrOpened", runId).get("data");
+    assertThat(data.get("prNumber").asInt()).isEqualTo(output.prNumber());
+    assertThat(data.get("prUrl").asString()).isEqualTo(output.prUrl());
+  }
+
+  @Test
+  void commitOutput_redeliveredJobWithPrAlreadySaved_publishesNothing() {
+    givenGeneratedFiles();
+    commitOutput.execute(contextFor(runId));
+    singleEvent("PrOpened", runId);
+
+    // The redelivered job loads the run with its PR saved, and openPr returns that same PR.
+    commitOutput.execute(contextFor(runId));
+
+    assertThat(eventsFor("PrOpened", runId)).hasSize(1);
+    assertThat(vcs.prs()).hasSize(1);
+  }
+
+  /**
+   * The context a step gets from the runner: the run as stored now, with its project and config.
+   */
+  private RunContext contextFor(String id) {
+    return new RunContext(
+        reload(id),
+        projects.findById(projectId).orElseThrow(),
+        configs.findById(configId).orElseThrow(),
+        () -> vcs,
+        RunLogger.NOOP,
+        cancellation);
+  }
+
+  private void setBreakingGate(BreakingGate policy) {
+    ProjectConfig config = configs.findById(configId).orElseThrow();
+    config.setBreakingGate(policy);
+    configs.saveAndFlush(config);
+  }
+
+  /** Stores a diff with two breaking changes on the run, as DIFF_SPEC leaves it. */
+  private void givenBreakingDiff() {
+    GenerationRun run = reload(runId);
+    run.setDiffSummary(JSON.writeValueAsString(BREAKING_DIFF));
+    runs.saveAndFlush(run);
+  }
+
+  /** Stores one generated file for the run, as PACKAGE_ARTIFACT's input does. */
+  private void givenGeneratedFiles() {
+    workDir.write(
+        runId, "gen-1", List.of(new GeneratedFile("sdk/index.ts", "index", FileKind.GENERATED)));
+  }
+
+  private void approve() {
+    RunApproval approval = approvals.findByRunId(runId).orElseThrow();
+    approval.decide(creatorId, Decision.APPROVED, null, EPOCH);
+    approvals.saveAndFlush(approval);
+  }
+
   /** Holds the step until the run is cancelled, as the sandbox step does. */
   private static StepResult blockUntilCancelled(RunContext ctx) throws InterruptedException {
     while (true) {
@@ -373,21 +492,33 @@ class NTF02EventsIT {
     return runs.findById(id).orElseThrow();
   }
 
-  /** The RunFinished envelopes in the outbox for run {@code id}, parsed from their payloads. */
-  private List<JsonNode> runFinishedFor(String id) {
+  /**
+   * The envelopes of type {@code type} in the outbox for run {@code id}, parsed from their
+   * payloads.
+   */
+  private List<JsonNode> eventsFor(String type, String id) {
     return outbox.findAll().stream()
-        .filter(row -> "RunFinished".equals(row.getType()))
+        .filter(row -> type.equals(row.getType()))
         .map(OutboxEvent::getPayload)
         .map(JSON::readTree)
         .filter(event -> id.equals(event.get("data").get("runId").asString()))
         .toList();
   }
 
-  /** The one RunFinished envelope for run {@code id}. */
-  private JsonNode finishedEvent(String id) {
-    List<JsonNode> events = runFinishedFor(id);
+  private List<JsonNode> runFinishedFor(String id) {
+    return eventsFor("RunFinished", id);
+  }
+
+  /** The one envelope of type {@code type} for run {@code id}. */
+  private JsonNode singleEvent(String type, String id) {
+    List<JsonNode> events = eventsFor(type, id);
     assertThat(events).hasSize(1);
     return events.get(0);
+  }
+
+  /** The one RunFinished envelope for run {@code id}. */
+  private JsonNode finishedEvent(String id) {
+    return singleEvent("RunFinished", id);
   }
 
   private JsonNode finishedData(String id) {
@@ -494,6 +625,27 @@ class NTF02EventsIT {
     @Bean
     WorkDir workDir() throws IOException {
       return new WorkDir(Files.createTempDirectory("ntf02-"));
+    }
+
+    /** The real steps the new tests call directly. They are not in the runner's step list. */
+    @Bean
+    BreakingGateStep breakingGateStep(
+        GenerationRunRepository runs,
+        RunApprovalRepository approvals,
+        PlatformTransactionManager transactions,
+        RunEvents runEvents) {
+      return new BreakingGateStep(runs, approvals, transactions, runEvents);
+    }
+
+    @Bean
+    CommitOutputStep commitOutputStep(
+        WorkDir workDir,
+        GenerationRunRepository runs,
+        LintResultRepository lintResults,
+        PlatformTransactionManager transactions,
+        RunEvents runEvents) {
+      return new CommitOutputStep(
+          workDir, runs, lintResults, transactions, "http://web.test", runEvents);
     }
 
     @Bean

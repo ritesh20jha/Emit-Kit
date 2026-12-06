@@ -154,7 +154,12 @@ class WRK05BreakingGateTest {
         configs.saveAndFlush(
             new ProjectConfig(
                 null, project.getId(), 1, VersionStrategy.EMITKIT_MANAGED, creator.getId()));
-    gate = new BreakingGateStep(runs, approvals, transactions);
+    gate =
+        new BreakingGateStep(
+            runs,
+            approvals,
+            transactions,
+            new RunEvents(mock(DomainEventPublisher.class), projects));
   }
 
   @Test

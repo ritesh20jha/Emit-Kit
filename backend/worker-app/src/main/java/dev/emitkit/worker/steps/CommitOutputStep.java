@@ -6,6 +6,7 @@ import dev.emitkit.domain.FileStatus;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunRepository;
 import dev.emitkit.domain.LintResultRepository;
+import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.SeverityCount;
 import dev.emitkit.domain.StepName;
 import dev.emitkit.spec.diff.SpecDiff;
@@ -44,6 +45,7 @@ public final class CommitOutputStep implements PipelineStep {
   private final LintResultRepository lintResults;
   private final TransactionTemplate transactions;
   private final String webBaseUrl;
+  private final RunEvents runEvents;
 
   @Autowired
   public CommitOutputStep(
@@ -51,12 +53,14 @@ public final class CommitOutputStep implements PipelineStep {
       GenerationRunRepository runs,
       LintResultRepository lintResults,
       PlatformTransactionManager transactionManager,
-      @Value("${emitkit.web.base-url:http://localhost:5173}") String webBaseUrl) {
+      @Value("${emitkit.web.base-url:http://localhost:5173}") String webBaseUrl,
+      RunEvents runEvents) {
     this.workDir = workDir;
     this.runs = runs;
     this.lintResults = lintResults;
     this.transactions = new TransactionTemplate(transactionManager);
     this.webBaseUrl = webBaseUrl.replaceAll("/+$", "");
+    this.runEvents = runEvents;
   }
 
   @Override
@@ -113,8 +117,12 @@ public final class CommitOutputStep implements PipelineStep {
     if (!saveRun(
         runId,
         r -> {
+          boolean firstPr = r.getPrNumber() == null;
           r.setPrUrl(prUrl);
           r.setPrNumber(prNumber);
+          if (firstPr) {
+            runEvents.prOpened(r, prNumber, prUrl);
+          }
         })) {
       return new StepResult.Park();
     }
