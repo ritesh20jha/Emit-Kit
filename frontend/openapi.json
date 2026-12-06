@@ -1654,6 +1654,12 @@
         "properties": {
           "dryRun": {
             "type": "boolean"
+          },
+          "specSourceId": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -2382,6 +2388,15 @@
             }
           },
           {
+            "description": "Only runs of this spec source; the default source when absent",
+            "in": "query",
+            "name": "specSource",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "in": "query",
             "name": "cursor",
             "required": false,
@@ -2485,6 +2500,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Read the spec of this spec source; the default source when absent",
+            "in": "query",
+            "name": "specSource",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2499,7 +2523,7 @@
             "description": "OK"
           }
         },
-        "summary": "Read the current spec of a project",
+        "summary": "Read the current spec of a project, or of one of its spec sources",
         "tags": [
           "Project spec"
         ]
@@ -2511,6 +2535,15 @@
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Save the spec of this spec source; the default source when absent",
+            "in": "query",
+            "name": "specSource",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -2654,6 +2687,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Both snapshots must belong to this spec source; the default source when absent",
+            "in": "query",
+            "name": "specSource",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2668,7 +2710,7 @@
             "description": "OK"
           }
         },
-        "summary": "Diff two saved versions of the spec",
+        "summary": "Diff two saved versions of one spec source of the project",
         "tags": [
           "Project spec"
         ]
@@ -2682,6 +2724,15 @@
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only snapshots of this spec source; the default source when absent",
+            "in": "query",
+            "name": "specSource",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -2702,7 +2753,7 @@
             "description": "OK"
           }
         },
-        "summary": "List the saved versions of the spec, newest first",
+        "summary": "List the saved versions of the spec or one of its spec sources, newest first",
         "tags": [
           "Project spec"
         ]
@@ -2716,6 +2767,15 @@
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Versions of this spec source; the default source when absent",
+            "in": "query",
+            "name": "specSource",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -2736,7 +2796,7 @@
             "description": "OK"
           }
         },
-        "summary": "List the published versions of a project, newest first",
+        "summary": "List the published versions of a spec source, newest first",
         "tags": [
           "Versions"
         ]

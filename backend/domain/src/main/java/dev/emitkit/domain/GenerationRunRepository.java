@@ -42,21 +42,28 @@ public interface GenerationRunRepository extends JpaRepository<GenerationRun, St
    */
   default List<GenerationRun> findByProjectId(
       String projectId, @Nullable RunCursor after, int limit) {
-    return findByProjectId(projectId, null, null, after, limit);
+    return findByProjectId(projectId, null, null, null, after, limit);
   }
 
-  /** One page of a project's runs, newest first, narrowed by a status and a trigger if given. */
+  /**
+   * One page of a project's runs, newest first, narrowed to a spec source, a status and a trigger
+   * where given.
+   *
+   * @param specSourceId the only spec source to return runs of, or {@code null} for every source
+   */
   default List<GenerationRun> findByProjectId(
       String projectId,
+      @Nullable String specSourceId,
       @Nullable RunStatus status,
       @Nullable RunTrigger trigger,
       @Nullable RunCursor after,
       int limit) {
     Pageable page = PageRequest.of(0, limit);
     if (after == null) {
-      return findFirstPageByProjectId(projectId, status, trigger, page);
+      return findFirstPageByProjectId(projectId, specSourceId, status, trigger, page);
     }
-    return findPageAfter(projectId, status, trigger, after.createdAt(), after.id(), page);
+    return findPageAfter(
+        projectId, specSourceId, status, trigger, after.createdAt(), after.id(), page);
   }
 
   /** A project's runs in any of the given statuses. */
@@ -85,23 +92,27 @@ public interface GenerationRunRepository extends JpaRepository<GenerationRun, St
 
   @Query(
       "select r from GenerationRun r where r.projectId = :projectId"
+          + " and (:specSourceId is null or r.specSourceId = :specSourceId)"
           + " and (:status is null or r.status = :status)"
           + " and (:trigger is null or r.trigger = :trigger)"
           + " order by r.createdAt desc, r.id desc")
   List<GenerationRun> findFirstPageByProjectId(
       @Param("projectId") String projectId,
+      @Param("specSourceId") @Nullable String specSourceId,
       @Param("status") @Nullable RunStatus status,
       @Param("trigger") @Nullable RunTrigger trigger,
       Pageable page);
 
   @Query(
       "select r from GenerationRun r where r.projectId = :projectId"
+          + " and (:specSourceId is null or r.specSourceId = :specSourceId)"
           + " and (:status is null or r.status = :status)"
           + " and (:trigger is null or r.trigger = :trigger)"
           + " and (r.createdAt < :createdAt or (r.createdAt = :createdAt and r.id < :id))"
           + " order by r.createdAt desc, r.id desc")
   List<GenerationRun> findPageAfter(
       @Param("projectId") String projectId,
+      @Param("specSourceId") @Nullable String specSourceId,
       @Param("status") @Nullable RunStatus status,
       @Param("trigger") @Nullable RunTrigger trigger,
       @Param("createdAt") Instant createdAt,

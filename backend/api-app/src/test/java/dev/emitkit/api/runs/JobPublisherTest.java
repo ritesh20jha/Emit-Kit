@@ -34,7 +34,7 @@ class JobPublisherTest {
     when(runs.findById("run-1")).thenThrow(new IllegalStateException("database down"));
     JobPublisher publisher = new JobPublisher(rabbit, runs, mock(PlatformTransactionManager.class));
 
-    assertThatThrownBy(() -> publisher.publishAfterCommit("run-1"))
+    assertThatThrownBy(() -> publisher.publishAfterCommit("run-1", "source-1"))
         .isInstanceOfSatisfying(
             AppException.class,
             e -> {

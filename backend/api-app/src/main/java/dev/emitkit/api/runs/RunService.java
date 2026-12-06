@@ -15,9 +15,12 @@ import dev.emitkit.domain.RunApprovalRepository;
 import dev.emitkit.domain.RunCursor;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
+import dev.emitkit.domain.SpecSource;
+import dev.emitkit.domain.SpecSourceRepository;
 import java.time.Instant;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
@@ -43,6 +46,7 @@ public class RunService {
   private final JobPublisher jobs;
   private final ControlPublisher controls;
   private final RunMapper mapper;
+  private final SpecSourceRepository specSources;
   private final ProjectAccess projectAccess;
 
   RunService(
@@ -52,6 +56,7 @@ public class RunService {
       JobPublisher jobs,
       ControlPublisher controls,
       RunMapper mapper,
+      SpecSourceRepository specSources,
       ProjectAccess projectAccess) {
     this.runs = runs;
     this.configs = configs;
@@ -59,35 +64,46 @@ public class RunService {
     this.jobs = jobs;
     this.controls = controls;
     this.mapper = mapper;
+    this.specSources = specSources;
     this.projectAccess = projectAccess;
   }
 
-  /** Queues a run on the project's latest config, or on the parent's config for a rerun. */
+  /**
+   * Queues a run of a spec source, on the project's latest config, or on the parent's config for a
+   * rerun.
+   */
   @Transactional
   public GenerationRun create(
-      String projectId,
+      SpecSource source,
       RunTrigger trigger,
       boolean dryRun,
       @Nullable String userId,
       @Nullable String parentRunId) {
+    String projectId = source.getProjectId();
     GenerationRun run =
         new GenerationRun(
             null, projectId, configIdFor(projectId, trigger, parentRunId), trigger, dryRun, null);
+    run.setSpecSourceId(source.getId());
     run.setTriggeredByUserId(userId);
     run.setParentRunId(parentRunId);
     runs.save(run);
-    jobs.publishAfterCommit(run.getId());
+    jobs.publishAfterCommit(run.getId(), source.getId());
     return run;
   }
 
-  /** One page of a project's runs, newest first. A null status, trigger or limit is no filter. */
+  /**
+   * One page of a project's runs of one spec source, newest first. A null status, trigger or limit
+   * is no filter.
+   */
   @Transactional(readOnly = true)
   public Page<RunSummary> list(
       String projectId,
+      String specSourceId,
       @Nullable RunStatus status,
       @Nullable RunTrigger trigger,
       @Nullable String cursor,
       @Nullable Integer limit) {
+    Objects.requireNonNull(specSourceId, "specSourceId");
     int size = limit == null ? DEFAULT_LIMIT : limit;
     if (size < 1 || size > MAX_LIMIT) {
       throw new AppException(
@@ -95,7 +111,8 @@ public class RunService {
     }
     RunCursor after = cursor == null ? null : decodeCursor(cursor);
     // One extra row tells whether another page exists.
-    List<GenerationRun> found = runs.findByProjectId(projectId, status, trigger, after, size + 1);
+    List<GenerationRun> found =
+        runs.findByProjectId(projectId, specSourceId, status, trigger, after, size + 1);
     boolean more = found.size() > size;
     List<GenerationRun> page = more ? found.subList(0, size) : found;
     String next =
@@ -160,8 +177,11 @@ public class RunService {
     if (!source.getStatus().isTerminal()) {
       throw new AppException(ErrorCode.CONFLICT, "only a finished run can be rerun");
     }
-    return create(
-        source.getProjectId(), RunTrigger.RERUN, source.isDryRun(), userId, source.getId());
+    SpecSource specSource =
+        specSources
+            .findById(source.getSpecSourceId())
+            .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "spec source not found"));
+    return create(specSource, RunTrigger.RERUN, source.isDryRun(), userId, source.getId());
   }
 
   /**
@@ -182,7 +202,7 @@ public class RunService {
     approvals.save(approval);
     if (decision == Decision.APPROVED) {
       run.setStatus(RunStatus.QUEUED);
-      jobs.publishAfterCommit(runId);
+      jobs.publishAfterCommit(runId, run.getSpecSourceId());
     } else {
       String reason = comment == null || comment.isBlank() ? "Rejected" : "Rejected: " + comment;
       run.setStatus(RunStatus.CANCELLED);

@@ -5,7 +5,7 @@ import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** The SDK versions a project has released. Callers check the project permission first. */
+/** The SDK versions a spec source has released. Callers check the project permission first. */
 @Service
 public class VersionService {
 
@@ -15,10 +15,10 @@ public class VersionService {
     this.versions = versions;
   }
 
-  /** A project's released versions, newest first. */
+  /** A spec source's released versions, newest first. */
   @Transactional(readOnly = true)
-  public List<VersionResponse> list(String projectId) {
-    return versions.findByProjectIdOrderByCreatedAtDesc(projectId).stream()
+  public List<VersionResponse> list(String specSourceId) {
+    return versions.findBySpecSourceIdOrderByCreatedAtDesc(specSourceId).stream()
         .map(v ->
             new VersionResponse(
                 v.getVersion(),

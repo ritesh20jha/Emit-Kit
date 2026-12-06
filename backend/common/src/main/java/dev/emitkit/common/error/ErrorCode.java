@@ -13,6 +13,8 @@ public enum ErrorCode {
   SPEC_FETCH_BLOCKED(422),
   /** A spec URL that could not be fetched: DNS failure, timeout, I/O error, non-2xx status. */
   SPEC_FETCH_FAILED(502),
+  /** A write to a spec source that is read-only, such as a spec fetched from a URL. */
+  SPEC_READ_ONLY(409),
   LINT_FAILED(422),
   BREAKING_BLOCKED(422),
   GENERATOR_ERROR(500),

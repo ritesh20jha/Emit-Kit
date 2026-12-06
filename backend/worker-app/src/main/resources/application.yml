@@ -65,3 +65,8 @@ emitkit:
   ai:
     gemini:
       default-model: gemini-2.5-flash
+logging:
+  level:
+    # The HTTP wire log at DEBUG dumps the hijacked stdin of a publish run, which carries its
+    # registry credentials. Keep it at INFO even when the rest of the worker runs at DEBUG.
+    org.apache.hc.client5.http.wire: INFO

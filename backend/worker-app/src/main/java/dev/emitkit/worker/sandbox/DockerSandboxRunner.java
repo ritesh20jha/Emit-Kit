@@ -1,10 +1,12 @@
 package dev.emitkit.worker.sandbox;
 
 import com.github.dockerjava.api.DockerClient;
+import com.github.dockerjava.api.command.CreateContainerCmd;
 import com.github.dockerjava.api.exception.DockerClientException;
 import com.github.dockerjava.api.exception.DockerException;
 import com.github.dockerjava.api.model.Capability;
 import com.github.dockerjava.api.model.HostConfig;
+import com.github.dockerjava.api.model.LogConfig;
 import com.github.dockerjava.api.model.Volume;
 import dev.emitkit.common.id.Ids;
 import java.io.IOException;
@@ -46,9 +48,6 @@ public class DockerSandboxRunner implements SandboxRunner, SandboxSlots {
   private static final String IO = "/io";
   private static final String OUT_TAR = "out/out.tar";
   private static final String REPORT = "out/report.json";
-  private static final String WRAPPER =
-      "cp /io/in.tar /work/in.tar && %s; rc=$?; "
-          + "cp /work/out.tar /work/report.json /io/out/ 2>/dev/null; exit $rc";
 
   /** Label on every sandbox container; the sweeper removes stale ones by it. */
   static final String LABEL_SANDBOX = "emitkit.sandbox";
@@ -58,12 +57,21 @@ public class DockerSandboxRunner implements SandboxRunner, SandboxSlots {
 
   private final DockerClient docker;
   private final SandboxProperties properties;
+  private final ContainerProfile profile;
   private final Semaphore permits;
 
-  /** Creates a runner. {@code maxConcurrent} must be at least 1. */
+  /** Creates a runner for check containers. {@code maxConcurrent} must be at least 1. */
   public DockerSandboxRunner(DockerClient docker, SandboxProperties properties) {
+    this(
+        docker,
+        properties,
+        ContainerProfile.check(Objects.requireNonNull(properties, "properties")));
+  }
+
+  DockerSandboxRunner(DockerClient docker, SandboxProperties properties, ContainerProfile profile) {
     this.docker = Objects.requireNonNull(docker, "docker");
     this.properties = Objects.requireNonNull(properties, "properties");
+    this.profile = Objects.requireNonNull(profile, "profile");
     if (properties.maxConcurrent() < 1) {
       throw new IllegalArgumentException("emitkit.sandbox.max-concurrent must be at least 1");
     }
@@ -79,7 +87,7 @@ public class DockerSandboxRunner implements SandboxRunner, SandboxSlots {
       throw new IllegalArgumentException(
           "sandbox timeout must be under " + SandboxSweeper.MAX_RUN + ", got " + req.timeout());
     }
-    acquirePermit(token);
+    acquirePermit(permits, token);
     try {
       return execute(req, token);
     } finally {
@@ -94,7 +102,8 @@ public class DockerSandboxRunner implements SandboxRunner, SandboxSlots {
         total - permits.availablePermits(), total, permits.getQueueLength());
   }
 
-  private void acquirePermit(CancellationToken token) {
+  /** Waits for a permit, failing fast if the run is cancelled while it waits. */
+  static void acquirePermit(Semaphore permits, CancellationToken token) {
     try {
       do {
         throwIfCancelled(token);
@@ -114,13 +123,13 @@ public class DockerSandboxRunner implements SandboxRunner, SandboxSlots {
     try {
       archive = Files.createTempFile("sandbox-in-", ".tar");
       writeInputArchive(req.inputTar(), archive);
-      containerId = create(image);
+      containerId = create(image, profile);
       try (InputStream in = Files.newInputStream(archive)) {
         var copy = docker.copyArchiveToContainerCmd(containerId);
         copy.withRemotePath(IO).withTarInputStream(in).exec();
       }
       docker.startContainerCmd(containerId).exec();
-      if (awaitExit(containerId, timeout, token)) {
+      if (awaitExit(docker, containerId, timeout, token)) {
         return new SandboxResult(null, null, true);
       }
       throwIfCancelled(token);
@@ -150,7 +159,7 @@ public class DockerSandboxRunner implements SandboxRunner, SandboxSlots {
       boolean interrupted = Thread.interrupted();
       try {
         if (containerId != null) {
-          remove(containerId);
+          remove(docker, containerId);
         }
         deleteQuietly(archive);
       } finally {
@@ -161,22 +170,23 @@ public class DockerSandboxRunner implements SandboxRunner, SandboxSlots {
     }
   }
 
-  private static SandboxInfraException infra(Exception cause) {
+  static SandboxInfraException infra(Exception cause) {
     return new SandboxInfraException("sandbox run failed on the Docker daemon: " + cause, cause);
   }
 
   /** Waits for the container to stop. Returns true on timeout. Kills it on timeout or cancel. */
-  private boolean awaitExit(String containerId, Duration timeout, CancellationToken token) {
+  static boolean awaitExit(
+      DockerClient docker, String containerId, Duration timeout, CancellationToken token) {
     long deadline = System.nanoTime() + timeout.toNanos();
     try {
       while (Boolean.TRUE.equals(
           docker.inspectContainerCmd(containerId).exec().getState().getRunning())) {
         if (token.isCancelled()) {
-          kill(containerId);
+          kill(docker, containerId);
           throw new CancellationException("sandbox run cancelled");
         }
         if (System.nanoTime() >= deadline) {
-          kill(containerId);
+          kill(docker, containerId);
           return true;
         }
         Thread.sleep(POLL.toMillis());
@@ -184,13 +194,13 @@ public class DockerSandboxRunner implements SandboxRunner, SandboxSlots {
       return false;
     } catch (InterruptedException e) {
       // Kill while the flag is clear, then report the interrupt to the caller.
-      kill(containerId);
+      kill(docker, containerId);
       Thread.currentThread().interrupt();
       throw new CancellationException("interrupted while the sandbox container ran");
     }
   }
 
-  private void kill(String containerId) {
+  static void kill(DockerClient docker, String containerId) {
     try {
       docker.killContainerCmd(containerId).exec();
     } catch (RuntimeException e) {
@@ -199,31 +209,47 @@ public class DockerSandboxRunner implements SandboxRunner, SandboxSlots {
     }
   }
 
-  private String create(String image) {
-    return docker
-        .createContainerCmd(image)
-        .withUser("10001")
-        .withLabels(Map.of(LABEL_SANDBOX, "true", "emitkit.run", Ids.newUlid()))
-        .withEntrypoint("/bin/sh", "-c", WRAPPER.replace("%s", properties.checkCommand()))
-        .withVolumes(new Volume(IO))
-        .withHostConfig(
-            HostConfig.newHostConfig()
-                .withRuntime(properties.runtime())
-                .withNetworkMode("none")
-                .withReadonlyRootfs(true)
-                .withTmpFs(Map.of("/work", "rw,size=512m,uid=10001"))
-                .withNanoCPUs(1_000_000_000L)
-                .withMemory(1L << 30)
-                .withMemorySwap(1L << 30)
-                .withPidsLimit(256L)
-                .withCapDrop(Capability.ALL)
-                .withSecurityOpts(List.of("no-new-privileges")))
-        .exec()
-        .getId();
+  String create(String image, ContainerProfile profile) {
+    return createContainer(docker, properties.runtime(), image, profile);
+  }
+
+  /** Creates a stopped sandbox container under {@code runtime}. Stdin is opened only if asked. */
+  static String createContainer(
+      DockerClient docker, String runtime, String image, ContainerProfile profile) {
+    HostConfig host =
+        HostConfig.newHostConfig()
+            .withRuntime(runtime)
+            .withNetworkMode(profile.networkMode())
+            .withReadonlyRootfs(true)
+            .withTmpFs(profile.tmpfs())
+            .withNanoCPUs(1_000_000_000L)
+            .withMemory(1L << 30)
+            .withMemorySwap(1L << 30)
+            .withPidsLimit(256L)
+            .withCapDrop(Capability.ALL)
+            .withSecurityOpts(List.of("no-new-privileges"));
+    if (profile.logDriverNone()) {
+      host.withLogConfig(new LogConfig(LogConfig.LoggingType.NONE));
+    }
+    CreateContainerCmd cmd =
+        docker
+            .createContainerCmd(image)
+            .withUser("10001")
+            .withLabels(Map.of(LABEL_SANDBOX, "true", "emitkit.run", Ids.newUlid()))
+            .withEntrypoint("/bin/sh", "-c", profile.entrypointTemplate())
+            .withVolumes(new Volume(IO))
+            .withHostConfig(host);
+    if (!profile.env().isEmpty()) {
+      cmd.withEnv(profile.env());
+    }
+    if (profile.stdin()) {
+      cmd.withStdinOpen(true).withStdInOnce(true);
+    }
+    return cmd.exec().getId();
   }
 
   /** Writes {@code in.tar} and an {@code out/} directory that the check user can write to. */
-  private static void writeInputArchive(Path inputTar, Path archive) throws IOException {
+  static void writeInputArchive(Path inputTar, Path archive) throws IOException {
     try (TarArchiveOutputStream tar = new TarArchiveOutputStream(Files.newOutputStream(archive))) {
       TarArchiveEntry input = new TarArchiveEntry("in.tar");
       input.setSize(Files.size(inputTar));
@@ -327,7 +353,7 @@ public class DockerSandboxRunner implements SandboxRunner, SandboxSlots {
     }
   }
 
-  private void remove(String containerId) {
+  static void remove(DockerClient docker, String containerId) {
     try {
       docker.removeContainerCmd(containerId).withForce(true).withRemoveVolumes(true).exec();
     } catch (RuntimeException e) {
@@ -335,13 +361,13 @@ public class DockerSandboxRunner implements SandboxRunner, SandboxSlots {
     }
   }
 
-  private static void throwIfCancelled(CancellationToken token) {
+  static void throwIfCancelled(CancellationToken token) {
     if (token.isCancelled()) {
       throw new CancellationException("sandbox run cancelled");
     }
   }
 
-  private static void deleteQuietly(Path file) {
+  static void deleteQuietly(Path file) {
     if (file == null) {
       return;
     }

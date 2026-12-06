@@ -157,6 +157,25 @@ Shares are typed at the prompt. They must never go on the command line, where `p
 - The worker bind-mounts the sandbox socket file. The mount keeps the old socket. If the `emitkit-sandbox` daemon restarts, or the host reboots, the socket is recreated and the worker keeps a dead socket, and each sandbox step fails. Run `$COMPOSE restart worker` after any sandbox daemon restart.
 - After a reboot, check `$COMPOSE ps`. If the worker is not running, the daemon may not have created the socket when Docker started the container. Once the socket exists, run `$COMPOSE up -d worker`.
 
+## Publish egress stack
+
+Publish containers reach the package registries only through an egress proxy. The proxy runs on the sandbox daemon, not in the app stack. Its definition is `deploy/sandbox/publish-egress/docker-compose.yml`, and `restart: unless-stopped` brings it back after a daemon restart.
+
+Start it on the sandbox daemon:
+
+```sh
+DOCKER_HOST=unix:///run/emitkit-sandbox/docker.sock docker compose -f deploy/sandbox/publish-egress/docker-compose.yml up -d
+```
+
+The sandbox daemon has its own image store, so load the publisher image there too. Publish containers run `emitkit/publisher:1` by default:
+
+```sh
+DOCKER_HOST=unix:///run/emitkit-sandbox/docker.sock docker pull ghcr.io/<owner>/emitkit-publisher:1
+DOCKER_HOST=unix:///run/emitkit-sandbox/docker.sock docker tag ghcr.io/<owner>/emitkit-publisher:1 emitkit/publisher:1
+```
+
+Refused requests appear in `docker logs emitkit-publish-proxy`. Do not set the logger `org.apache.hc.client5.http.wire` to DEBUG, on the worker or in an override. Its output includes the stdin that carries the registry credentials, so they would reach the worker log.
+
 ## Upgrade
 
 1. Back up first. The dumps hold every user row and the Transit keyring, so they are readable by your user only. The `umask 077` is in a subshell, so it does not carry into the checkout in step 2:

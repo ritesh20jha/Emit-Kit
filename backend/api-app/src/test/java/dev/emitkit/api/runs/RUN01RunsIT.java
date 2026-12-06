@@ -54,6 +54,8 @@ import dev.emitkit.domain.RoleSource;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
 import dev.emitkit.domain.Severity;
+import dev.emitkit.domain.SpecSource;
+import dev.emitkit.domain.SpecSourceRepository;
 import dev.emitkit.domain.StepName;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
@@ -116,6 +118,7 @@ class RUN01RunsIT {
   @Autowired private OrgMemberRepository orgMembers;
   @Autowired private ProjectRepository projects;
   @Autowired private ProjectConfigRepository configs;
+  @Autowired private SpecSourceRepository specSources;
   @Autowired private GenerationRunRepository generationRuns;
   @Autowired private GenerationRunLogRepository logs;
   @Autowired private LintResultRepository lintResults;
@@ -143,7 +146,7 @@ class RUN01RunsIT {
     GenerationRun run = create(f);
 
     assertThat(rabbit.receiveAndConvert(Queues.JOBS_QUEUE, 2000))
-        .isEqualTo(new GenerationJob(run.getId(), 0));
+        .isEqualTo(new GenerationJob(run.getId(), 0, defaultSourceId(f)));
     assertThat(generationRuns.findById(run.getId()))
         .hasValueSatisfying(saved -> assertThat(saved.getStatus()).isEqualTo(QUEUED));
   }
@@ -205,7 +208,7 @@ class RUN01RunsIT {
     config(f.project(), 2, f.owner());
 
     GenerationRun rerun =
-        runs.create(f.project().getId(), RERUN, false, f.owner().getId(), parent.getId());
+        runs.create(defaultSource(f.project()), RERUN, false, f.owner().getId(), parent.getId());
 
     assertThat(rerun.getConfigId()).isEqualTo(f.config().getId());
     assertThat(rerun.getParentRunId()).isEqualTo(parent.getId());
@@ -221,7 +224,9 @@ class RUN01RunsIT {
             new GenerationRun(null, other.getId(), otherConfig.getId(), MANUAL, false, BASE));
 
     assertNotFound(
-        () -> runs.create(f.project().getId(), RERUN, false, f.owner().getId(), parent.getId()),
+        () ->
+            runs.create(
+                defaultSource(f.project()), RERUN, false, f.owner().getId(), parent.getId()),
         "parent run not found");
   }
 
@@ -230,8 +235,9 @@ class RUN01RunsIT {
     Fixture f = fixture();
     Project bare = project(f.org(), "acme/gadgets", f.owner());
 
+    SpecSource bareDefault = defaultSource(bare);
     assertNotFound(
-        () -> runs.create(bare.getId(), MANUAL, false, f.owner().getId(), null),
+        () -> runs.create(bareDefault, MANUAL, false, f.owner().getId(), null),
         "project has no config");
   }
 
@@ -252,7 +258,7 @@ class RUN01RunsIT {
 
     String runId = JsonPath.read(body, "$.id");
     assertThat(rabbit.receiveAndConvert(Queues.JOBS_QUEUE, 2000))
-        .isEqualTo(new GenerationJob(runId, 0));
+        .isEqualTo(new GenerationJob(runId, 0, defaultSourceId(f)));
     assertThat(generationRuns.findById(runId))
         .hasValueSatisfying(
             saved -> assertThat(saved.getTriggeredByUserId()).isEqualTo(editor.getId()));
@@ -391,9 +397,17 @@ class RUN01RunsIT {
         .getContentAsString();
   }
 
+  private SpecSource defaultSource(Project project) {
+    return specSources.findDefault(project.getId()).orElseThrow();
+  }
+
+  private String defaultSourceId(Fixture f) {
+    return defaultSource(f.project()).getId();
+  }
+
   /** Starts a manual run in the fixture's project, as its owner. */
   private GenerationRun create(Fixture f) {
-    return runs.create(f.project().getId(), MANUAL, false, f.owner().getId(), null);
+    return runs.create(defaultSource(f.project()), MANUAL, false, f.owner().getId(), null);
   }
 
   private ResultActions postRun(Fixture f, User caller, String body) throws Exception {

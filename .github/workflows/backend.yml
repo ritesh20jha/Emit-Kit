@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'backend/**'
+      - 'deploy/sandbox/publish-egress/**'
       - 'scripts/export-openapi.sh'
       - 'frontend/openapi.json'
       - 'frontend/package.json'
@@ -14,6 +15,7 @@ on:
     branches: [main]
     paths:
       - 'backend/**'
+      - 'deploy/sandbox/publish-egress/**'
       - 'scripts/export-openapi.sh'
       - 'frontend/openapi.json'
       - 'frontend/package.json'

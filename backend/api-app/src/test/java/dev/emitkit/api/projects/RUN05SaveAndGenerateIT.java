@@ -44,6 +44,7 @@ import dev.emitkit.domain.ProjectRepository;
 import dev.emitkit.domain.Role;
 import dev.emitkit.domain.RoleSource;
 import dev.emitkit.domain.RunTrigger;
+import dev.emitkit.domain.SpecSourceRepository;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
 import dev.emitkit.domain.VersionStrategy;
@@ -125,6 +126,7 @@ class RUN05SaveAndGenerateIT {
   @Autowired private OAuthAccountRepository oauth;
   @Autowired private ProjectRepository projects;
   @Autowired private ProjectConfigRepository configs;
+  @Autowired private SpecSourceRepository specSources;
   @Autowired private GenerationRunRepository generationRuns;
 
   @MockitoBean private VcsProvider vcsProvider;
@@ -174,7 +176,9 @@ class RUN05SaveAndGenerateIT {
     assertThat(run.isDryRun()).isFalse();
     assertThat(run.getTriggeredByUserId()).isEqualTo(octo.getId());
     assertThat(rabbit.receiveAndConvert(Queues.JOBS_QUEUE, 2000))
-        .isEqualTo(new GenerationJob(runId, 0));
+        .isEqualTo(
+            new GenerationJob(
+                runId, 0, specSources.findDefault(project.getId()).orElseThrow().getId()));
   }
 
   @Test
