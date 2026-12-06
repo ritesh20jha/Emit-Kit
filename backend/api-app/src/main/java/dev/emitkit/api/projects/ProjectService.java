@@ -4,6 +4,7 @@ import com.samskivert.mustache.Mustache;
 import dev.emitkit.api.access.Membership;
 import dev.emitkit.api.access.OrgAccessService;
 import dev.emitkit.api.access.Permission;
+import dev.emitkit.api.audit.AuditRecorder;
 import dev.emitkit.api.common.Page;
 import dev.emitkit.common.error.AppException;
 import dev.emitkit.common.error.ErrorCode;
@@ -69,6 +70,7 @@ public class ProjectService {
   private final ProjectListQuery listing;
   private final SecretCipher cipher;
   private final WebhookRegistrar webhooks;
+  private final AuditRecorder auditRecorder;
   private final TransactionTemplate transactions;
 
   public ProjectService(
@@ -80,6 +82,7 @@ public class ProjectService {
       ProjectListQuery listing,
       SecretCipher cipher,
       WebhookRegistrar webhooks,
+      AuditRecorder auditRecorder,
       PlatformTransactionManager transactionManager) {
     this.orgAccess = orgAccess;
     this.vcsProvider = vcsProvider;
@@ -89,6 +92,7 @@ public class ProjectService {
     this.listing = listing;
     this.cipher = cipher;
     this.webhooks = webhooks;
+    this.auditRecorder = auditRecorder;
     this.transactions = new TransactionTemplate(transactionManager);
   }
 
@@ -215,7 +219,12 @@ public class ProjectService {
       throw e;
     }
     try {
-      return attachWebhook(projectId, hook.id(), secretEnc);
+      // The audit row shares this transaction, so a failed write removes the webhook and the rows.
+      return transactions.execute(status -> {
+        Project project = attachWebhook(projectId, hook.id(), secretEnc);
+        auditRecorder.record(orgId, "project.create", "project", projectId, Map.of());
+        return project;
+      });
     } catch (RuntimeException e) {
       removeWebhookQuietly(vcs, repo, hook.id(), e);
       deleteProject(projectId);
@@ -246,7 +255,12 @@ public class ProjectService {
     }
     Instant now = Instant.now();
     transactions.executeWithoutResult(status -> {
-      projects.findById(project.getId()).ifPresent(p -> p.markDeleted(now));
+      projects
+          .findById(project.getId())
+          .ifPresent(p -> {
+            p.markDeleted(now);
+            auditRecorder.record(p.getOrgId(), "project.delete", "project", p.getId(), Map.of());
+          });
       cancelInFlightRuns(project.getId(), now);
     });
   }

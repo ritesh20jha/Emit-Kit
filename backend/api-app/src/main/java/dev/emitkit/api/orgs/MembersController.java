@@ -2,6 +2,7 @@ package dev.emitkit.api.orgs;
 
 import dev.emitkit.api.access.OrgAccessService;
 import dev.emitkit.api.access.Permission;
+import dev.emitkit.api.audit.Audited;
 import dev.emitkit.common.error.AppException;
 import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.domain.OrgMember;
@@ -64,6 +65,12 @@ public class MembersController {
   @PatchMapping("/{userId}")
   @Operation(summary = "Change a member's role")
   @Transactional
+  @Audited(
+      action = "member.role_change",
+      targetType = "member",
+      target = "#userId",
+      org = "#orgId",
+      metadata = "{'role': #request.role().name()}")
   public MemberResponse updateMemberRole(
       @PathVariable("orgId") String orgId,
       @PathVariable("userId") String userId,
