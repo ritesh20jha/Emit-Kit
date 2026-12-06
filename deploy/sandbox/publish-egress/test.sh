@@ -53,7 +53,7 @@ run_default() {
   cat > "$TMP/override.yml" <<EOF
 services:
   proxy:
-    extra_hosts: ["pypi.org:10.0.0.5"]
+    extra_hosts: ["pypi.org:10.0.0.5", "central.sonatype.com:93.184.216.34"]
     volumes: ["$TMP/overlay.d:/etc/squid/overlay.d:ro"]
 EOF
   EXTRA="-f $TMP/override.yml"
@@ -66,6 +66,8 @@ EOF
   ok "2. CONNECT example.org refused, got $c" test "$c" = 403
   c=$(code -x "$P" https://registry.npmjs.org)
   ok "3. CONNECT allowlisted registry.npmjs.org not refused, got $c" test "$c" -ge 200 -a "$c" != 403
+  c=$(code -x "$P" https://93.184.216.34/)
+  ok "3b. CONNECT to the IP of an allowlisted name refused, got $c" test "$c" = 403
   client --noproxy '*' --max-time 10 https://1.1.1.1 >/dev/null 2>&1
   ok "4. no route out of emitkit-publish (curl rc $?)" test $? -ne 0
 
