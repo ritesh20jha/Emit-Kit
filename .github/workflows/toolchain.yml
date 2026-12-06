@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'deploy/docker/toolchain/**'
+      - 'deploy/docker/publisher/**'
       - 'backend/generators/**'
       - 'backend/spec-engine/**'
       - 'backend/common/**'
@@ -17,6 +18,7 @@ on:
     branches: [main]
     paths:
       - 'deploy/docker/toolchain/**'
+      - 'deploy/docker/publisher/**'
       - 'backend/generators/**'
       - 'backend/spec-engine/**'
       - 'backend/common/**'
@@ -55,6 +57,19 @@ jobs:
       - name: Test toolchain image
         run: bash deploy/docker/toolchain/test.sh
 
+      - name: Read publisher version
+        id: publisher_version
+        run: echo "version=$(cat deploy/docker/publisher/VERSION)" >> "$GITHUB_OUTPUT"
+
+      - name: Build publisher image
+        run: docker build -t emitkit/publisher:test deploy/docker/publisher
+
+      # IMAGE skips test.sh's own build, so the image built above is the one tested.
+      - name: Test publisher image
+        env:
+          IMAGE: emitkit/publisher:test
+        run: bash deploy/docker/publisher/test.sh
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -87,4 +102,13 @@ jobs:
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/emitkit-toolchain:${VERSION}"
           docker tag emitkit/toolchain:test "$image"
+          docker push "$image"
+
+      - name: Push publisher image to GHCR
+        if: github.event_name == 'push'
+        env:
+          VERSION: ${{ steps.publisher_version.outputs.version }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/emitkit-publisher:${VERSION}"
+          docker tag emitkit/publisher:test "$image"
           docker push "$image"
