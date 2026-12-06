@@ -36,15 +36,27 @@ public record AuditQuery(
     if (fromInstant != null && toInstant != null && fromInstant.isAfter(toInstant)) {
       throw new AppException(ErrorCode.VALIDATION_FAILED, "from must not be later than to");
     }
-    return new AuditQuery(actor, action, targetType, targetId, fromInstant, toInstant);
+    return new AuditQuery(
+        blankToNull(actor),
+        blankToNull(action),
+        blankToNull(targetType),
+        blankToNull(targetId),
+        fromInstant,
+        toInstant);
+  }
+
+  /** A blank request value (empty or whitespace only) counts as not supplied. */
+  static @Nullable String blankToNull(@Nullable String value) {
+    return value == null || value.isBlank() ? null : value;
   }
 
   private static @Nullable Instant parseInstant(@Nullable String value, String name) {
-    if (value == null) {
+    String text = blankToNull(value);
+    if (text == null) {
       return null;
     }
     try {
-      return Instant.parse(value);
+      return Instant.parse(text);
     } catch (DateTimeParseException e) {
       throw new AppException(
           ErrorCode.VALIDATION_FAILED,

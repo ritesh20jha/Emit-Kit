@@ -67,7 +67,7 @@ public class AuditController {
   @GetMapping(value = "/api/v1/orgs/{orgId}/audit", params = "format=csv", produces = "text/csv")
   @ApiResponse(
       responseCode = "200",
-      description = "Every matching audit row as CSV",
+      description = "A page of audit rows as JSON, or every matching row as CSV when format=csv",
       content =
           @Content(mediaType = "text/csv", schema = @Schema(type = "string", format = "binary")))
   @Operation(
@@ -100,6 +100,8 @@ public class AuditController {
 
   /** Writes the header and then every matching row, read in keyset batches. */
   private void writeCsv(String orgId, AuditQuery query, OutputStream out) throws IOException {
+    // Once rows are written the status is committed, so a failure mid-export aborts the connection
+    // (the client sees a failed download) rather than returning Problem Details.
     Writer writer = new OutputStreamWriter(out, StandardCharsets.UTF_8);
     AuditCsvWriter csv = new AuditCsvWriter(writer, json);
     csv.writeHeader();

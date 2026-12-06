@@ -1168,7 +1168,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Every matching audit row as CSV */
+            /** @description A page of audit rows as JSON, or every matching row as CSV when format=csv */
             200: {
                 headers: {
                     [name: string]: unknown;

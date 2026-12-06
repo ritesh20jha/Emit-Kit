@@ -57,7 +57,8 @@ public class AuditQueryService {
       throw new AppException(
           ErrorCode.VALIDATION_FAILED, "limit must be between 1 and " + MAX_LIMIT);
     }
-    AuditCursor after = cursor == null ? null : decodeCursor(cursor);
+    String token = AuditQuery.blankToNull(cursor);
+    AuditCursor after = token == null ? null : decodeCursor(token);
     // One extra row tells whether another page exists.
     List<AuditEventView> found = rows(orgId, query, after, size + 1);
     boolean more = found.size() > size;

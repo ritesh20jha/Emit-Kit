@@ -31,6 +31,7 @@ import dev.emitkit.domain.RoleSource;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -44,6 +45,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.webmvc.autoconfigure.WebMvcProperties;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.MockMvcBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
@@ -93,6 +95,7 @@ class AUD03AuditQueryIT {
   @Autowired private OrganizationRepository organizations;
   @Autowired private OrgMemberRepository orgMembers;
   @Autowired private AuditEventRepository events;
+  @Autowired private WebMvcProperties webMvc;
 
   @BeforeEach
   void setUp() {
@@ -234,6 +237,23 @@ class AUD03AuditQueryIT {
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
         .andExpect(jsonPath("$.detail").value("cursor is malformed"));
+  }
+
+  @Test
+  void blankFilters_treatedAsAbsent() throws Exception {
+    Organization org = newOrg();
+    User admin = newMember(org, ADMIN);
+    AuditEvent older = record(org, "alice", "run.trigger", "run", "RUN-1", T0);
+    AuditEvent newer = record(org, "bob", "project.create", null, null, T0.plusSeconds(60));
+
+    JsonNode unfiltered = json(list(org, admin));
+    JsonNode blank = json(list(org, admin, "actor", "", "action", "", "from", "", "cursor", ""));
+    JsonNode whitespace =
+        json(list(org, admin, "targetType", "   ", "targetId", " ", "to", "\t", "cursor", "  "));
+
+    assertThat(ids(unfiltered)).containsExactly(newer.getId(), older.getId());
+    assertThat(ids(blank)).containsExactlyElementsOf(ids(unfiltered));
+    assertThat(ids(whitespace)).containsExactlyElementsOf(ids(unfiltered));
   }
 
   @Test
@@ -457,6 +477,12 @@ class AUD03AuditQueryIT {
         .andExpect(request().asyncNotStarted())
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+  }
+
+  @Test
+  void asyncRequestTimeout_boundsStreamingExports() {
+    // Tomcat's default is 30 s, which cuts off a long CSV export mid-stream.
+    assertThat(webMvc.getAsync().getRequestTimeout()).isEqualTo(Duration.ofMinutes(10));
   }
 
   // ---- helpers ----
