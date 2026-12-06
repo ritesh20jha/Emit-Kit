@@ -21,6 +21,11 @@ spring:
     hibernate:
       ddl-auto: validate
     open-in-view: false
+  mvc:
+    async:
+      # Bounds StreamingResponseBody downloads (audit CSV export, RunFilesController zip). The SseEmitter
+      # in LogStreamService sets its own timeout.
+      request-timeout: 10m
   rabbitmq:
     username: ${SPRING_RABBITMQ_USERNAME:emitkit}
     password: ${SPRING_RABBITMQ_PASSWORD:emitkit}
