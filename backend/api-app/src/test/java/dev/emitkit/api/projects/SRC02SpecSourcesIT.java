@@ -13,7 +13,9 @@ import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -27,9 +29,12 @@ import dev.emitkit.api.flags.FlagTestSupport;
 import dev.emitkit.api.flags.FlagTestSupport.FlagSwitch;
 import dev.emitkit.common.secret.SecretCipher;
 import dev.emitkit.common.secret.SecretContext;
+import dev.emitkit.domain.ChangeType;
 import dev.emitkit.domain.GenerationRun;
+import dev.emitkit.domain.GenerationRunLog;
 import dev.emitkit.domain.GenerationRunLogRepository;
 import dev.emitkit.domain.GenerationRunRepository;
+import dev.emitkit.domain.LintResult;
 import dev.emitkit.domain.LintResultRepository;
 import dev.emitkit.domain.OAuthAccountRepository;
 import dev.emitkit.domain.OrgMember;
@@ -42,12 +47,21 @@ import dev.emitkit.domain.ProjectConfig;
 import dev.emitkit.domain.ProjectConfigRepository;
 import dev.emitkit.domain.ProjectRepository;
 import dev.emitkit.domain.RoleSource;
+import dev.emitkit.domain.RunApproval;
+import dev.emitkit.domain.RunApprovalRepository;
+import dev.emitkit.domain.RunArtifact;
+import dev.emitkit.domain.RunArtifactRepository;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
+import dev.emitkit.domain.SdkVersion;
 import dev.emitkit.domain.SdkVersionRepository;
+import dev.emitkit.domain.Severity;
+import dev.emitkit.domain.SpecSnapshot;
+import dev.emitkit.domain.SpecSnapshotRepository;
 import dev.emitkit.domain.SpecSource;
 import dev.emitkit.domain.SpecSourceKind;
 import dev.emitkit.domain.SpecSourceRepository;
+import dev.emitkit.domain.StepName;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
 import java.time.Instant;
@@ -56,10 +70,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -108,6 +124,7 @@ class SRC02SpecSourcesIT {
   }
 
   private static final String SOURCES = "/api/v1/projects/{id}/spec-sources";
+  private static final String SOURCE = "/api/v1/spec-sources/{sid}";
   private static final Instant BASE = Instant.parse("2026-03-01T10:00:00Z");
   private static final String REST_ROUTE = "specs/billing.yaml";
 
@@ -126,6 +143,9 @@ class SRC02SpecSourcesIT {
   @Autowired private GenerationRunLogRepository logs;
   @Autowired private LintResultRepository lintResults;
   @Autowired private SdkVersionRepository sdkVersions;
+  @Autowired private SpecSnapshotRepository snapshots;
+  @Autowired private RunApprovalRepository approvals;
+  @Autowired private RunArtifactRepository artifacts;
 
   private User octo;
   private Organization acme;
@@ -154,6 +174,23 @@ class SRC02SpecSourcesIT {
     orgMembers.save(new OrgMember(acme.getId(), octo.getId(), ADMIN, RoleSource.SYNC));
     project = newProject("acme/api");
     config = configs.save(DefaultConfig.version1(project.getId(), octo.getId()));
+  }
+
+  /** Child rows of runs and snapshots are not cleared by the repositories in setUp. */
+  @AfterEach
+  void clearRunData() {
+    for (String table :
+        List.of(
+            "generation_run_steps",
+            "run_approvals",
+            "run_artifacts",
+            "lint_results",
+            "generation_run_logs",
+            "sdk_versions",
+            "generation_runs",
+            "spec_snapshots")) {
+      jdbc.sql("delete from " + table).update();
+    }
   }
 
   @Test
@@ -431,7 +468,8 @@ class SRC02SpecSourcesIT {
   }
 
   @Test
-  void multiSpecFlagOff_writesReturn404() throws Exception {
+  void multiSpecFlagOff_writesAndUsageReturn404() throws Exception {
+    SpecSource billing = sources.save(billing(project.getId()));
     flags.set(MULTI_SPEC, false);
 
     create(
@@ -447,7 +485,17 @@ class SRC02SpecSourcesIT {
                 REST_ROUTE))
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.detail").value("project not found"));
-    assertThat(sources.findByProjectIdOrderByCreatedAtAscIdAsc(project.getId())).hasSize(1);
+    patchSource(octo, billing.getId(), fields("name", "Renamed"))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.detail").value("spec source not found"));
+    deleteSource(octo, billing.getId(), true)
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.detail").value("spec source not found"));
+    usage(octo, billing.getId())
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.detail").value("spec source not found"));
+    assertThat(sources.findById(billing.getId()).orElseThrow().getName()).isEqualTo("Billing API");
+    assertThat(sources.findByProjectIdOrderByCreatedAtAscIdAsc(project.getId())).hasSize(2);
   }
 
   @Test
@@ -458,6 +506,320 @@ class SRC02SpecSourcesIT {
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.detail").value("project not found"));
     assertThat(sources.findByProjectIdOrderByCreatedAtAscIdAsc(project.getId())).hasSize(1);
+  }
+
+  @Test
+  void patch_renamesAndSetsPackageSuffix() throws Exception {
+    SpecSource billing = sources.save(billing(project.getId()));
+
+    patchSource(octo, billing.getId(), fields("name", "Billing v2", "packageSuffix", "billing-v2"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.name").value("Billing v2"))
+        .andExpect(jsonPath("$.packageSuffix").value("billing-v2"));
+    SpecSource stored = sources.findById(billing.getId()).orElseThrow();
+    assertThat(stored.getName()).isEqualTo("Billing v2");
+    assertThat(stored.getPackageSuffix()).isEqualTo("billing-v2");
+
+    // An empty suffix clears it, as an empty header clears urlAuthHeader.
+    patchSource(octo, billing.getId(), fields("packageSuffix", ""))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.packageSuffix").value(nullValue()));
+    assertThat(sources.findById(billing.getId()).orElseThrow().getPackageSuffix()).isNull();
+  }
+
+  @Test
+  void patch_slugInBody_returns400() throws Exception {
+    SpecSource billing = sources.save(billing(project.getId()));
+
+    for (Map<String, String> body : List.of(fields("slug", "renamed"), fields("kind", "URL"))) {
+      patchSource(octo, billing.getId(), body)
+          .andExpect(status().isBadRequest())
+          .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+    assertThat(sources.findById(billing.getId()).orElseThrow().getSlug()).isEqualTo("billing");
+  }
+
+  @Test
+  void patch_urlAuthHeaderEmptyString_clearsHeader() throws Exception {
+    SpecSource ext = storedUrlSource("ext", "Authorization: t0k");
+
+    patchSource(octo, ext.getId(), fields("urlAuthHeader", ""))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.urlAuthHeaderSet").value(false));
+    assertThat(sources.findById(ext.getId()).orElseThrow().getUrlAuthHeaderEnc()).isNull();
+  }
+
+  @Test
+  void patch_urlAuthHeaderAbsent_keepsHeader() throws Exception {
+    assertHeaderKeptBy(fields("name", "Renamed"));
+  }
+
+  @Test
+  void patch_urlAuthHeaderNull_keepsHeader() throws Exception {
+    assertHeaderKeptBy(fields("urlAuthHeader", null));
+  }
+
+  @Test
+  void patch_urlAuthHeaderNewValue_replacesAndReEncryptsUnderSameRowId() throws Exception {
+    SpecSource ext = storedUrlSource("ext", "Authorization: t0k");
+    String before = sources.findById(ext.getId()).orElseThrow().getUrlAuthHeaderEnc();
+
+    String text =
+        patchSource(octo, ext.getId(), fields("urlAuthHeader", "X-Api-Key: n3w"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.id").value(ext.getId()))
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+
+    assertThat(text).doesNotContain("n3w");
+    String after = sources.findById(ext.getId()).orElseThrow().getUrlAuthHeaderEnc();
+    assertThat(after).isNotEqualTo(before);
+    assertThat(cipher.decrypt(after, headerContext(ext.getId()))).isEqualTo("X-Api-Key: n3w");
+  }
+
+  @Test
+  void patch_specPathOnUrlSource_returns400() throws Exception {
+    SpecSource ext = storedUrlSource("ext", null);
+
+    patchSource(octo, ext.getId(), fields("specPath", REST_ROUTE))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+  }
+
+  @Test
+  void patch_urlKindWithSpecUrlFlagOff_returns404() throws Exception {
+    SpecSource ext = storedUrlSource("ext", null);
+    flags.set(SPEC_URL, false);
+
+    patchSource(octo, ext.getId(), fields("name", "Renamed"))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.detail").value("spec source not found"));
+    assertThat(sources.findById(ext.getId()).orElseThrow().getName()).isEqualTo("External");
+  }
+
+  @ParameterizedTest
+  @MethodSource("invalidRepoFilePatches")
+  void patch_invalidRepoFileFields_return400(Map<String, String> body) throws Exception {
+    SpecSource billing = sources.save(billing(project.getId()));
+
+    patchSource(octo, billing.getId(), body)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    assertThat(sources.findById(billing.getId()).orElseThrow().getName()).isEqualTo("Billing API");
+  }
+
+  /** The URL-only rules, checked on one URL source; the secret never comes back in a 400. */
+  @Test
+  void patch_invalidUrlFields_return400AndNeverEchoTheSecret(CapturedOutput output)
+      throws Exception {
+    SpecSource ext = storedUrlSource("ext", null);
+
+    for (Map<String, String> body :
+        List.of(
+            fields("url", "https://u:p@example.com/a.yaml"),
+            fields("url", "http://example.com/a.yaml"),
+            fields("urlAuthHeader", "Bearer t0k"))) {
+      patchSource(octo, ext.getId(), body)
+          .andExpect(status().isBadRequest())
+          .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+          .andExpect(result ->
+              assertThat(result.getResponse().getContentAsString()).doesNotContain("t0k"));
+    }
+    assertThat(output.getAll()).doesNotContain("t0k");
+    assertThat(sources.findById(ext.getId()).orElseThrow().getUrl())
+        .isEqualTo("https://example.com/a.yaml");
+  }
+
+  @Test
+  void delete_defaultSource_returns409() throws Exception {
+    SpecSource defaultSource = sources.findDefault(project.getId()).orElseThrow();
+
+    deleteSource(octo, defaultSource.getId(), true)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("CONFLICT"))
+        .andExpect(jsonPath("$.detail").value("the default spec source cannot be removed"));
+    assertThat(sources.findById(defaultSource.getId())).isPresent();
+  }
+
+  @Test
+  void delete_withoutConfirm_returns409WithCounts() throws Exception {
+    SpecSource ext = storedUrlSource("ext", null);
+    GenerationRun first = run(ext, RunStatus.SUCCESS, BASE);
+    release(ext, first, "1.0.0");
+
+    deleteSource(octo, ext.getId(), false)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("CONFLICT"))
+        .andExpect(jsonPath("$.runs").value(1))
+        .andExpect(jsonPath("$.versions").value(1));
+    assertThat(sources.findById(ext.getId())).isPresent();
+    assertThat(generationRuns.findById(first.getId())).isPresent();
+    assertThat(sdkVersions.findBySpecSourceIdOrderByCreatedAtDesc(ext.getId())).hasSize(1);
+  }
+
+  @Test
+  void delete_withConfirm_removesRunsVersionsSnapshotsAndSource() throws Exception {
+    SpecSource ext = storedUrlSource("ext", null);
+    GenerationRun extRun = run(ext, RunStatus.SUCCESS, BASE);
+    release(ext, extRun, "1.0.0");
+    SpecSnapshot snapshot = snapshotOf(ext, "hash-ext");
+    extRun.setSpecSnapshotId(snapshot.getId());
+    generationRuns.save(extRun);
+    GenerationRun defaultRun =
+        run(sources.findDefault(project.getId()).orElseThrow(), RunStatus.SUCCESS, BASE);
+
+    deleteSource(octo, ext.getId(), true).andExpect(status().isNoContent());
+
+    assertThat(sources.findById(ext.getId())).isEmpty();
+    assertThat(generationRuns.findById(extRun.getId())).isEmpty();
+    assertThat(sdkVersions.findBySpecSourceIdOrderByCreatedAtDesc(ext.getId())).isEmpty();
+    assertThat(snapshots.findById(snapshot.getId())).isEmpty();
+    assertThat(sources.findDefault(project.getId())).isPresent();
+    assertThat(generationRuns.findById(defaultRun.getId())).isPresent();
+  }
+
+  @Test
+  void usage_returnsCounts() throws Exception {
+    SpecSource ext = storedUrlSource("ext", null);
+    GenerationRun first = run(ext, RunStatus.SUCCESS, BASE);
+    release(ext, first, "1.0.0");
+    run(ext, RunStatus.FAILED, BASE.plusSeconds(60));
+    run(sources.findDefault(project.getId()).orElseThrow(), RunStatus.SUCCESS, BASE);
+
+    usage(octo, ext.getId())
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.runs").value(2))
+        .andExpect(jsonPath("$.versions").value(1));
+  }
+
+  /** A source of a project in another org, which the caller is not a member of. */
+  @Test
+  void foreignSource_returns404() throws Exception {
+    Organization other =
+        organizations.save(
+            new Organization(null, null, "vcs-other", "other", "other", false, null));
+    Project foreign =
+        projects.save(
+            new Project(
+                null,
+                other.getId(),
+                "other/api",
+                "openapi.yaml",
+                "main",
+                OutputMode.APPEND,
+                octo.getId()));
+    String sid = sources.findDefault(foreign.getId()).orElseThrow().getId();
+
+    for (ResultActions attempt :
+        List.of(
+            patchSource(octo, sid, fields("name", "Hijacked")),
+            deleteSource(octo, sid, true),
+            usage(octo, sid))) {
+      attempt
+          .andExpect(status().isNotFound())
+          .andExpect(jsonPath("$.detail").value("spec source not found"));
+    }
+    assertThat(sources.findById(sid)).isPresent();
+  }
+
+  @Test
+  void delete_removesLogsArtifactsApprovalsLintOfItsRuns() throws Exception {
+    SpecSource billing = sources.save(billing(project.getId()));
+    GenerationRun billingRun = run(billing, RunStatus.SUCCESS, BASE);
+    String runId = billingRun.getId();
+    logs.save(new GenerationRunLog(runId, 1, BASE, "INFO", StepName.FETCH_SPEC, "line"));
+    lintResults.save(new LintResult(null, runId, "rule-x", Severity.WARNING, "$.info", "msg"));
+    approvals.save(new RunApproval(null, runId, BASE));
+    artifacts.save(new RunArtifact(null, runId, "artifacts/billing.zip", 10, 1, List.of(), BASE));
+    jdbc.sql(
+            "insert into generation_run_steps (run_id, step, status, started_at)"
+                + " values (:run, 'FETCH_SPEC', 'SUCCESS', now())")
+        .param("run", runId)
+        .update();
+    List<String> children =
+        List.of(
+            "generation_run_logs",
+            "lint_results",
+            "run_approvals",
+            "run_artifacts",
+            "generation_run_steps");
+    children.forEach(table -> assertThat(rowsOf(table, runId)).isEqualTo(1));
+
+    deleteSource(octo, billing.getId(), true).andExpect(status().isNoContent());
+
+    children.forEach(table -> assertThat(rowsOf(table, runId)).isZero());
+    assertThat(generationRuns.findById(runId)).isEmpty();
+  }
+
+  @Test
+  void delete_rerunParentInsideSource_noForeignKeyError() throws Exception {
+    SpecSource billing = sources.save(billing(project.getId()));
+    GenerationRun parent = run(billing, RunStatus.SUCCESS, BASE);
+    GenerationRun rerun = run(billing, RunStatus.SUCCESS, BASE.plusSeconds(60));
+    rerun.setParentRunId(parent.getId());
+    generationRuns.save(rerun);
+
+    deleteSource(octo, billing.getId(), true).andExpect(status().isNoContent());
+
+    assertThat(generationRuns.findAllById(List.of(parent.getId(), rerun.getId()))).isEmpty();
+  }
+
+  @Test
+  void delete_runOfOtherSourceWithParentInDeletedSource_parentNulled() throws Exception {
+    SpecSource billing = sources.save(billing(project.getId()));
+    GenerationRun parent = run(billing, RunStatus.SUCCESS, BASE);
+    GenerationRun rerun =
+        run(
+            sources.findDefault(project.getId()).orElseThrow(),
+            RunStatus.SUCCESS,
+            BASE.plusSeconds(60));
+    rerun.setParentRunId(parent.getId());
+    generationRuns.save(rerun);
+
+    deleteSource(octo, billing.getId(), true).andExpect(status().isNoContent());
+
+    GenerationRun survivor = generationRuns.findById(rerun.getId()).orElseThrow();
+    assertThat(survivor.getParentRunId()).isNull();
+  }
+
+  @Test
+  void delete_secondRequestAfterFirst_returns404() throws Exception {
+    SpecSource billing = sources.save(billing(project.getId()));
+
+    deleteSource(octo, billing.getId(), true).andExpect(status().isNoContent());
+    deleteSource(octo, billing.getId(), true)
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.detail").value("spec source not found"));
+  }
+
+  @Test
+  void delete_viewerRole_returns403() throws Exception {
+    SpecSource billing = sources.save(billing(project.getId()));
+    User viewer =
+        users.save(new User(null, 2L, "viewer", null, null, "https://avatars.example.com/u/2"));
+    orgMembers.save(new OrgMember(acme.getId(), viewer.getId(), VIEWER, RoleSource.SYNC));
+
+    deleteSource(viewer, billing.getId(), true).andExpect(status().isForbidden());
+    assertThat(sources.findById(billing.getId())).isPresent();
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = RunStatus.class,
+      names = {"QUEUED", "RUNNING", "AWAITING_APPROVAL"})
+  void delete_withRunInProgress_returns409AndDeletesNothing(RunStatus status) throws Exception {
+    SpecSource billing = sources.save(billing(project.getId()));
+    GenerationRun done = run(billing, RunStatus.SUCCESS, BASE);
+    GenerationRun active = run(billing, status, BASE.plusSeconds(60));
+
+    deleteSource(octo, billing.getId(), true)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("CONFLICT"))
+        .andExpect(jsonPath("$.detail").value("the source has runs in progress"));
+    assertThat(sources.findById(billing.getId())).isPresent();
+    assertThat(generationRuns.findById(done.getId())).isPresent();
+    assertThat(generationRuns.findById(active.getId())).isPresent();
   }
 
   private ResultActions create(User user, Map<String, String> fields) throws Exception {
@@ -585,6 +947,91 @@ class SRC02SpecSourcesIT {
             "https://example.com/a.yaml",
             "urlAuthHeader",
             "Cookie: a=b"));
+  }
+
+  private ResultActions patchSource(User user, String sid, Map<String, String> fields)
+      throws Exception {
+    return mvc.perform(
+        patch(SOURCE, sid)
+            .with(csrf())
+            .with(signedInAs(user))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(json(fields)));
+  }
+
+  private ResultActions deleteSource(User user, String sid, boolean confirm) throws Exception {
+    var request = delete(SOURCE, sid).with(csrf()).with(signedInAs(user));
+    return mvc.perform(confirm ? request.param("confirm", "true") : request);
+  }
+
+  private ResultActions usage(User user, String sid) throws Exception {
+    return mvc.perform(get(SOURCE + "/usage", sid).with(signedInAs(user)));
+  }
+
+  /** A URL source whose header, when given, is stored encrypted under the source's own id. */
+  private SpecSource storedUrlSource(String slug, String header) {
+    SpecSource source =
+        new SpecSource(
+            null,
+            project.getId(),
+            "External",
+            slug,
+            SpecSourceKind.URL,
+            null,
+            "https://example.com/a.yaml");
+    if (header != null) {
+      source.setUrlAuthHeaderEnc(cipher.encrypt(header, headerContext(source.getId())));
+    }
+    return sources.save(source);
+  }
+
+  /** A PATCH that leaves the stored header as it was: the bytes do not change. */
+  private void assertHeaderKeptBy(Map<String, String> body) throws Exception {
+    SpecSource ext = storedUrlSource("ext", "Authorization: t0k");
+    String before = sources.findById(ext.getId()).orElseThrow().getUrlAuthHeaderEnc();
+
+    patchSource(octo, ext.getId(), body)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.urlAuthHeaderSet").value(true));
+    assertThat(sources.findById(ext.getId()).orElseThrow().getUrlAuthHeaderEnc()).isEqualTo(before);
+  }
+
+  private static SecretContext headerContext(String sourceId) {
+    return new SecretContext("spec_sources", "url_auth_header_enc", sourceId);
+  }
+
+  private void release(SpecSource source, GenerationRun run, String version) {
+    SdkVersion released =
+        new SdkVersion(
+            null, project.getId(), version, run.getId(), ChangeType.MINOR, "changelog", BASE);
+    released.setSpecSourceId(source.getId());
+    sdkVersions.save(released);
+  }
+
+  private SpecSnapshot snapshotOf(SpecSource source, String contentHash) {
+    SpecSnapshot snapshot =
+        new SpecSnapshot(null, project.getId(), contentHash, "openapi: 3.1.0", "{}", "1.0.0");
+    snapshot.setSpecSourceId(source.getId());
+    return snapshots.save(snapshot);
+  }
+
+  /** The rows of a run-child table that belong to one run. The table name is a constant. */
+  private long rowsOf(String table, String runId) {
+    return jdbc.sql("select count(*) from " + table + " where run_id = :run")
+        .param("run", runId)
+        .query(Long.class)
+        .single();
+  }
+
+  /** PATCH bodies a REPO_FILE source rejects with 400. */
+  static Stream<Map<String, String>> invalidRepoFilePatches() {
+    return Stream.of(
+        fields("name", "   "),
+        fields("packageSuffix", "Billing_v2"),
+        fields("specPath", "specs/../billing.yaml"),
+        fields("specPath", "  "),
+        fields("url", "https://example.com/a.yaml"),
+        fields("urlAuthHeader", "Authorization: x"));
   }
 
   private static SpecSource billing(String projectId) {

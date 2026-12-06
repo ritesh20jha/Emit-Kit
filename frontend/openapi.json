@@ -1512,6 +1512,23 @@
         ],
         "type": "string"
       },
+      "SpecSourceUsage": {
+        "properties": {
+          "runs": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "versions": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "runs",
+          "versions"
+        ],
+        "type": "object"
+      },
       "SpecSourceView": {
         "properties": {
           "createdAt": {
@@ -1646,6 +1663,59 @@
         "required": [
           "role"
         ],
+        "type": "object"
+      },
+      "UpdateSpecSourceRequest": {
+        "properties": {
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SpecSourceKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 0,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "packageSuffix": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "specPath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "urlAuthHeader": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "VersionResponse": {
@@ -3061,6 +3131,109 @@
           "Runs"
         ]
       }
+    },
+    "/spec-sources/{sid}": {
+      "delete": {
+        "operationId": "deleteSource",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "confirm",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "summary": "Remove a spec source with its runs and versions",
+        "tags": [
+          "Spec sources"
+        ]
+      },
+      "patch": {
+        "operationId": "updateSource",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSpecSourceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpecSourceView"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Edit a spec source",
+        "tags": [
+          "Spec sources"
+        ]
+      }
+    },
+    "/spec-sources/{sid}/usage": {
+      "get": {
+        "operationId": "usage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpecSourceUsage"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Count the runs and released versions of a spec source",
+        "tags": [
+          "Spec sources"
+        ]
+      }
     }
   },
   "servers": [
@@ -3110,12 +3283,12 @@
       "name": "VCS repositories"
     },
     {
-      "description": "Organizations the signed-in user belongs to.",
-      "name": "Orgs"
-    },
-    {
       "description": "The API specs of a project.",
       "name": "Spec sources"
+    },
+    {
+      "description": "Organizations the signed-in user belongs to.",
+      "name": "Orgs"
     },
     {
       "description": "The SDK versions a project has published.",

@@ -164,6 +164,8 @@ class OpenApiSnapshotTest {
             "/projects/{id}/spec/snapshots",
             "/projects/{id}/spec/diff",
             "/projects/{id}/spec-sources",
+            "/spec-sources/{sid}",
+            "/spec-sources/{sid}/usage",
             "/lint",
             "/projects/{id}/runs",
             "/runs/{runId}",
