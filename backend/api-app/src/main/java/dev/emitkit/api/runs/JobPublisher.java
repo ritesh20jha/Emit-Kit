@@ -42,25 +42,29 @@ class JobPublisher {
     this.requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
   }
 
-  /** Publishes after the active transaction commits, or at once when none is active. */
-  void publishAfterCommit(String runId) {
+  /**
+   * Publishes after the active transaction commits, or at once when none is active.
+   *
+   * @param specSourceId the run's spec source, carried in the job for logs
+   */
+  void publishAfterCommit(String runId, String specSourceId) {
     if (TransactionSynchronizationManager.isSynchronizationActive()) {
       TransactionSynchronizationManager.registerSynchronization(
           new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-              publish(runId);
+              publish(runId, specSourceId);
             }
           });
     } else {
-      publish(runId);
+      publish(runId, specSourceId);
     }
   }
 
-  private void publish(String runId) {
+  private void publish(String runId, String specSourceId) {
     try {
       rabbit.convertAndSend(
-          Queues.JOBS_EXCHANGE, Queues.JOBS_ROUTING_KEY, new GenerationJob(runId, 0));
+          Queues.JOBS_EXCHANGE, Queues.JOBS_ROUTING_KEY, new GenerationJob(runId, 0, specSourceId));
     } catch (RuntimeException e) {
       LOG.error("Could not publish generation job for run {}", runId, e);
       try {

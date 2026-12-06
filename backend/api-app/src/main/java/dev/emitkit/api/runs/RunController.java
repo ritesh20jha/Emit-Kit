@@ -1,13 +1,14 @@
 package dev.emitkit.api.runs;
 
 import dev.emitkit.api.access.Permission;
-import dev.emitkit.api.access.ProjectAccess;
 import dev.emitkit.api.auth.CurrentUser;
 import dev.emitkit.api.auth.EmitKitUser;
 import dev.emitkit.api.common.Page;
+import dev.emitkit.api.projects.SpecSourceResolver;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
+import dev.emitkit.domain.SpecSource;
 import dev.emitkit.spec.lint.LintIssue;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -30,12 +31,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class RunController {
 
   private final RunService runs;
-  private final ProjectAccess projectAccess;
+  private final SpecSourceResolver resolver;
   private final RunFilesService runFiles;
 
-  public RunController(RunService runs, ProjectAccess projectAccess, RunFilesService runFiles) {
+  public RunController(RunService runs, SpecSourceResolver resolver, RunFilesService runFiles) {
     this.runs = runs;
-    this.projectAccess = projectAccess;
+    this.resolver = resolver;
     this.runFiles = runFiles;
   }
 
@@ -43,6 +44,9 @@ public class RunController {
   @Operation(summary = "List the runs of a project, newest first, one page at a time")
   public Page<RunSummary> listRuns(
       @PathVariable("id") String id,
+      @Parameter(description = "Only runs of this spec source; the default source when absent")
+          @RequestParam(name = "specSource", required = false)
+          @Nullable String specSource,
       @RequestParam(name = "cursor", required = false) @Nullable String cursor,
       @RequestParam(name = "limit", required = false) @Nullable Integer limit,
       @Parameter(description = "Only runs with this status")
@@ -51,8 +55,8 @@ public class RunController {
       @Parameter(description = "Only runs started by this trigger")
           @RequestParam(name = "trigger", required = false)
           @Nullable RunTrigger trigger) {
-    projectAccess.require(id, Permission.RUN_VIEW);
-    return runs.list(id, status, trigger, cursor, limit);
+    SpecSource source = resolver.resolve(id, specSource, Permission.RUN_VIEW);
+    return runs.list(id, source.getId(), status, trigger, cursor, limit);
   }
 
   @PostMapping("/api/v1/projects/{id}/runs")
@@ -62,8 +66,9 @@ public class RunController {
       @PathVariable("id") String id,
       @Valid @RequestBody TriggerRunRequest request,
       @CurrentUser EmitKitUser user) {
-    projectAccess.require(id, Permission.RUN_TRIGGER);
-    GenerationRun run = runs.create(id, RunTrigger.MANUAL, request.dryRun(), user.userId(), null);
+    SpecSource source = resolver.resolve(id, request.specSourceId(), Permission.RUN_TRIGGER);
+    GenerationRun run =
+        runs.create(source, RunTrigger.MANUAL, request.dryRun(), user.userId(), null);
     return runs.detail(run);
   }
 

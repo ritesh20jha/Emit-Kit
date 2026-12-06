@@ -146,8 +146,7 @@ public class SpecService {
   private SaveSpecResponse startRun(
       SpecSource source, String userId, String commitSha, String newSha) {
     try {
-      GenerationRun run =
-          runs.create(source.getProjectId(), RunTrigger.MANUAL, false, userId, null);
+      GenerationRun run = runs.create(source, RunTrigger.MANUAL, false, userId, null);
       return new SaveSpecResponse(commitSha, newSha, run.getId(), null);
     } catch (AppException e) {
       return new SaveSpecResponse(
