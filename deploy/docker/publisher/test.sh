@@ -11,7 +11,7 @@ if [ -z "${IMAGE:-}" ]; then
 fi
 
 run() {
-  docker run --rm --read-only --user 10001 --network none --tmpfs /work:rw,uid=10001 \
+  docker run --rm --read-only --user 10001 --network none --tmpfs /work:rw,exec,size=512m,uid=10001 \
     --entrypoint sh "$IMAGE" -c "$1"
 }
 
@@ -26,6 +26,9 @@ for cmd in 'npm --version' 'python -m build --version' "python -c 'import hatchl
   echo "ok: $cmd"
 done
 
+# /work must run binaries (the build runs tsc and gradlew from it), so its tmpfs carries exec as the runner's does.
+run "printf '#!/bin/sh\\necho exec-ok\\n' > /work/t.sh && chmod +x /work/t.sh && /work/t.sh" | grep -qx exec-ok \
+  || { echo "FAIL: /work tmpfs is noexec" >&2; exit 1; }
 test "$(docker image inspect --format '{{.Config.User}}' "$IMAGE")" = 10001 || { echo "FAIL: image user is not 10001" >&2; exit 1; }
 test "$(run 'id -u')" = 10001 || { echo "FAIL: not user 10001" >&2; exit 1; }
 # The loop prints a path for each tool that is still present. "|| exit" catches a docker failure, which would look empty.

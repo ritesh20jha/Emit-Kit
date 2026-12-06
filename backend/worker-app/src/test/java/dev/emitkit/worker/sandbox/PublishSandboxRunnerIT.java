@@ -143,6 +143,17 @@ class PublishSandboxRunnerIT {
   }
 
   @Test
+  void workIsExecutable() {
+    var result =
+        exec(
+            "printf '#!/bin/sh\\necho work-exec-ok\\n' > /work/run.sh"
+                + " && chmod +x /work/run.sh && /work/run.sh");
+
+    assertThat(result.exitCode()).isZero();
+    assertThat(result.output()).contains("work-exec-ok");
+  }
+
+  @Test
   void credentialsFile_readableInsideRun_modeGoRwxCleared() {
     var result = exec("stat -c %a /run/publish/.npmrc; stat -c %a /run/publish");
 

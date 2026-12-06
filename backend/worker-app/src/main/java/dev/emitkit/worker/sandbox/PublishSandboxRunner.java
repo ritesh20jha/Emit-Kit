@@ -277,7 +277,8 @@ public class PublishSandboxRunner {
     return new ContainerProfile(
         properties.network(),
         Map.of(
-            "/work", "rw,size=512m,uid=10001",
+            // exec: Docker makes a tmpfs noexec unless asked, and the build runs its tools from /work.
+            "/work", "rw,exec,size=512m,uid=10001",
             "/run/publish", "rw,noexec,nosuid,nodev,size=1m,uid=10001,gid=10001,mode=0700"),
         List.of(
             "HTTPS_PROXY=" + proxyUrl,
