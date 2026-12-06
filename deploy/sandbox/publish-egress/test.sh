@@ -70,6 +70,12 @@ EOF
   ok "3b. CONNECT to the IP of an allowlisted name refused, got $c" test "$c" = 403
   client --noproxy '*' --max-time 10 https://1.1.1.1 >/dev/null 2>&1
   ok "4. no route out of emitkit-publish (curl rc $?)" test $? -ne 0
+  # The daemon may run without NAT and with a host that answers on the bridge; a client must still not reach the gateway.
+  gw=$(docker network inspect emitkit-publish --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}')
+  client --noproxy '*' -sS --max-time 5 "http://$gw:80/" >/dev/null 2>&1; a=$?
+  client --noproxy '*' -sS --max-time 5 "https://$gw:443/" >/dev/null 2>&1; b=$?
+  ok "4b. no route from emitkit-publish to its gateway $gw (80 rc $a, 443 rc $b)" test "$a" -ne 0 -a "$b" -ne 0
+
   c=$(code -x "$P" http://registry.npmjs.org/)
   ok "6. plain http to allowlisted host refused, got $c" test "$c" = 403
   c=$(code -x "$P" https://registry.npmjs.org:8443/)
