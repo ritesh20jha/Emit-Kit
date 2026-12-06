@@ -153,15 +153,14 @@ class AUD02V1ActionsIT {
   @Autowired private OrganizationRepository organizations;
   @Autowired private OrgMemberRepository orgMembers;
   @Autowired private ProjectRepository projects;
-  @Autowired private ProjectConfigRepository configs;
   @Autowired private GenerationRunRepository generationRuns;
   @Autowired private RunApprovalRepository approvals;
   @Autowired private SecretCipher cipher;
+  @Autowired private PlatformTransactionManager transactions;
 
   @MockitoBean private VcsProvider vcsProvider;
   @MockitoSpyBean private AuditRecorder recorder;
-  @MockitoSpyBean private ProjectConfigRepository configSpy;
-  @Autowired private PlatformTransactionManager transactions;
+  @MockitoSpyBean private ProjectConfigRepository configs;
 
   private InMemoryVcsClient vcs;
 
@@ -183,13 +182,7 @@ class AUD02V1ActionsIT {
     createProject(f, "EXISTING", REPO).andExpect(status().isCreated());
 
     String projectId = onlyProject(f).getId();
-    assertThat(onlyRow(projectId))
-        .containsEntry("org_id", f.org().getId())
-        .containsEntry("actor_type", "USER")
-        .containsEntry("actor_id", f.admin().getId())
-        .containsEntry("action", "project.create")
-        .containsEntry("target_type", "project")
-        .containsEntry("target_id", projectId);
+    assertAdminRow(f, onlyRow(projectId), "project.create", "project", projectId);
     assertThat(metadata(onlyRow(projectId))).isEqualTo(JSON.readTree("{}"));
   }
 
@@ -202,9 +195,7 @@ class AUD02V1ActionsIT {
     createProject(f, "NEW", repo).andExpect(status().isCreated());
 
     String projectId = onlyProject(f).getId();
-    assertThat(onlyRow(projectId))
-        .containsEntry("action", "project.create")
-        .containsEntry("org_id", f.org().getId());
+    assertAdminRow(f, onlyRow(projectId), "project.create", "project", projectId);
   }
 
   @Test
@@ -250,13 +241,7 @@ class AUD02V1ActionsIT {
     mvc.perform(delete(PROJECT, project.getId()).with(csrf()).with(signedInAs(f.admin())))
         .andExpect(status().isNoContent());
 
-    assertThat(onlyRow(project.getId()))
-        .containsEntry("org_id", f.org().getId())
-        .containsEntry("actor_type", "USER")
-        .containsEntry("actor_id", f.admin().getId())
-        .containsEntry("action", "project.delete")
-        .containsEntry("target_type", "project")
-        .containsEntry("target_id", project.getId());
+    assertAdminRow(f, onlyRow(project.getId()), "project.delete", "project", project.getId());
     assertThat(metadata(onlyRow(project.getId()))).isEqualTo(JSON.readTree("{}"));
   }
 
@@ -288,12 +273,7 @@ class AUD02V1ActionsIT {
 
     assertThat(configUpdateRows(project.getId())).hasSize(2);
     Map<String, Object> row = configUpdateRows(project.getId()).getLast();
-    assertThat(row)
-        .containsEntry("org_id", f.org().getId())
-        .containsEntry("actor_type", "USER")
-        .containsEntry("actor_id", f.admin().getId())
-        .containsEntry("target_type", "project")
-        .containsEntry("target_id", project.getId());
+    assertAdminRow(f, row, "config.update", "project", project.getId());
     assertThat(metadata(row)).isEqualTo(JSON.readTree("{\"changedFields\":[\"sdkLanguages\"]}"));
   }
 
@@ -329,6 +309,33 @@ class AUD02V1ActionsIT {
   }
 
   @Test
+  void configUpdate_keyCleared_listsAiApiKey() throws Exception {
+    newVcs();
+    Fixture f = newOrg();
+    Project project = project(f);
+    putConfig(f.admin(), project, changes("aiApiKey", "sk-old")).andExpect(status().isOk());
+
+    putConfig(f.admin(), project, changes("aiApiKey", "")).andExpect(status().isOk());
+
+    assertThat(changedFields(configUpdateRows(project.getId()).getLast()))
+        .containsExactly("aiApiKey");
+  }
+
+  @Test
+  void configUpdate_emptyKeyOverNoKey_aiApiKeyNotListed() throws Exception {
+    newVcs();
+    Fixture f = newOrg();
+    Project project = project(f);
+    putConfig(f.admin(), project, changes()).andExpect(status().isOk());
+
+    putConfig(f.admin(), project, changes("aiApiKey", "", "outputDir", "generated/"))
+        .andExpect(status().isOk());
+
+    assertThat(changedFields(configUpdateRows(project.getId()).getLast()))
+        .containsExactly("outputDir");
+  }
+
+  @Test
   void configUpdate_validationError_writesNothing() throws Exception {
     newVcs();
     Fixture f = newOrg();
@@ -350,7 +357,7 @@ class AUD02V1ActionsIT {
     int before = configUpdateRows(project.getId()).size();
     // The save reads the latest version as absent, so it asks for version 1 again and the unique
     // (project, version) key refuses it.
-    doReturn(Optional.empty()).when(configSpy).findLatest(project.getId());
+    doReturn(Optional.empty()).when(configs).findLatest(project.getId());
 
     putConfig(f.admin(), project, changes("outputDir", "generated/"))
         .andExpect(status().isConflict())
@@ -377,12 +384,7 @@ class AUD02V1ActionsIT {
 
     assertThat(rowsFor(project.getId(), "spec.update")).hasSize(1);
     Map<String, Object> row = rowsFor(project.getId(), "spec.update").getFirst();
-    assertThat(row)
-        .containsEntry("org_id", f.org().getId())
-        .containsEntry("actor_type", "USER")
-        .containsEntry("actor_id", f.admin().getId())
-        .containsEntry("target_type", "project")
-        .containsEntry("target_id", project.getId());
+    assertAdminRow(f, row, "spec.update", "project", project.getId());
     assertThat(metadata(row)).isEqualTo(JSON.readTree("{\"commitSha\":\"" + returned + "\"}"));
   }
 
@@ -431,13 +433,7 @@ class AUD02V1ActionsIT {
 
     String runId = JsonPath.read(body, "$.id");
     Map<String, Object> row = onlyRow(runId);
-    assertThat(row)
-        .containsEntry("org_id", f.org().getId())
-        .containsEntry("actor_type", "USER")
-        .containsEntry("actor_id", f.admin().getId())
-        .containsEntry("action", "run.trigger")
-        .containsEntry("target_type", "run")
-        .containsEntry("target_id", runId);
+    assertAdminRow(f, row, "run.trigger", "run", runId);
     assertThat(metadata(row)).isEqualTo(JSON.readTree("{\"trigger\":\"MANUAL\",\"dryRun\":false}"));
   }
 
@@ -486,13 +482,7 @@ class AUD02V1ActionsIT {
         .andExpect(status().isOk());
 
     Map<String, Object> row = onlyRow(run.getId());
-    assertThat(row)
-        .containsEntry("org_id", f.org().getId())
-        .containsEntry("actor_type", "USER")
-        .containsEntry("actor_id", f.admin().getId())
-        .containsEntry("action", "run.cancel")
-        .containsEntry("target_type", "run")
-        .containsEntry("target_id", run.getId());
+    assertAdminRow(f, row, "run.cancel", "run", run.getId());
     assertThat(metadata(row)).isEqualTo(JSON.readTree("{}"));
   }
 
@@ -525,12 +515,7 @@ class AUD02V1ActionsIT {
     // Only run.rerun: the rerun does not go through the audited create, so no run.trigger row.
     List<Map<String, Object>> rows = rowsWhere("target_id", rerunId);
     assertThat(rows).hasSize(1);
-    assertThat(rows.getFirst())
-        .containsEntry("org_id", f.org().getId())
-        .containsEntry("actor_type", "USER")
-        .containsEntry("actor_id", f.admin().getId())
-        .containsEntry("action", "run.rerun")
-        .containsEntry("target_type", "run");
+    assertAdminRow(f, rows.getFirst(), "run.rerun", "run", rerunId);
     assertThat(metadata(rows.getFirst()))
         .isEqualTo(JSON.readTree("{\"sourceRunId\":\"" + parent.getId() + "\"}"));
   }
@@ -546,13 +531,7 @@ class AUD02V1ActionsIT {
         .andExpect(status().isOk());
 
     Map<String, Object> row = onlyRow(run.getId());
-    assertThat(row)
-        .containsEntry("org_id", f.org().getId())
-        .containsEntry("actor_type", "USER")
-        .containsEntry("actor_id", f.admin().getId())
-        .containsEntry("action", "run.approve")
-        .containsEntry("target_type", "run")
-        .containsEntry("target_id", run.getId());
+    assertAdminRow(f, row, "run.approve", "run", run.getId());
     assertThat(metadata(row)).isEqualTo(JSON.readTree("{}"));
   }
 
@@ -565,11 +544,7 @@ class AUD02V1ActionsIT {
         .andExpect(status().isOk());
 
     Map<String, Object> row = onlyRow(run.getId());
-    assertThat(row)
-        .containsEntry("org_id", f.org().getId())
-        .containsEntry("actor_id", f.admin().getId())
-        .containsEntry("action", "run.reject")
-        .containsEntry("target_type", "run");
+    assertAdminRow(f, row, "run.reject", "run", run.getId());
     assertThat(metadata(row)).isEqualTo(JSON.readTree("{}"));
     assertThat((String) row.get("metadata")).doesNotContain("secret-comment");
     assertThat(rowsFor(run.getId(), "run.approve")).isEmpty();
@@ -603,11 +578,7 @@ class AUD02V1ActionsIT {
 
     String runId = JsonPath.read(body, "$.runId");
     assertThat(rowsFor(project.getId(), "spec.update")).hasSize(1);
-    assertThat(onlyRow(runId))
-        .containsEntry("org_id", f.org().getId())
-        .containsEntry("actor_id", f.admin().getId())
-        .containsEntry("action", "run.trigger")
-        .containsEntry("target_type", "run");
+    assertAdminRow(f, onlyRow(runId), "run.trigger", "run", runId);
     // Both rows target one of the two ids, so the order by created_at, then id, is the write order.
     assertThat(
             jdbc.queryForList(
@@ -630,13 +601,7 @@ class AUD02V1ActionsIT {
     changeRole(f.admin(), f.org(), target, "EDITOR").andExpect(status().isOk());
 
     Map<String, Object> row = onlyRow(target.getId());
-    assertThat(row)
-        .containsEntry("org_id", f.org().getId())
-        .containsEntry("actor_type", "USER")
-        .containsEntry("actor_id", f.admin().getId())
-        .containsEntry("action", "member.role_change")
-        .containsEntry("target_type", "member")
-        .containsEntry("target_id", target.getId());
+    assertAdminRow(f, row, "member.role_change", "member", target.getId());
     assertThat(metadata(row)).isEqualTo(JSON.readTree("{\"role\":\"EDITOR\"}"));
   }
 
@@ -924,8 +889,20 @@ class AUD02V1ActionsIT {
         "select org_id, actor_type, actor_id, action, target_type, target_id,"
             + " metadata::text as metadata from audit_events where "
             + column
-            + " = ? order by created_at",
+            + " = ? order by created_at, id",
         value);
+  }
+
+  /** Checks a row the fixture's admin wrote in the fixture's org. */
+  private static void assertAdminRow(
+      Fixture f, Map<String, Object> row, String action, String targetType, String targetId) {
+    assertThat(row)
+        .containsEntry("org_id", f.org().getId())
+        .containsEntry("actor_type", "USER")
+        .containsEntry("actor_id", f.admin().getId())
+        .containsEntry("action", action)
+        .containsEntry("target_type", targetType)
+        .containsEntry("target_id", targetId);
   }
 
   private static JsonNode metadata(Map<String, Object> row) {
