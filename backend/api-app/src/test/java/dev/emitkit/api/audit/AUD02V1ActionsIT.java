@@ -1,6 +1,9 @@
 package dev.emitkit.api.audit;
 
 import static dev.emitkit.domain.Role.ADMIN;
+import static dev.emitkit.domain.RunStatus.AWAITING_APPROVAL;
+import static dev.emitkit.domain.RunStatus.RUNNING;
+import static dev.emitkit.domain.RunStatus.SUCCESS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -26,28 +29,44 @@ import dev.emitkit.api.RedisTestConfig;
 import dev.emitkit.api.auth.EmitKitUser;
 import dev.emitkit.api.projects.SaveSpecRequest;
 import dev.emitkit.common.id.Ids;
+import dev.emitkit.common.secret.SecretCipher;
+import dev.emitkit.common.secret.SecretContext;
+import dev.emitkit.domain.GenerationRun;
+import dev.emitkit.domain.GenerationRunRepository;
 import dev.emitkit.domain.OrgMember;
 import dev.emitkit.domain.OrgMemberRepository;
 import dev.emitkit.domain.Organization;
 import dev.emitkit.domain.OrganizationRepository;
 import dev.emitkit.domain.OutputMode;
 import dev.emitkit.domain.Project;
+import dev.emitkit.domain.ProjectConfig;
 import dev.emitkit.domain.ProjectConfigRepository;
 import dev.emitkit.domain.ProjectRepository;
 import dev.emitkit.domain.RoleSource;
+import dev.emitkit.domain.RunApproval;
+import dev.emitkit.domain.RunApprovalRepository;
+import dev.emitkit.domain.RunStatus;
+import dev.emitkit.domain.RunTrigger;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
+import dev.emitkit.domain.VersionStrategy;
 import dev.emitkit.vcs.GitBlob;
 import dev.emitkit.vcs.VcsProvider;
 import dev.emitkit.vcs.error.VcsAuthException;
 import dev.emitkit.vcs.fake.InMemoryVcsClient;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -56,6 +75,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.MockMvcBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -97,6 +117,12 @@ class AUD02V1ActionsIT {
   private static final String PROJECT = "/api/v1/projects/{id}";
   private static final String CONFIG = "/api/v1/projects/{id}/config";
   private static final String SPEC = "/api/v1/projects/{id}/spec";
+  private static final String RUNS = "/api/v1/projects/{id}/runs";
+  private static final String CANCEL = "/api/v1/runs/{runId}/cancel";
+  private static final String RERUN = "/api/v1/runs/{runId}/rerun";
+  private static final String APPROVAL = "/api/v1/runs/{runId}/approval";
+  private static final String WEBHOOK = "/webhooks/github";
+  private static final String WEBHOOK_SECRET = "aud02-webhook-secret";
   private static final String REPO = "acme/api";
   private static final String SPEC_PATH = "openapi.yaml";
   private static final String SPEC_V1 =
@@ -123,6 +149,9 @@ class AUD02V1ActionsIT {
   @Autowired private OrgMemberRepository orgMembers;
   @Autowired private ProjectRepository projects;
   @Autowired private ProjectConfigRepository configs;
+  @Autowired private GenerationRunRepository generationRuns;
+  @Autowired private RunApprovalRepository approvals;
+  @Autowired private SecretCipher cipher;
 
   @MockitoBean private VcsProvider vcsProvider;
   @MockitoSpyBean private AuditRecorder recorder;
@@ -381,6 +410,210 @@ class AUD02V1ActionsIT {
     assertThat(rowsWhere("target_id", project.getId())).isEmpty();
   }
 
+  // ---- run.trigger -------------------------------------------------------------------------
+
+  @Test
+  void runTrigger_fromUser_actorUser() throws Exception {
+    Fixture f = newOrg();
+    Project project = projectWithConfig(f);
+
+    String body =
+        startRun(f.admin(), project.getId(), "{\"dryRun\":false}")
+            .andExpect(status().isCreated())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+
+    String runId = JsonPath.read(body, "$.id");
+    Map<String, Object> row = onlyRow(runId);
+    assertThat(row)
+        .containsEntry("org_id", f.org().getId())
+        .containsEntry("actor_type", "USER")
+        .containsEntry("actor_id", f.admin().getId())
+        .containsEntry("action", "run.trigger")
+        .containsEntry("target_type", "run")
+        .containsEntry("target_id", runId);
+    assertThat(metadata(row)).isEqualTo(JSON.readTree("{\"trigger\":\"MANUAL\",\"dryRun\":false}"));
+  }
+
+  @Test
+  void runTrigger_fromWebhook_actorWebhook() throws Exception {
+    Fixture f = newOrg();
+    Project project = webhookProject(f);
+
+    String body =
+        deliverPush(project)
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+
+    String runId = JsonPath.read(body, "$.runId");
+    Map<String, Object> row = onlyRow(runId);
+    assertThat(row)
+        .containsEntry("org_id", f.org().getId())
+        .containsEntry("actor_type", "WEBHOOK")
+        .containsEntry("action", "run.trigger")
+        .containsEntry("target_type", "run")
+        .containsEntry("target_id", runId);
+    assertThat(row.get("actor_id")).isNull();
+    assertThat(metadata(row))
+        .isEqualTo(JSON.readTree("{\"trigger\":\"WEBHOOK\",\"dryRun\":false}"));
+  }
+
+  @Test
+  void runTrigger_unknownProject_writesNothing() throws Exception {
+    Fixture f = newOrg();
+
+    startRun(f.admin(), Ids.newUlid(), "{\"dryRun\":false}").andExpect(status().isNotFound());
+
+    assertThat(rowsWhere("actor_id", f.admin().getId())).isEmpty();
+  }
+
+  // ---- run.cancel --------------------------------------------------------------------------
+
+  @Test
+  void runCancel_recordsRunTarget() throws Exception {
+    Fixture f = newOrg();
+    GenerationRun run = run(projectWithConfig(f), RUNNING);
+
+    mvc.perform(post(CANCEL, run.getId()).with(csrf()).with(signedInAs(f.admin())))
+        .andExpect(status().isOk());
+
+    Map<String, Object> row = onlyRow(run.getId());
+    assertThat(row)
+        .containsEntry("org_id", f.org().getId())
+        .containsEntry("actor_type", "USER")
+        .containsEntry("actor_id", f.admin().getId())
+        .containsEntry("action", "run.cancel")
+        .containsEntry("target_type", "run")
+        .containsEntry("target_id", run.getId());
+    assertThat(metadata(row)).isEqualTo(JSON.readTree("{}"));
+  }
+
+  @Test
+  void runCancel_whenNotCancellable_writesNothing() throws Exception {
+    Fixture f = newOrg();
+    GenerationRun run = run(projectWithConfig(f), SUCCESS);
+
+    mvc.perform(post(CANCEL, run.getId()).with(csrf()).with(signedInAs(f.admin())))
+        .andExpect(status().isConflict());
+
+    assertThat(rowsWhere("target_id", run.getId())).isEmpty();
+  }
+
+  // ---- run.rerun ---------------------------------------------------------------------------
+
+  @Test
+  void rerun_recordsSourceRunMetadata() throws Exception {
+    Fixture f = newOrg();
+    GenerationRun parent = run(projectWithConfig(f), SUCCESS);
+
+    String body =
+        mvc.perform(post(RERUN, parent.getId()).with(csrf()).with(signedInAs(f.admin())))
+            .andExpect(status().isCreated())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+
+    String rerunId = JsonPath.read(body, "$.id");
+    // Only run.rerun: the rerun does not go through the audited create, so no run.trigger row.
+    List<Map<String, Object>> rows = rowsWhere("target_id", rerunId);
+    assertThat(rows).hasSize(1);
+    assertThat(rows.getFirst())
+        .containsEntry("org_id", f.org().getId())
+        .containsEntry("actor_type", "USER")
+        .containsEntry("actor_id", f.admin().getId())
+        .containsEntry("action", "run.rerun")
+        .containsEntry("target_type", "run");
+    assertThat(metadata(rows.getFirst()))
+        .isEqualTo(JSON.readTree("{\"sourceRunId\":\"" + parent.getId() + "\"}"));
+  }
+
+  // ---- run.approve and run.reject ----------------------------------------------------------
+
+  @Test
+  void approve_recordsRunApprove() throws Exception {
+    Fixture f = newOrg();
+    GenerationRun run = awaiting(projectWithConfig(f));
+
+    decide(f.admin(), run, "{\"decision\":\"APPROVED\",\"comment\":\"ship it\"}")
+        .andExpect(status().isOk());
+
+    Map<String, Object> row = onlyRow(run.getId());
+    assertThat(row)
+        .containsEntry("org_id", f.org().getId())
+        .containsEntry("actor_type", "USER")
+        .containsEntry("actor_id", f.admin().getId())
+        .containsEntry("action", "run.approve")
+        .containsEntry("target_type", "run")
+        .containsEntry("target_id", run.getId());
+    assertThat(metadata(row)).isEqualTo(JSON.readTree("{}"));
+  }
+
+  @Test
+  void reject_recordsRunRejectNotApprove() throws Exception {
+    Fixture f = newOrg();
+    GenerationRun run = awaiting(projectWithConfig(f));
+
+    decide(f.admin(), run, "{\"decision\":\"REJECTED\",\"comment\":\"secret-comment\"}")
+        .andExpect(status().isOk());
+
+    Map<String, Object> row = onlyRow(run.getId());
+    assertThat(row)
+        .containsEntry("org_id", f.org().getId())
+        .containsEntry("actor_id", f.admin().getId())
+        .containsEntry("action", "run.reject")
+        .containsEntry("target_type", "run");
+    assertThat(metadata(row)).isEqualTo(JSON.readTree("{}"));
+    assertThat((String) row.get("metadata")).doesNotContain("secret-comment");
+    assertThat(rowsFor(run.getId(), "run.approve")).isEmpty();
+  }
+
+  @Test
+  void approvalNotAwaiting_writesNothing() throws Exception {
+    Fixture f = newOrg();
+    GenerationRun run = run(projectWithConfig(f), SUCCESS);
+
+    decide(f.admin(), run, "{\"decision\":\"APPROVED\"}").andExpect(status().isConflict());
+
+    assertThat(rowsWhere("target_id", run.getId())).isEmpty();
+  }
+
+  // ---- spec.update with generate ------------------------------------------------------------
+
+  @Test
+  void specUpdateWithGenerate_writesSpecUpdateAndRunTrigger() throws Exception {
+    newVcs();
+    Fixture f = newOrg();
+    Project project = projectWithConfig(f);
+
+    String body =
+        saveSpec(f.admin(), project, SPEC_V2, GitBlob.sha(SPEC_V1), true)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.runId").isString())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+
+    String runId = JsonPath.read(body, "$.runId");
+    assertThat(rowsFor(project.getId(), "spec.update")).hasSize(1);
+    assertThat(onlyRow(runId))
+        .containsEntry("org_id", f.org().getId())
+        .containsEntry("actor_id", f.admin().getId())
+        .containsEntry("action", "run.trigger")
+        .containsEntry("target_type", "run");
+    // Both rows target one of the two ids, so the order by created_at, then id, is the write order.
+    assertThat(
+            jdbc.queryForList(
+                "select action from audit_events where target_id in (?, ?)"
+                    + " order by created_at, id",
+                String.class,
+                project.getId(),
+                runId))
+        .containsExactly("spec.update", "run.trigger");
+  }
+
   // ---- helpers -----------------------------------------------------------------------------
 
   /** Checks that the recorder was asked to write {@code action} in {@code orgId}. */
@@ -479,13 +712,116 @@ class AUD02V1ActionsIT {
 
   private ResultActions saveSpec(User user, Project project, String content, String sha)
       throws Exception {
-    String body = JSON.writeValueAsString(new SaveSpecRequest(content, sha, null, false));
+    return saveSpec(user, project, content, sha, false);
+  }
+
+  private ResultActions saveSpec(
+      User user, Project project, String content, String sha, boolean generate) throws Exception {
+    String body = JSON.writeValueAsString(new SaveSpecRequest(content, sha, null, generate));
     return mvc.perform(
         put(SPEC, project.getId())
             .with(csrf())
             .with(signedInAs(user))
             .contentType("application/json")
             .content(body));
+  }
+
+  /** A project of the fixture's org with a config at version 1, so runs can be created on it. */
+  private Project projectWithConfig(Fixture f) {
+    Project project = project(f);
+    config(project, f.admin());
+    return project;
+  }
+
+  /** A project with a webhook secret and a config. Its repository is unique to the test. */
+  private Project webhookProject(Fixture f) {
+    String repo = "acme/hook-" + lower(Ids.newUlid());
+    Project project =
+        projects.save(
+            new Project(
+                null,
+                f.org().getId(),
+                repo,
+                SPEC_PATH,
+                "main",
+                OutputMode.APPEND,
+                f.admin().getId()));
+    project.setWebhookSecretEnc(
+        cipher.encrypt(
+            WEBHOOK_SECRET, new SecretContext("projects", "webhook_secret_enc", project.getId())));
+    projects.save(project);
+    config(project, f.admin());
+    return project;
+  }
+
+  private ProjectConfig config(Project project, User creator) {
+    return configs.save(
+        new ProjectConfig(
+            null, project.getId(), 1, VersionStrategy.EMITKIT_MANAGED, creator.getId()));
+  }
+
+  /** A run of the project in {@code status}, saved directly as test data. */
+  private GenerationRun run(Project project, RunStatus status) {
+    ProjectConfig config = configs.findLatest(project.getId()).orElseThrow();
+    GenerationRun run =
+        new GenerationRun(null, project.getId(), config.getId(), RunTrigger.MANUAL, false, null);
+    run.setStatus(status);
+    return generationRuns.saveAndFlush(run);
+  }
+
+  /** A run waiting at the breaking-change gate, with its approval row still undecided. */
+  private GenerationRun awaiting(Project project) {
+    GenerationRun run = run(project, AWAITING_APPROVAL);
+    approvals.saveAndFlush(new RunApproval(null, run.getId(), Instant.now()));
+    return run;
+  }
+
+  private ResultActions startRun(User user, String projectId, String json) throws Exception {
+    return mvc.perform(
+        post(RUNS, projectId)
+            .with(csrf())
+            .with(signedInAs(user))
+            .contentType("application/json")
+            .content(json));
+  }
+
+  private ResultActions decide(User caller, GenerationRun run, String json) throws Exception {
+    return mvc.perform(
+        post(APPROVAL, run.getId())
+            .with(csrf())
+            .with(signedInAs(caller))
+            .contentType("application/json")
+            .content(json));
+  }
+
+  /** A signed push to the project's default branch that changes its spec, as GitHub sends it. */
+  private ResultActions deliverPush(Project project) throws Exception {
+    String payload =
+        JSON.writeValueAsString(
+            Map.of(
+                "ref", "refs/heads/main",
+                "repository", Map.of("full_name", project.getRepoFullName()),
+                "commits",
+                    List.of(
+                        Map.of(
+                            "added", List.of(),
+                            "modified", List.of(SPEC_PATH),
+                            "removed", List.of()))));
+    byte[] body = payload.getBytes(StandardCharsets.UTF_8);
+    return mvc.perform(
+        post(WEBHOOK)
+            .header("X-GitHub-Event", "push")
+            .header("X-GitHub-Delivery", UUID.randomUUID().toString())
+            .header("X-Hub-Signature-256", sign(WEBHOOK_SECRET, body))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(body));
+  }
+
+  /** GitHub's X-Hub-Signature-256: {@code sha256=} and the hex HMAC-SHA256 of the raw body. */
+  private static String sign(String secret, byte[] body) throws Exception {
+    Mac mac = Mac.getInstance("HmacSHA256");
+    mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+    return "sha256=" + HexFormat.of().formatHex(mac.doFinal(body));
   }
 
   private static RequestPostProcessor signedInAs(User user) {
