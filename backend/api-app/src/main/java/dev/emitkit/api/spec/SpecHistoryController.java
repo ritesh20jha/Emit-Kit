@@ -5,6 +5,7 @@ import dev.emitkit.spec.diff.SpecDiff;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -24,17 +25,21 @@ public class SpecHistoryController {
   }
 
   @GetMapping("/snapshots")
-  @Operation(summary = "List the saved versions of the spec, newest first")
-  public List<SnapshotSummary> listSnapshots(@PathVariable("id") String id) {
-    return history.listSnapshots(id);
+  @Operation(
+      summary = "List the saved versions of the spec or one of its spec sources, newest first")
+  public List<SnapshotSummary> listSnapshots(
+      @PathVariable("id") String id,
+      @RequestParam(name = "specSource", required = false) @Nullable String specSource) {
+    return history.listSnapshots(id, specSource);
   }
 
   @GetMapping("/diff")
-  @Operation(summary = "Diff two saved versions of the spec")
+  @Operation(summary = "Diff two saved versions of one spec source of the project")
   public SpecDiff diffSpec(
       @PathVariable("id") String id,
       @RequestParam(name = "from") String from,
-      @RequestParam(name = "to") String to) {
-    return history.diff(id, from, to);
+      @RequestParam(name = "to") String to,
+      @RequestParam(name = "specSource", required = false) @Nullable String specSource) {
+    return history.diff(id, specSource, from, to);
   }
 }

@@ -9,6 +9,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -34,6 +35,10 @@ import dev.emitkit.domain.SpecSourceKind;
 import dev.emitkit.domain.SpecSourceRepository;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
+import dev.emitkit.spec.diff.SpecDiffer;
+import dev.emitkit.spec.model.ApiModelJson;
+import dev.emitkit.spec.parse.ParseResult;
+import dev.emitkit.spec.parse.SpecParser;
 import dev.emitkit.vcs.GitBlob;
 import dev.emitkit.vcs.VcsProvider;
 import dev.emitkit.vcs.fake.InMemoryVcsClient;
@@ -79,6 +84,7 @@ class SRC03SpecSourceScopeIT {
   }
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
+  private static final SpecParser PARSER = new SpecParser();
   private static final String SPEC_PATH = "openapi.yaml";
   private static final String SPEC =
       """
@@ -105,7 +111,10 @@ class SRC03SpecSourceScopeIT {
         version: 1.3.0
       paths: {}
       """;
-  private static final String URL_SPEC = "{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"Feed\"}}";
+  private static final String URL_SPEC =
+      "{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"Feed\",\"version\":\"1.0.0\"},\"paths\":{}}";
+  private static final String URL_SPEC_OLD =
+      "{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"Old\",\"version\":\"0.9.0\"},\"paths\":{}}";
   private static final String UNKNOWN_SOURCE_ID = "01ZZZZZZZZZZZZZZZZZZZZZZZZ";
 
   @Autowired private MockMvc mvc;
@@ -211,7 +220,7 @@ class SRC03SpecSourceScopeIT {
     member(acme, octo, Role.ADMIN);
     Project project = project(acme, octo, "acme/api", SPEC_PATH);
     SpecSource feed = urlSource(project, "feed", "https://example.com/feed.json");
-    snapshot(project, feed, "{\"info\":{\"title\":\"Old\"}}");
+    snapshot(project, feed, URL_SPEC_OLD);
     snapshot(project, feed, URL_SPEC);
 
     mvc.perform(
@@ -322,6 +331,108 @@ class SRC03SpecSourceScopeIT {
   }
 
   @Test
+  void snapshots_listOnlyThatSourcesSnapshots() throws Exception {
+    Organization acme = org("acme");
+    User octo = user(1, "octo");
+    member(acme, octo, Role.ADMIN);
+    Project project = project(acme, octo, "acme/api", SPEC_PATH);
+    SpecSource billing = repoSource(project, "billing", BILLING_PATH);
+    SpecSnapshot inDefault = snapshot(project, defaultSource(project), SPEC);
+    SpecSnapshot inBilling = snapshot(project, billing, BILLING);
+
+    mvc.perform(
+            get("/api/v1/projects/{id}/spec/snapshots", project.getId())
+                .param("specSource", billing.getId())
+                .with(signedInAs(octo)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(1))
+        .andExpect(jsonPath("$[0].id").value(inBilling.getId()));
+
+    mvc.perform(get("/api/v1/projects/{id}/spec/snapshots", project.getId()).with(signedInAs(octo)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(1))
+        .andExpect(jsonPath("$[0].id").value(inDefault.getId()));
+  }
+
+  @Test
+  void snapshots_unknownOrForeignSpecSource_returns404() throws Exception {
+    Organization acme = org("acme");
+    User octo = user(1, "octo");
+    member(acme, octo, Role.ADMIN);
+    Project mine = project(acme, octo, "acme/api", SPEC_PATH);
+    Project other = project(acme, octo, "acme/other", SPEC_PATH);
+    SpecSource foreign = repoSource(other, "billing", BILLING_PATH);
+
+    for (String specSource : List.of(UNKNOWN_SOURCE_ID, foreign.getId())) {
+      mvc.perform(
+              get("/api/v1/projects/{id}/spec/snapshots", mine.getId())
+                  .param("specSource", specSource)
+                  .with(signedInAs(octo)))
+          .andExpect(status().isNotFound())
+          .andExpect(jsonPath("$.code").value("NOT_FOUND"))
+          .andExpect(jsonPath("$.detail").value("spec source not found"));
+    }
+  }
+
+  @Test
+  void diff_acrossSources_returns404() throws Exception {
+    Organization acme = org("acme");
+    User octo = user(1, "octo");
+    member(acme, octo, Role.ADMIN);
+    Project project = project(acme, octo, "acme/api", SPEC_PATH);
+    SpecSource billing = repoSource(project, "billing", BILLING_PATH);
+    SpecSnapshot fromDefault = snapshot(project, defaultSource(project), pathSpec("listPets"));
+    SpecSnapshot toBilling = snapshot(project, billing, pathSpec("listInvoices"));
+
+    mvc.perform(
+            get("/api/v1/projects/{id}/spec/diff", project.getId())
+                .param("from", fromDefault.getId())
+                .param("to", toBilling.getId())
+                .param("specSource", billing.getId())
+                .with(signedInAs(octo)))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("NOT_FOUND"))
+        .andExpect(jsonPath("$.detail").value("snapshot not found"));
+
+    mvc.perform(
+            get("/api/v1/projects/{id}/spec/diff", project.getId())
+                .param("from", fromDefault.getId())
+                .param("to", toBilling.getId())
+                .with(signedInAs(octo)))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("NOT_FOUND"))
+        .andExpect(jsonPath("$.detail").value("snapshot not found"));
+  }
+
+  @Test
+  void diff_withinSource_returnsDiff() throws Exception {
+    Organization acme = org("acme");
+    User octo = user(1, "octo");
+    member(acme, octo, Role.ADMIN);
+    Project project = project(acme, octo, "acme/api", SPEC_PATH);
+    SpecSource billing = repoSource(project, "billing", BILLING_PATH);
+    SpecSnapshot before = snapshot(project, billing, pathSpec("listInvoices"));
+    SpecSnapshot after = snapshot(project, billing, pathSpec("listAllInvoices"));
+
+    var expected =
+        new SpecDiffer()
+            .diff(
+                PARSER.parse(pathSpec("listInvoices")).model(),
+                PARSER.parse(pathSpec("listAllInvoices")).model());
+
+    mvc.perform(
+            get("/api/v1/projects/{id}/spec/diff", project.getId())
+                .param("from", before.getId())
+                .param("to", after.getId())
+                .param("specSource", billing.getId())
+                .with(signedInAs(octo)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.added[0].operationId").value("listAllInvoices"))
+        .andExpect(jsonPath("$.removed[0].operationId").value("listInvoices"))
+        .andExpect(content().json(JSON.writeValueAsString(expected), true));
+  }
+
+  @Test
   void viewerRole_getSpec_ok_putSpec_403() throws Exception {
     Organization acme = org("acme");
     User viewer = user(1, "viewer");
@@ -360,16 +471,49 @@ class SRC03SpecSourceScopeIT {
             null, project.getId(), slug, slug, SpecSourceKind.REPO_FILE, specPath, null));
   }
 
+  private SpecSource defaultSource(Project project) {
+    return sources.findDefault(project.getId()).orElseThrow();
+  }
+
   private SpecSource urlSource(Project project, String slug, String url) {
     return sources.save(
         new SpecSource(null, project.getId(), slug, slug, SpecSourceKind.URL, null, url));
   }
 
-  private void snapshot(Project project, SpecSource source, String content) {
+  /**
+   * Saves a snapshot of {@code content} for {@code source}, parsed the way the worker parses it.
+   */
+  private SpecSnapshot snapshot(Project project, SpecSource source, String content) {
+    ParseResult parsed = PARSER.parse(content);
+    assertThat(parsed.model()).as("snapshot content must parse").isNotNull();
     SpecSnapshot snapshot =
-        new SpecSnapshot(null, project.getId(), GitBlob.sha(content), content, "{}", "1.0.0");
+        new SpecSnapshot(
+            null,
+            project.getId(),
+            GitBlob.sha(content),
+            content,
+            ApiModelJson.toJson(parsed.model()),
+            parsed.infoVersion());
     snapshot.setSpecSourceId(source.getId());
-    snapshots.save(snapshot);
+    return snapshots.save(snapshot);
+  }
+
+  /** A spec with one operation, so two of them differ by operationId. */
+  private static String pathSpec(String operationId) {
+    return """
+    openapi: 3.1.0
+    info:
+      title: Billing
+      version: 4.0.0
+    paths:
+      /invoices:
+        get:
+          operationId: %s
+          responses:
+            '200':
+              description: ok
+    """
+        .formatted(operationId);
   }
 
   private static String saveBody(String content, String sha, String message, boolean generate) {
