@@ -339,6 +339,51 @@
         ],
         "type": "object"
       },
+      "CreateSpecSourceRequest": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/SpecSourceKind"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 0,
+            "type": "string"
+          },
+          "packageSuffix": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "slug": {
+            "type": "string"
+          },
+          "specPath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "urlAuthHeader": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "slug"
+        ],
+        "type": "object"
+      },
       "Decision": {
         "enum": [
           "APPROVED",
@@ -407,6 +452,26 @@
           "path",
           "status",
           "unifiedDiff"
+        ],
+        "type": "object"
+      },
+      "LastFetch": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "runId": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          }
+        },
+        "required": [
+          "at",
+          "runId",
+          "status"
         ],
         "type": "object"
       },
@@ -1440,6 +1505,78 @@
         ],
         "type": "object"
       },
+      "SpecSourceKind": {
+        "enum": [
+          "REPO_FILE",
+          "URL"
+        ],
+        "type": "string"
+      },
+      "SpecSourceView": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "isDefault": {
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SpecSourceKind"
+          },
+          "lastFetch": {
+            "$ref": "#/components/schemas/LastFetch"
+          },
+          "name": {
+            "type": "string"
+          },
+          "packageSuffix": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "specPath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "urlAuthHeaderSet": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "createdAt",
+          "id",
+          "isDefault",
+          "kind",
+          "lastFetch",
+          "name",
+          "packageSuffix",
+          "projectId",
+          "slug",
+          "specPath",
+          "url",
+          "urlAuthHeaderSet"
+        ],
+        "type": "object"
+      },
       "StepName": {
         "enum": [
           "FETCH_SPEC",
@@ -2338,6 +2475,79 @@
         ]
       }
     },
+    "/projects/{id}/spec-sources": {
+      "get": {
+        "operationId": "listSources",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SpecSourceView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "List a project's spec sources, the default first",
+        "tags": [
+          "Spec sources"
+        ]
+      },
+      "post": {
+        "operationId": "createSource",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSpecSourceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpecSourceView"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "Create a spec source",
+        "tags": [
+          "Spec sources"
+        ]
+      }
+    },
     "/projects/{id}/spec/diff": {
       "get": {
         "operationId": "diffSpec",
@@ -2860,10 +3070,6 @@
   ],
   "tags": [
     {
-      "description": "The signed-in user, their organizations and VCS quota.",
-      "name": "Me"
-    },
-    {
       "description": "The API spec of a project, its snapshots and diffs.",
       "name": "Project spec"
     },
@@ -2874,6 +3080,18 @@
     {
       "description": "Members of an organization and their roles.",
       "name": "Members"
+    },
+    {
+      "description": "Generation runs: start, read, cancel, rerun and approve them.",
+      "name": "Runs"
+    },
+    {
+      "description": "Lint a spec without saving it.",
+      "name": "Lint"
+    },
+    {
+      "description": "The signed-in user, their organizations and VCS quota.",
+      "name": "Me"
     },
     {
       "description": "The log of a run, read whole or streamed.",
@@ -2892,20 +3110,16 @@
       "name": "VCS repositories"
     },
     {
-      "description": "Generation runs: start, read, cancel, rerun and approve them.",
-      "name": "Runs"
-    },
-    {
       "description": "Organizations the signed-in user belongs to.",
       "name": "Orgs"
     },
     {
-      "description": "The SDK versions a project has published.",
-      "name": "Versions"
+      "description": "The API specs of a project.",
+      "name": "Spec sources"
     },
     {
-      "description": "Lint a spec without saving it.",
-      "name": "Lint"
+      "description": "The SDK versions a project has published.",
+      "name": "Versions"
     }
   ]
 }

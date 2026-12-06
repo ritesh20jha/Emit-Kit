@@ -264,6 +264,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}/spec-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a project's spec sources, the default first */
+        get: operations["listSources"];
+        put?: never;
+        /** Create a spec source */
+        post: operations["createSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{id}/spec/diff": {
         parameters: {
             query?: never;
@@ -573,6 +591,15 @@ export interface components {
             specPath: string;
             visibility?: components["schemas"]["Visibility"] | null;
         };
+        CreateSpecSourceRequest: {
+            kind: components["schemas"]["SpecSourceKind"];
+            name: string;
+            packageSuffix?: string | null;
+            slug: string;
+            specPath?: string | null;
+            url?: string | null;
+            urlAuthHeader?: string | null;
+        };
         /** @enum {string} */
         Decision: "APPROVED" | "REJECTED";
         /** @enum {string} */
@@ -584,6 +611,12 @@ export interface components {
             path: string;
             status: components["schemas"]["FileStatus"];
             unifiedDiff: string | null;
+        };
+        LastFetch: {
+            /** Format: date-time */
+            at: string;
+            runId: string;
+            status: components["schemas"]["RunStatus"];
         };
         LintCounts: {
             /** Format: int32 */
@@ -829,6 +862,23 @@ export interface components {
             content: string;
             format: string;
             sha: string;
+        };
+        /** @enum {string} */
+        SpecSourceKind: "REPO_FILE" | "URL";
+        SpecSourceView: {
+            /** Format: date-time */
+            createdAt: string;
+            id: string;
+            isDefault: boolean;
+            kind: components["schemas"]["SpecSourceKind"];
+            lastFetch: components["schemas"]["LastFetch"];
+            name: string;
+            packageSuffix: string | null;
+            projectId: string;
+            slug: string;
+            specPath: string | null;
+            url: string | null;
+            urlAuthHeaderSet: boolean;
         };
         /** @enum {string} */
         StepName: "FETCH_SPEC" | "PARSE_SPEC" | "LINT_SPEC" | "DIFF_SPEC" | "CALC_VERSION" | "BREAKING_GATE" | "RUN_GENERATORS" | "SYNTAX_CHECK" | "PACKAGE_ARTIFACT" | "COMMIT_OUTPUT" | "FINALIZE";
@@ -1357,6 +1407,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SaveSpecResponse"];
+                };
+            };
+        };
+    };
+    listSources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpecSourceView"][];
+                };
+            };
+        };
+    };
+    createSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSpecSourceRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpecSourceView"];
                 };
             };
         };

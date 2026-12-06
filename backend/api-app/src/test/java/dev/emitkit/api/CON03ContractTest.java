@@ -17,6 +17,7 @@ import dev.emitkit.api.orgs.OrgSyncService;
 import dev.emitkit.api.projects.ConfigService;
 import dev.emitkit.api.projects.ProjectService;
 import dev.emitkit.api.projects.SpecService;
+import dev.emitkit.api.projects.SpecSourceService;
 import dev.emitkit.api.runs.LogStreamService;
 import dev.emitkit.api.runs.RunFilesService;
 import dev.emitkit.api.runs.RunService;
@@ -81,6 +82,7 @@ class CON03ContractTest {
   @MockitoBean private StringRedisTemplate redis;
   @MockitoBean private ConfigService configService;
   @MockitoBean private ProjectService projectService;
+  @MockitoBean private SpecSourceService specSourceService;
   @MockitoBean private SpecService specService;
   @MockitoBean private VcsProvider vcsProvider;
   @MockitoBean private LintRateLimiter lintRateLimiter;
