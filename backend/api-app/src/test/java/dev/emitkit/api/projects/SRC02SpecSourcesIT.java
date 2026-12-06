@@ -9,7 +9,9 @@ import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
@@ -64,6 +66,7 @@ import dev.emitkit.domain.SpecSourceRepository;
 import dev.emitkit.domain.StepName;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
+import dev.emitkit.domain.storage.ArtifactStorage;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
@@ -90,6 +93,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -139,6 +143,7 @@ class SRC02SpecSourcesIT {
   @Autowired private ProjectRepository projects;
   @Autowired private ProjectConfigRepository configs;
   @MockitoSpyBean private SpecSourceRepository sources;
+  @MockitoBean private ArtifactStorage storage;
   @Autowired private GenerationRunRepository generationRuns;
   @Autowired private GenerationRunLogRepository logs;
   @Autowired private LintResultRepository lintResults;
@@ -288,6 +293,9 @@ class SRC02SpecSourcesIT {
         List.of(
             "Bearer t0k",
             "Authorization:",
+            "Authorization:    ",
+            "Authorization: caf\u00e9",
+            "Authorization: a\u007fb",
             "Authorization: a\r\nHost: x",
             "Host: evil",
             "Bad Name: x",
@@ -822,6 +830,173 @@ class SRC02SpecSourcesIT {
     assertThat(generationRuns.findById(active.getId())).isPresent();
   }
 
+  @Test
+  void list_and_create_unknownProjectOrNonMember_return404ProjectNotFound() throws Exception {
+    Organization other =
+        organizations.save(
+            new Organization(null, null, "vcs-other", "other", "other", false, null));
+    Project foreign =
+        projects.save(
+            new Project(
+                null,
+                other.getId(),
+                "other/api",
+                "openapi.yaml",
+                "main",
+                OutputMode.APPEND,
+                octo.getId()));
+    String body =
+        json(fields("name", "X", "slug", "x", "kind", "REPO_FILE", "specPath", REST_ROUTE));
+
+    for (String id : List.of(foreign.getId(), "01HZZZZZZZZZZZZZZZZZZZZZZZ")) {
+      mvc.perform(get(SOURCES, id).with(signedInAs(octo)))
+          .andExpect(status().isNotFound())
+          .andExpect(jsonPath("$.detail").value("project not found"));
+      mvc.perform(
+              post(SOURCES, id)
+                  .with(csrf())
+                  .with(signedInAs(octo))
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .content(body))
+          .andExpect(status().isNotFound())
+          .andExpect(jsonPath("$.detail").value("project not found"));
+    }
+  }
+
+  @Test
+  void create_emptyPackageSuffixAndHeader_areTreatedAsAbsent() throws Exception {
+    create(
+            octo,
+            fields(
+                "name",
+                "Billing API",
+                "slug",
+                "billing",
+                "kind",
+                "REPO_FILE",
+                "specPath",
+                REST_ROUTE,
+                "packageSuffix",
+                ""))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.packageSuffix").value(nullValue()));
+    create(octo, urlSource("ext", "https://example.com/a.yaml", ""))
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.urlAuthHeaderSet").value(false));
+  }
+
+  @Test
+  void list_defaultFirstEvenWhenItIsNotTheOldest() throws Exception {
+    sources.save(billing(project.getId()));
+    jdbc.sql(
+            "update spec_sources set created_at = :at where project_id = :pid and slug = 'default'")
+        .param("at", java.sql.Timestamp.from(Instant.now().plusSeconds(3600)))
+        .param("pid", project.getId())
+        .update();
+
+    mvc.perform(get(SOURCES, project.getId()).with(signedInAs(octo)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].slug").value("default"))
+        .andExpect(jsonPath("$[1].slug").value("billing"));
+  }
+
+  @Test
+  void patch_specPathOfDefaultSource_writesThroughToProject() throws Exception {
+    SpecSource def = sources.findDefault(project.getId()).orElseThrow();
+
+    patchSource(octo, def.getId(), fields("specPath", "docs/api.yaml"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.specPath").value("docs/api.yaml"));
+
+    assertThat(sources.findById(def.getId()).orElseThrow().getSpecPath())
+        .isEqualTo("docs/api.yaml");
+    assertThat(projectSpecPath()).isEqualTo("docs/api.yaml");
+  }
+
+  @Test
+  void patch_specPathOfNonDefaultSource_leavesProjectSpecPath() throws Exception {
+    SpecSource billing = sources.save(billing(project.getId()));
+
+    patchSource(octo, billing.getId(), fields("specPath", "docs/billing.yaml"))
+        .andExpect(status().isOk());
+
+    assertThat(projectSpecPath()).isEqualTo("openapi.yaml");
+  }
+
+  @Test
+  void delete_withoutConfirm_noRunsNoVersions_returns204() throws Exception {
+    SpecSource billing = sources.save(billing(project.getId()));
+
+    deleteSource(octo, billing.getId(), false).andExpect(status().isNoContent());
+
+    assertThat(sources.findById(billing.getId())).isEmpty();
+  }
+
+  @Test
+  void delete_removesStoredArtifactsAfterCommit() throws Exception {
+    SpecSource billing = sources.save(billing(project.getId()));
+    GenerationRun first = run(billing, RunStatus.SUCCESS, BASE);
+    GenerationRun second = run(billing, RunStatus.SUCCESS, BASE.plusSeconds(60));
+    artifacts.save(
+        new RunArtifact(null, first.getId(), "artifacts/one.zip", 10, 1, List.of(), BASE));
+    artifacts.save(
+        new RunArtifact(null, second.getId(), "artifacts/two.zip", 10, 1, List.of(), BASE));
+    SpecSource other = sources.save(otherBilling(project.getId()));
+    GenerationRun otherRun = run(other, RunStatus.SUCCESS, BASE);
+    artifacts.save(
+        new RunArtifact(null, otherRun.getId(), "artifacts/other.zip", 10, 1, List.of(), BASE));
+
+    deleteSource(octo, billing.getId(), true).andExpect(status().isNoContent());
+
+    verify(storage).delete("artifacts/one.zip");
+    verify(storage).delete("artifacts/two.zip");
+    verify(storage, never()).delete("artifacts/other.zip");
+  }
+
+  @Test
+  void delete_storageFailureForOneKey_isBestEffort() throws Exception {
+    SpecSource billing = sources.save(billing(project.getId()));
+    GenerationRun first = run(billing, RunStatus.SUCCESS, BASE);
+    GenerationRun second = run(billing, RunStatus.SUCCESS, BASE.plusSeconds(60));
+    artifacts.save(
+        new RunArtifact(null, first.getId(), "artifacts/one.zip", 10, 1, List.of(), BASE));
+    artifacts.save(
+        new RunArtifact(null, second.getId(), "artifacts/two.zip", 10, 1, List.of(), BASE));
+    doThrow(new IllegalStateException("s3 down")).when(storage).delete("artifacts/one.zip");
+
+    deleteSource(octo, billing.getId(), true).andExpect(status().isNoContent());
+
+    assertThat(sources.findById(billing.getId())).isEmpty();
+    verify(storage).delete("artifacts/one.zip");
+    verify(storage).delete("artifacts/two.zip");
+  }
+
+  @Test
+  void delete_rolledBack_deletesNoObjects() throws Exception {
+    SpecSource billing = sources.save(billing(project.getId()));
+    GenerationRun done = run(billing, RunStatus.SUCCESS, BASE);
+    artifacts.save(
+        new RunArtifact(null, done.getId(), "artifacts/one.zip", 10, 1, List.of(), BASE));
+    run(billing, RunStatus.RUNNING, BASE.plusSeconds(60));
+
+    deleteSource(octo, billing.getId(), true).andExpect(status().isConflict());
+
+    verifyNoInteractions(storage);
+    assertThat(rowsOf("run_artifacts", done.getId())).isEqualTo(1);
+  }
+
+  private String projectSpecPath() {
+    return jdbc.sql("select spec_path from projects where id = :pid")
+        .param("pid", project.getId())
+        .query(String.class)
+        .single();
+  }
+
+  private static SpecSource otherBilling(String projectId) {
+    return new SpecSource(
+        null, projectId, "Other API", "other", SpecSourceKind.REPO_FILE, REST_ROUTE, null);
+  }
+
   private ResultActions create(User user, Map<String, String> fields) throws Exception {
     return mvc.perform(
         post(SOURCES, project.getId())
@@ -891,6 +1066,25 @@ class SRC02SpecSourcesIT {
             "specPath",
             "specs//billing.yaml"),
         fields("name", "Billing API", "slug", "billing", "kind", "REPO_FILE", "specPath", longPath),
+        fields(
+            "name",
+            "Billing API",
+            "slug",
+            "billing",
+            "kind",
+            "REPO_FILE",
+            "specPath",
+            "specs/./billing.yaml"),
+        fields(
+            "name",
+            "Billing API",
+            "slug",
+            "billing",
+            "kind",
+            "REPO_FILE",
+            "specPath",
+            "specs/billing.txt"),
+        fields("name", "Billing API", "slug", "billing", "kind", "REPO_FILE", "specPath", "specs"),
         fields(
             "name",
             "Billing API",
@@ -1030,6 +1224,8 @@ class SRC02SpecSourcesIT {
         fields("packageSuffix", "Billing_v2"),
         fields("specPath", "specs/../billing.yaml"),
         fields("specPath", "  "),
+        fields("specPath", "specs/./billing.yaml"),
+        fields("specPath", "specs/billing.txt"),
         fields("url", "https://example.com/a.yaml"),
         fields("urlAuthHeader", "Authorization: x"));
   }

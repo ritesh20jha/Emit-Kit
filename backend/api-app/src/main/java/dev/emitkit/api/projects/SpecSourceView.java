@@ -36,7 +36,10 @@ public record SpecSourceView(
         @Nullable String packageSuffix,
     @Schema(requiredMode = REQUIRED) boolean isDefault,
     @Schema(requiredMode = REQUIRED) Instant createdAt,
-    @Schema(requiredMode = REQUIRED) @Nullable LastFetch lastFetch) {
+    @Schema(
+            requiredMode = REQUIRED,
+            types = {"object", "null"})
+        @Nullable LastFetch lastFetch) {
 
   /** Builds the view of a stored source. */
   public static SpecSourceView of(SpecSource source, @Nullable LastFetch lastFetch) {

@@ -16,8 +16,14 @@ public record UpdateSpecSourceRequest(
     @Schema(types = {"string", "null"}) @Nullable SpecSourceKind kind,
     @Schema(types = {"string", "null"}) @Nullable String specPath,
     @Schema(types = {"string", "null"}) @Nullable String url,
-    @Schema(types = {"string", "null"}) @Nullable String urlAuthHeader,
-    @Schema(types = {"string", "null"}) @Nullable String packageSuffix) {
+    @Schema(
+            types = {"string", "null"},
+            description = "Absent or null keeps the stored value; an empty string clears it.")
+        @Nullable String urlAuthHeader,
+    @Schema(
+            types = {"string", "null"},
+            description = "Absent or null keeps the stored value; an empty string clears it.")
+        @Nullable String packageSuffix) {
 
   /** Hides the header, so a logged request never shows the secret. */
   @Override
