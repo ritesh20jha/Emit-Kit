@@ -36,6 +36,7 @@ import dev.emitkit.domain.OrgMember;
 import dev.emitkit.domain.OrgMemberRepository;
 import dev.emitkit.domain.Organization;
 import dev.emitkit.domain.OrganizationRepository;
+import dev.emitkit.domain.OutboxEventRepository;
 import dev.emitkit.domain.OutputMode;
 import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
@@ -122,6 +123,7 @@ class RUN05SaveAndGenerateIT {
   @MockitoSpyBean private OrgAccessService orgAccess;
   @Autowired private UserRepository users;
   @Autowired private OrganizationRepository organizations;
+  @Autowired private OutboxEventRepository outbox;
   @Autowired private OrgMemberRepository orgMembers;
   @Autowired private OAuthAccountRepository oauth;
   @Autowired private ProjectRepository projects;
@@ -141,6 +143,8 @@ class RUN05SaveAndGenerateIT {
     configs.deleteAll();
     projects.deleteAll();
     orgMembers.deleteAll();
+    // Outbox rows reference the organization, so they go first.
+    outbox.deleteAll();
     organizations.deleteAll();
     oauth.deleteAll();
     users.deleteAll();

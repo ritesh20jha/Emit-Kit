@@ -17,6 +17,7 @@ import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfigRepository;
 import dev.emitkit.domain.ProjectRepository;
 import dev.emitkit.domain.RunCursor;
+import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.vcs.VcsClient;
 import dev.emitkit.vcs.VcsProvider;
@@ -69,6 +70,7 @@ public class ProjectService {
   private final ProjectListQuery listing;
   private final SecretCipher cipher;
   private final WebhookRegistrar webhooks;
+  private final RunEvents runEvents;
   private final TransactionTemplate transactions;
 
   public ProjectService(
@@ -80,6 +82,7 @@ public class ProjectService {
       ProjectListQuery listing,
       SecretCipher cipher,
       WebhookRegistrar webhooks,
+      RunEvents runEvents,
       PlatformTransactionManager transactionManager) {
     this.orgAccess = orgAccess;
     this.vcsProvider = vcsProvider;
@@ -89,6 +92,7 @@ public class ProjectService {
     this.listing = listing;
     this.cipher = cipher;
     this.webhooks = webhooks;
+    this.runEvents = runEvents;
     this.transactions = new TransactionTemplate(transactionManager);
   }
 
@@ -263,6 +267,7 @@ public class ProjectService {
       } else {
         run.setStatus(RunStatus.CANCELLED);
         run.setFinishedAt(now);
+        runEvents.runFinished(run);
       }
     }
   }

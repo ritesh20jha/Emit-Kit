@@ -13,6 +13,7 @@ import dev.emitkit.domain.ProjectConfigRepository;
 import dev.emitkit.domain.RunApproval;
 import dev.emitkit.domain.RunApprovalRepository;
 import dev.emitkit.domain.RunCursor;
+import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
 import dev.emitkit.domain.SpecSource;
@@ -48,6 +49,7 @@ public class RunService {
   private final RunMapper mapper;
   private final SpecSourceRepository specSources;
   private final ProjectAccess projectAccess;
+  private final RunEvents runEvents;
 
   RunService(
       GenerationRunRepository runs,
@@ -57,7 +59,8 @@ public class RunService {
       ControlPublisher controls,
       RunMapper mapper,
       SpecSourceRepository specSources,
-      ProjectAccess projectAccess) {
+      ProjectAccess projectAccess,
+      RunEvents runEvents) {
     this.runs = runs;
     this.configs = configs;
     this.approvals = approvals;
@@ -66,6 +69,7 @@ public class RunService {
     this.mapper = mapper;
     this.specSources = specSources;
     this.projectAccess = projectAccess;
+    this.runEvents = runEvents;
   }
 
   /**
@@ -165,6 +169,7 @@ public class RunService {
     if (run.getStatus() != RunStatus.RUNNING) {
       run.setStatus(RunStatus.CANCELLED);
       run.setFinishedAt(Instant.now());
+      runEvents.runFinished(run);
     }
     controls.cancelAfterCommit(runId);
     return run;
@@ -208,6 +213,7 @@ public class RunService {
       run.setStatus(RunStatus.CANCELLED);
       run.setFailure(ErrorCode.BREAKING_BLOCKED.name(), reason);
       run.setFinishedAt(now);
+      runEvents.runFinished(run);
     }
     return run;
   }
