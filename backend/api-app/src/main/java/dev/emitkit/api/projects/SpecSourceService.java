@@ -37,6 +37,9 @@ public class SpecSourceService {
 
   private static final String PROJECT_NOT_FOUND = "project not found";
 
+  /** The UNIQUE (project_id, slug) constraint of spec_sources, from V11. */
+  private static final String SLUG_KEY = "spec_sources_project_slug_key";
+
   private static final String HEADER_TABLE = "spec_sources";
   private static final String HEADER_COLUMN = "url_auth_header_enc";
   private static final Pattern SLUG = Pattern.compile("[a-z0-9][a-z0-9-]{0,39}");
@@ -135,7 +138,11 @@ public class SpecSourceService {
     try {
       sources.saveAndFlush(source);
     } catch (DataIntegrityViolationException e) {
-      // A concurrent create took the slug between the check above and this insert.
+      // Only the slug key means the slug was taken by a concurrent create. Any other violation,
+      // such as a project deleted mid-request, is not the caller's conflict.
+      if (!isSlugKeyViolation(e)) {
+        throw e;
+      }
       throw slugTaken();
     }
     return SpecSourceView.of(source, null);
@@ -243,6 +250,11 @@ public class SpecSourceService {
 
   private static AppException invalid(String detail) {
     return new AppException(ErrorCode.VALIDATION_FAILED, detail);
+  }
+
+  private static boolean isSlugKeyViolation(DataIntegrityViolationException e) {
+    String message = e.getMostSpecificCause().getMessage();
+    return message != null && message.contains(SLUG_KEY);
   }
 
   private static AppException slugTaken() {

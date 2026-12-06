@@ -6,6 +6,10 @@ import static dev.emitkit.domain.Role.ADMIN;
 import static dev.emitkit.domain.Role.VIEWER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
@@ -50,9 +54,13 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -62,9 +70,11 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.MockMvcBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -111,7 +121,7 @@ class SRC02SpecSourcesIT {
   @Autowired private OAuthAccountRepository oauth;
   @Autowired private ProjectRepository projects;
   @Autowired private ProjectConfigRepository configs;
-  @Autowired private SpecSourceRepository sources;
+  @MockitoSpyBean private SpecSourceRepository sources;
   @Autowired private GenerationRunRepository generationRuns;
   @Autowired private GenerationRunLogRepository logs;
   @Autowired private LintResultRepository lintResults;
@@ -303,6 +313,83 @@ class SRC02SpecSourcesIT {
   }
 
   @Test
+  void create_packageSuffix_isStoredAndReturned() throws Exception {
+    String text =
+        create(
+                octo,
+                fields(
+                    "name", "Billing API",
+                    "slug", "billing",
+                    "kind", "REPO_FILE",
+                    "specPath", REST_ROUTE,
+                    "packageSuffix", "billing-v2"))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.packageSuffix").value("billing-v2"))
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+
+    String id = JsonPath.read(text, "$.id");
+    assertThat(sources.findById(id).orElseThrow().getPackageSuffix()).isEqualTo("billing-v2");
+  }
+
+  @ParameterizedTest
+  @MethodSource("invalidBodies")
+  void create_invalidFields_return400(Map<String, String> body) throws Exception {
+    create(octo, body)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    assertThat(sources.findByProjectIdOrderByCreatedAtAscIdAsc(project.getId())).hasSize(1);
+  }
+
+  /** A concurrent create wins the slug after the pre-check: the unique key still gives 409. */
+  @Test
+  void create_slugRace_returns409() throws Exception {
+    sources.save(billing(project.getId()));
+    doReturn(Optional.empty()).when(sources).findByProjectIdAndSlug(project.getId(), "billing");
+
+    create(
+            octo,
+            Map.of(
+                "name",
+                "Billing again",
+                "slug",
+                "billing",
+                "kind",
+                "REPO_FILE",
+                "specPath",
+                REST_ROUTE))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("CONFLICT"));
+    // The pre-check was stubbed to miss, so the 409 must come from the insert.
+    verify(sources).saveAndFlush(any());
+  }
+
+  /** A violation other than the slug key is not a slug conflict, so it is not answered as one. */
+  @Test
+  void create_otherIntegrityViolation_isNotReportedAsSlugConflict() throws Exception {
+    doThrow(
+            new DataIntegrityViolationException(
+                "violates foreign key spec_sources_project_id_fkey"))
+        .when(sources)
+        .saveAndFlush(any());
+
+    create(
+            octo,
+            Map.of(
+                "name",
+                "Billing API",
+                "slug",
+                "billing",
+                "kind",
+                "REPO_FILE",
+                "specPath",
+                REST_ROUTE))
+        .andExpect(status().isInternalServerError())
+        .andExpect(jsonPath("$.code").value("INTERNAL"));
+  }
+
+  @Test
   void create_restWithoutSpecPath_returns400() throws Exception {
     create(octo, Map.of("name", "Billing API", "slug", "billing", "kind", "REPO_FILE"))
         .andExpect(status().isBadRequest())
@@ -394,6 +481,110 @@ class SRC02SpecSourcesIT {
 
   private static String json(Map<String, String> fields) throws JacksonException {
     return JSON.writeValueAsString(fields);
+  }
+
+  /** A body from name, value pairs. Used where the field set varies. */
+  private static Map<String, String> fields(String... pairs) {
+    Map<String, String> map = new HashMap<>();
+    for (int i = 0; i < pairs.length; i += 2) {
+      map.put(pairs[i], pairs[i + 1]);
+    }
+    return map;
+  }
+
+  /** Bodies the service rejects with 400, one per contract rule that the other tests skip. */
+  static Stream<Map<String, String>> invalidBodies() {
+    String longPath = "a".repeat(256) + ".yaml";
+    String longUrl = "https://example.com/" + "a".repeat(2040);
+    return Stream.of(
+        fields(
+            "name", "Billing API", "slug", "Billing", "kind", "REPO_FILE", "specPath", REST_ROUTE),
+        fields(
+            "name", "Billing API", "slug", "-billing", "kind", "REPO_FILE", "specPath", REST_ROUTE),
+        fields(
+            "name",
+            "Billing API",
+            "slug",
+            "billing",
+            "kind",
+            "REPO_FILE",
+            "specPath",
+            "specs/../billing.yaml"),
+        fields(
+            "name",
+            "Billing API",
+            "slug",
+            "billing",
+            "kind",
+            "REPO_FILE",
+            "specPath",
+            "/specs/billing.yaml"),
+        fields(
+            "name",
+            "Billing API",
+            "slug",
+            "billing",
+            "kind",
+            "REPO_FILE",
+            "specPath",
+            "specs//billing.yaml"),
+        fields("name", "Billing API", "slug", "billing", "kind", "REPO_FILE", "specPath", longPath),
+        fields(
+            "name",
+            "Billing API",
+            "slug",
+            "billing",
+            "kind",
+            "REPO_FILE",
+            "specPath",
+            REST_ROUTE,
+            "url",
+            "https://example.com/a.yaml"),
+        fields(
+            "name",
+            "Billing API",
+            "slug",
+            "billing",
+            "kind",
+            "REPO_FILE",
+            "specPath",
+            REST_ROUTE,
+            "urlAuthHeader",
+            "Authorization: x"),
+        fields(
+            "name",
+            "Billing API",
+            "slug",
+            "billing",
+            "kind",
+            "REPO_FILE",
+            "specPath",
+            REST_ROUTE,
+            "packageSuffix",
+            "Billing_v2"),
+        fields(
+            "name",
+            "Billing API",
+            "slug",
+            "billing",
+            "kind",
+            "REPO_FILE",
+            "specPath",
+            REST_ROUTE,
+            "packageSuffix",
+            "a".repeat(31)),
+        fields("name", "External", "slug", "ext", "kind", "URL", "url", longUrl),
+        fields(
+            "name",
+            "External",
+            "slug",
+            "ext",
+            "kind",
+            "URL",
+            "url",
+            "https://example.com/a.yaml",
+            "urlAuthHeader",
+            "Cookie: a=b"));
   }
 
   private static SpecSource billing(String projectId) {
