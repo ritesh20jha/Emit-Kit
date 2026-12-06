@@ -122,6 +122,10 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: prod
       EMITKIT_SANDBOX_DOCKER_HOST: unix:///run/emitkit-sandbox/docker.sock
+      EMITKIT_PUBLISH_SANDBOX_ENABLED: "true"
+      EMITKIT_PUBLISH_SANDBOX_NETWORK: emitkit-publish
+      EMITKIT_PUBLISH_SANDBOX_PROXY_URL: http://emitkit-publish-proxy:3128
+      EMITKIT_PUBLISH_SANDBOX_IMAGE: emitkit/publisher:1
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-emitkit}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-emitkit}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?set in .env.prod}

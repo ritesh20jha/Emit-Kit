@@ -1,0 +1,6 @@
+# E2E overlay for the publish egress proxy. Test use only, never part of the prod stack.
+# Adds plain HTTP to the mock registry aliases. Usage: docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d
+services:
+  proxy:
+    environment:
+      PUBLISH_PLAIN_HTTP_HOSTS: verdaccio pypiserver maven-mock
