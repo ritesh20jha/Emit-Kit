@@ -22,6 +22,11 @@ class ErrorCodeTest {
   }
 
   @Test
+  void specReadOnlyIs409() {
+    assertThat(ErrorCode.SPEC_READ_ONLY.httpStatus()).isEqualTo(409);
+  }
+
+  @Test
   void transientIsAnAppException() {
     var e = new TransientException(ErrorCode.STORAGE_ERROR, "s3 down");
     assertThat(e).isInstanceOf(AppException.class);

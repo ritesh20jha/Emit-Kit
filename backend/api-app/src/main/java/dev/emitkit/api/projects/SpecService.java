@@ -7,7 +7,12 @@ import dev.emitkit.common.error.AppException;
 import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.Project;
+import dev.emitkit.domain.ProjectRepository;
 import dev.emitkit.domain.RunTrigger;
+import dev.emitkit.domain.SpecSnapshot;
+import dev.emitkit.domain.SpecSnapshotRepository;
+import dev.emitkit.domain.SpecSource;
+import dev.emitkit.domain.SpecSourceKind;
 import dev.emitkit.vcs.CommitRef;
 import dev.emitkit.vcs.FileContent;
 import dev.emitkit.vcs.GitBlob;
@@ -24,10 +29,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
- * Reads and saves the API spec file of a project on its default branch. The repository is the only
- * store: no database row changes. A save names the blob sha it replaces, so a save based on an
- * older read is refused with a conflict that carries the current sha. Reads and writes use the
- * project's creator token, as the worker does.
+ * Reads and saves the API spec of a project, of its default source or of another named source. A
+ * repository file is read and saved on the default branch; a URL source is read from its newest
+ * snapshot and cannot be saved. The repository is the only store for a file: no database row
+ * changes on a save. A save names the blob sha it replaces, so a save based on an older read is
+ * refused with a conflict that carries the current sha. Reads and writes use the project's creator
+ * token, as the worker does.
  */
 @Service
 public class SpecService {
@@ -42,50 +49,76 @@ public class SpecService {
   private static final Logger LOG = LoggerFactory.getLogger(SpecService.class);
 
   private final ProjectAccess projectAccess;
+  private final ProjectRepository projects;
+  private final SpecSourceResolver resolver;
+  private final SpecSnapshotRepository snapshots;
   private final VcsProvider vcsProvider;
   private final RunService runs;
 
-  public SpecService(ProjectAccess projectAccess, VcsProvider vcsProvider, RunService runs) {
+  public SpecService(
+      ProjectAccess projectAccess,
+      ProjectRepository projects,
+      SpecSourceResolver resolver,
+      SpecSnapshotRepository snapshots,
+      VcsProvider vcsProvider,
+      RunService runs) {
     this.projectAccess = projectAccess;
+    this.projects = projects;
+    this.resolver = resolver;
+    this.snapshots = snapshots;
     this.vcsProvider = vcsProvider;
     this.runs = runs;
   }
 
   /**
-   * Reads the spec of a project.
+   * Reads the spec of a project, or of the spec source named by {@code specSource}.
    *
-   * @throws AppException NOT_FOUND when the project is missing or the user is not a member of its
-   *     org; FORBIDDEN when the member's role lacks SPEC_VIEW; SPEC_NOT_FOUND when the spec file is
-   *     not on the default branch
+   * @param specSource the source's ULID, or {@code null} for the project's default source
+   * @throws AppException NOT_FOUND when the project is missing, the user is not a member of its
+   *     org, or the source is unknown or belongs to another project; FORBIDDEN when the member's
+   *     role lacks SPEC_VIEW; SPEC_NOT_FOUND when the spec file is not on the default branch, or
+   *     when a URL source has no snapshot yet
    */
-  public SpecResponse get(String projectId) {
-    Project project = projectAccess.require(projectId, Permission.SPEC_VIEW);
+  public SpecResponse get(String projectId, @Nullable String specSource) {
+    SpecSource source = resolver.resolve(projectId, specSource, Permission.SPEC_VIEW);
+    if (source.getKind() == SpecSourceKind.URL) {
+      return newestSnapshot(source);
+    }
+    Project project = projectOf(source);
     VcsClient vcs = vcsProvider.forProject(project.getCreatedBy());
-    FileContent file = readSpec(vcs, project);
-    return new SpecResponse(file.content(), file.sha(), formatOf(project.getSpecPath()));
+    FileContent file = readSpec(vcs, project, source.getSpecPath());
+    return new SpecResponse(file.content(), file.sha(), formatOf(source.getSpecPath()));
   }
 
   /**
-   * Saves the spec of a project as one commit on the default branch. With {@code generate}, a
-   * manual run is then started on the saved spec. The run's permission is checked before the
-   * commit, so a caller who may not start runs gets nothing committed.
+   * Saves the spec of a project, or of the spec source named by {@code specSource}, as one commit
+   * on the default branch. With {@code generate}, a manual run is then started on the saved spec.
+   * The run's permission is checked before the commit, so a caller who may not start runs gets
+   * nothing committed.
    *
+   * @param specSource the source's ULID, or {@code null} for the project's default source
    * @throws AppException NOT_FOUND or FORBIDDEN as for {@link #get}, with SPEC_EDIT, and with
-   *     RUN_TRIGGER too when {@code generate} is set; SPEC_TOO_LARGE when the content is over 2 MB
-   *     in UTF-8, checked before any VCS call; SPEC_CONFLICT when the file changed since the
-   *     request's sha was read, with the current sha in {@code currentSha}
+   *     RUN_TRIGGER too when {@code generate} is set; SPEC_READ_ONLY when the source is a URL
+   *     source, checked before any VCS call; SPEC_TOO_LARGE when the content is over 2 MB in UTF-8,
+   *     checked before any VCS call; SPEC_CONFLICT when the file changed since the request's sha
+   *     was read, with the current sha in {@code currentSha}
    */
-  public SaveSpecResponse save(String projectId, SaveSpecRequest request, String userId) {
-    Project project = projectAccess.require(projectId, Permission.SPEC_EDIT);
+  public SaveSpecResponse save(
+      String projectId, SaveSpecRequest request, String userId, @Nullable String specSource) {
+    SpecSource source = resolver.resolve(projectId, specSource, Permission.SPEC_EDIT);
+    if (source.getKind() == SpecSourceKind.URL) {
+      throw new AppException(ErrorCode.SPEC_READ_ONLY, "this spec source is read-only");
+    }
     if (request.generate()) {
       projectAccess.require(projectId, Permission.RUN_TRIGGER);
     }
     if (request.content().getBytes(StandardCharsets.UTF_8).length > MAX_SPEC_BYTES) {
       throw new AppException(ErrorCode.SPEC_TOO_LARGE, "spec is larger than 2 MB");
     }
+    Project project = projectOf(source);
     VcsClient vcs = vcsProvider.forProject(project.getCreatedBy());
     String repo = project.getRepoFullName();
-    String path = project.getSpecPath();
+    String path = source.getSpecPath();
     CommitRef commit;
     try {
       commit =
@@ -97,13 +130,13 @@ public class SpecService {
               commitMessage(request.message()),
               project.getDefaultBranch());
     } catch (VcsConflictException e) {
-      throw saveConflict(vcs, project, request.sha(), e);
+      throw saveConflict(vcs, project, path, request.sha(), e);
     }
     String newSha = GitBlob.sha(request.content());
     if (!request.generate()) {
       return new SaveSpecResponse(commit.sha(), newSha, null, null);
     }
-    return startRun(projectId, userId, commit.sha(), newSha);
+    return startRun(source, userId, commit.sha(), newSha);
   }
 
   /**
@@ -111,15 +144,16 @@ public class SpecService {
    * run that cannot start is reported in {@code runError} instead of failing the save.
    */
   private SaveSpecResponse startRun(
-      String projectId, String userId, String commitSha, String newSha) {
+      SpecSource source, String userId, String commitSha, String newSha) {
     try {
-      GenerationRun run = runs.create(projectId, RunTrigger.MANUAL, false, userId, null);
+      GenerationRun run =
+          runs.create(source.getProjectId(), RunTrigger.MANUAL, false, userId, null);
       return new SaveSpecResponse(commitSha, newSha, run.getId(), null);
     } catch (AppException e) {
       return new SaveSpecResponse(
           commitSha, newSha, null, new ProblemSummary(e.code().name(), e.getMessage()));
     } catch (RuntimeException e) {
-      LOG.error("Could not start generation run for project {}", projectId, e);
+      LOG.error("Could not start generation run for project {}", source.getProjectId(), e);
       return new SaveSpecResponse(
           commitSha, newSha, null, new ProblemSummary(ErrorCode.INTERNAL.name(), RUN_NOT_STARTED));
     }
@@ -132,8 +166,12 @@ public class SpecService {
    * current sha.
    */
   private static AppException saveConflict(
-      VcsClient vcs, Project project, String requestedSha, VcsConflictException refusal) {
-    FileContent current = readSpec(vcs, project);
+      VcsClient vcs,
+      Project project,
+      String path,
+      String requestedSha,
+      VcsConflictException refusal) {
+    FileContent current = readSpec(vcs, project, path);
     if (current.sha().equals(requestedSha)) {
       return refusal;
     }
@@ -144,13 +182,28 @@ public class SpecService {
         refusal);
   }
 
-  private static FileContent readSpec(VcsClient vcs, Project project) {
+  /** The newest snapshot of a URL source, which is what a read of that source returns. */
+  private SpecResponse newestSnapshot(SpecSource source) {
+    SpecSnapshot snapshot =
+        snapshots
+            .findFirstBySpecSourceIdOrderByCreatedAtDescIdDesc(source.getId())
+            .orElseThrow(() ->
+                new AppException(ErrorCode.SPEC_NOT_FOUND, "no snapshot of this spec source yet"));
+    String content = snapshot.getRawContent();
+    String format = content.strip().startsWith("{") ? "json" : "yaml";
+    return new SpecResponse(content, snapshot.getContentHash(), format);
+  }
+
+  /** The project a source belongs to. The resolver has already found the source under it. */
+  private Project projectOf(SpecSource source) {
+    return projects.findById(source.getProjectId()).orElseThrow();
+  }
+
+  private static FileContent readSpec(VcsClient vcs, Project project, String path) {
     try {
-      return vcs.getFile(
-          project.getRepoFullName(), project.getSpecPath(), project.getDefaultBranch());
+      return vcs.getFile(project.getRepoFullName(), path, project.getDefaultBranch());
     } catch (VcsNotFoundException e) {
-      throw new AppException(
-          ErrorCode.SPEC_NOT_FOUND, "spec file not found: " + project.getSpecPath(), Map.of(), e);
+      throw new AppException(ErrorCode.SPEC_NOT_FOUND, "spec file not found: " + path, Map.of(), e);
     }
   }
 
