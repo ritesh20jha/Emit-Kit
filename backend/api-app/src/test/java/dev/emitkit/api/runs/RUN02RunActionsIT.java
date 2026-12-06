@@ -416,11 +416,11 @@ class RUN02RunActionsIT {
     return generationRuns.saveAndFlush(run);
   }
 
-  /** A run waiting at the breaking-change gate, with its approval row still undecided. */
   private String defaultSourceId(Fixture f) {
     return specSources.findDefault(f.project().getId()).orElseThrow().getId();
   }
 
+  /** A run waiting at the breaking-change gate, with its approval row still undecided. */
   private GenerationRun awaiting(Fixture f) {
     GenerationRun run = run(f, AWAITING_APPROVAL, MANUAL, 1);
     approvals.saveAndFlush(new RunApproval(null, run.getId(), BASE));

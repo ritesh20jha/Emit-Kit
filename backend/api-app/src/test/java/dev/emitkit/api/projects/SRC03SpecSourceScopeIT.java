@@ -592,6 +592,59 @@ class SRC03SpecSourceScopeIT {
   }
 
   @Test
+  void runsList_withSpecSource_followsCursorWithinSource() throws Exception {
+    Organization acme = org("acme");
+    User octo = user(1, "octo");
+    member(acme, octo, Role.ADMIN);
+    Project project = project(acme, octo, "acme/api", SPEC_PATH);
+    config(project, octo);
+    SpecSource billing = repoSource(project, "billing", BILLING_PATH);
+    GenerationRun inDefault = run(project, defaultSource(project), QUEUED, MANUAL, T2);
+    GenerationRun billing1 = run(project, billing, QUEUED, MANUAL, T1);
+    // Two billing runs share T2 with the default run, so the cursor's id tie-break is exercised.
+    GenerationRun billing2 = run(project, billing, QUEUED, MANUAL, T2);
+    GenerationRun billing3 = run(project, billing, QUEUED, MANUAL, T2);
+
+    String first =
+        mvc.perform(
+                get("/api/v1/projects/{id}/runs", project.getId())
+                    .param("specSource", billing.getId())
+                    .param("limit", "2")
+                    .with(signedInAs(octo)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.items.length()").value(2))
+            .andExpect(jsonPath("$.nextCursor").isString())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    String cursor = JsonPath.read(first, "$.nextCursor");
+
+    String second =
+        mvc.perform(
+                get("/api/v1/projects/{id}/runs", project.getId())
+                    .param("specSource", billing.getId())
+                    .param("limit", "2")
+                    .param("cursor", cursor)
+                    .with(signedInAs(octo)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.items.length()").value(1))
+            .andExpect(jsonPath("$.nextCursor").doesNotExist())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+
+    List<String> billingIds = List.of(billing1.getId(), billing2.getId(), billing3.getId());
+    List<String> firstIds = JsonPath.read(first, "$.items[*].id");
+    List<String> secondIds = JsonPath.read(second, "$.items[*].id");
+    assertThat(firstIds).hasSize(2).isSubsetOf(billingIds);
+    assertThat(secondIds)
+        .hasSize(1)
+        .isSubsetOf(billingIds)
+        .doesNotContainAnyElementsOf(firstIds)
+        .doesNotContain(inDefault.getId());
+  }
+
+  @Test
   void runsList_unknownOrForeignSpecSource_returns404() throws Exception {
     Organization acme = org("acme");
     User octo = user(1, "octo");
