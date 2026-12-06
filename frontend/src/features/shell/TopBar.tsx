@@ -15,11 +15,13 @@ export interface TopBarProps {
   menu?: ReactNode;
   /** Opens the command palette. Without it the search affordance is not shown. */
   onSearch?: () => void;
+  /** Controls shown before the theme menu, e.g. the notification bell. Nothing is rendered when omitted. */
+  actions?: ReactNode;
 }
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
-export function TopBar({ user, menu, onSearch }: TopBarProps) {
+export function TopBar({ user, menu, onSearch, actions }: TopBarProps) {
   return (
     <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-bg/85 px-4 backdrop-blur-sm md:px-6">
       <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -44,6 +46,7 @@ export function TopBar({ user, menu, onSearch }: TopBarProps) {
       </div>
       <div className="flex shrink-0 items-center gap-3">
         <QuotaIndicator />
+        {actions && <div data-slot="top-bar-actions" className="flex items-center gap-3">{actions}</div>}
         <ThemeMenu />
         <UserMenu user={user} />
       </div>
