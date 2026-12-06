@@ -106,6 +106,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orgs/{orgId}/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the audit rows of an organization, newest first, one page at a time */
+        get: operations["listAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orgs/{orgId}/members": {
         parameters: {
             query?: never;
@@ -575,6 +592,23 @@ export interface components {
             decision: components["schemas"]["Decision"] | null;
         };
         /** @enum {string} */
+        AuditActorType: "USER" | "TOKEN" | "SYSTEM" | "WEBHOOK";
+        AuditEventView: {
+            action: string;
+            actorId: string | null;
+            actorType: components["schemas"]["AuditActorType"];
+            /** Format: date-time */
+            createdAt: string;
+            id: string;
+            ip: string | null;
+            metadata: {
+                [key: string]: unknown;
+            };
+            targetId: string | null;
+            targetType: string | null;
+            userAgent: string | null;
+        };
+        /** @enum {string} */
         BreakingGate: "ALLOW" | "REQUIRE_APPROVAL" | "BLOCK";
         Change: {
             breaking: boolean;
@@ -749,6 +783,10 @@ export interface components {
         OutputKind: "SDK" | "CLI" | "MCP" | "DOCS";
         /** @enum {string} */
         OutputMode: "APPEND" | "SEPARATE";
+        PageAuditEventView: {
+            items: components["schemas"]["AuditEventView"][];
+            nextCursor: string | null;
+        };
         PageProjectSummary: {
             items: components["schemas"]["ProjectSummary"][];
             nextCursor: string | null;
@@ -1104,6 +1142,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrgDetail"];
+                };
+            };
+        };
+    };
+    listAudit: {
+        parameters: {
+            query?: {
+                actor?: string;
+                action?: string;
+                targetType?: string;
+                targetId?: string;
+                from?: string;
+                to?: string;
+                cursor?: string;
+                limit?: number;
+                /** @description Send csv to download every matching row as CSV instead of a page of JSON. cursor and limit are ignored. */
+                format?: "csv";
+            };
+            header?: never;
+            path: {
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every matching audit row as CSV */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageAuditEventView"];
+                    "text/csv": string;
                 };
             };
         };

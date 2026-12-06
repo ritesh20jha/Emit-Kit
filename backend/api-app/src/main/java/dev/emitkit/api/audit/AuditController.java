@@ -6,6 +6,11 @@ import dev.emitkit.api.common.Page;
 import dev.emitkit.api.flags.RequiresFlag;
 import dev.emitkit.common.flags.FeatureFlag;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -60,7 +65,21 @@ public class AuditController {
   }
 
   @GetMapping(value = "/api/v1/orgs/{orgId}/audit", params = "format=csv", produces = "text/csv")
-  @Operation(summary = "Export every audit row of an organization that matches the filters, as CSV")
+  @ApiResponse(
+      responseCode = "200",
+      description = "Every matching audit row as CSV",
+      content =
+          @Content(mediaType = "text/csv", schema = @Schema(type = "string", format = "binary")))
+  @Operation(
+      parameters =
+          @Parameter(
+              name = "format",
+              in = ParameterIn.QUERY,
+              required = false,
+              description =
+                  "Send csv to download every matching row as CSV instead of a page of JSON."
+                      + " cursor and limit are ignored.",
+              schema = @Schema(type = "string", allowableValues = "csv")))
   public ResponseEntity<StreamingResponseBody> exportAudit(
       @PathVariable("orgId") String orgId,
       @RequestParam(name = "actor", required = false) @Nullable String actor,
