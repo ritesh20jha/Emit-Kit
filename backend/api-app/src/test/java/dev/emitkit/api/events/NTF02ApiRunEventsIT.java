@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 
 import dev.emitkit.api.GitHubTestCredentials;
@@ -53,6 +54,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -86,6 +90,7 @@ class NTF02ApiRunEventsIT {
   @Autowired private GenerationRunRepository runs;
   @Autowired private RunApprovalRepository approvals;
   @Autowired private OutboxEventRepository outbox;
+  @Autowired private PlatformTransactionManager transactions;
 
   private User creator;
   private Project project;
@@ -142,6 +147,32 @@ class NTF02ApiRunEventsIT {
     assertThat(data.get("status").asString()).isEqualTo("FAILED");
     assertThat(data.get("failureCode").asString()).isEqualTo("INTERNAL");
     assertThat(data.get("trigger").asString()).isEqualTo("MANUAL");
+  }
+
+  @Test
+  void jobPublishFailure_afterCancel_keepsCancelledAndPublishesOneRunFinished() {
+    // The send hangs until the user cancels the queued run, then fails. The cancel commits in its
+    // own transaction, so the run is already CANCELLED when the failure marks it.
+    doAnswer(
+            invocation -> {
+              String queued = runs.findAll().getFirst().getId();
+              TransactionTemplate newTransaction = new TransactionTemplate(transactions);
+              newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+              newTransaction.executeWithoutResult(status -> runService.cancel(queued));
+              throw new AmqpConnectException(new IOException("broker down"));
+            })
+        .when(rabbit)
+        .convertAndSend(
+            eq(Queues.JOBS_EXCHANGE), eq(Queues.JOBS_ROUTING_KEY), any(GenerationJob.class));
+    SpecSource source = specSources.findDefault(project.getId()).orElseThrow();
+
+    assertThatThrownBy(
+            () -> runService.create(source, RunTrigger.MANUAL, false, creator.getId(), null))
+        .isInstanceOf(AppException.class);
+
+    String runId = runs.findAll().getFirst().getId();
+    assertThat(runs.findById(runId).orElseThrow().getStatus()).isEqualTo(RunStatus.CANCELLED);
+    assertThat(finishedData(runId).get("status").asString()).isEqualTo("CANCELLED");
   }
 
   @Test

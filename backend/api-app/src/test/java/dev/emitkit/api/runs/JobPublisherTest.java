@@ -34,7 +34,7 @@ class JobPublisherTest {
         .when(rabbit)
         .convertAndSend(
             eq(Queues.JOBS_EXCHANGE), eq(Queues.JOBS_ROUTING_KEY), any(GenerationJob.class));
-    when(runs.findById("run-1")).thenThrow(new IllegalStateException("database down"));
+    when(runs.findByIdForUpdate("run-1")).thenThrow(new IllegalStateException("database down"));
     RunEvents runEvents =
         new RunEvents(mock(DomainEventPublisher.class), mock(ProjectRepository.class));
     JobPublisher publisher =

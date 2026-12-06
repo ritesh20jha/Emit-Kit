@@ -20,7 +20,8 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Publishes a run's job after its creating transaction commits. A failed send marks the run FAILED.
+ * Publishes a run's job after its creating transaction commits. A failed send marks the run FAILED,
+ * unless it has already finished, for example by a cancel that ran while the send was pending.
  */
 @Component
 class JobPublisher {
@@ -83,7 +84,8 @@ class JobPublisher {
 
   private void markFailed(String runId) {
     requiresNew.executeWithoutResult(status ->
-        runs.findById(runId)
+        runs.findByIdForUpdate(runId)
+            .filter(run -> !run.getStatus().isTerminal())
             .ifPresent(run -> {
               run.setStatus(RunStatus.FAILED);
               run.setFailure(ErrorCode.INTERNAL.name(), QUEUE_FAILURE_MESSAGE);
