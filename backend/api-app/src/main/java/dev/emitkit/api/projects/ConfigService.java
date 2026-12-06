@@ -3,15 +3,20 @@ package dev.emitkit.api.projects;
 import dev.emitkit.api.access.OrgAccessService;
 import dev.emitkit.api.access.Permission;
 import dev.emitkit.api.access.ProjectAccess;
+import dev.emitkit.api.audit.AuditMetadata;
+import dev.emitkit.api.audit.AuditRecorder;
 import dev.emitkit.common.error.AppException;
 import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.common.id.Ids;
 import dev.emitkit.common.secret.SecretCipher;
 import dev.emitkit.common.secret.SecretContext;
+import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
 import dev.emitkit.domain.ProjectConfigRepository;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -43,19 +48,25 @@ public class ConfigService {
 
   private static final String VERSION_KEY = "project_configs_project_id_version_key";
 
+  /** The key whose change the audit row names. Its value never reaches an audit row. */
+  private static final String API_KEY_FIELD = "aiApiKey";
+
   private final ProjectAccess projectAccess;
   private final ProjectConfigRepository configs;
   private final SecretCipher cipher;
+  private final AuditRecorder auditRecorder;
   private final TransactionTemplate transactions;
 
   public ConfigService(
       ProjectAccess projectAccess,
       ProjectConfigRepository configs,
       SecretCipher cipher,
+      AuditRecorder auditRecorder,
       PlatformTransactionManager transactionManager) {
     this.projectAccess = projectAccess;
     this.configs = configs;
     this.cipher = cipher;
+    this.auditRecorder = auditRecorder;
     this.transactions = new TransactionTemplate(transactionManager);
   }
 
@@ -82,11 +93,11 @@ public class ConfigService {
    *     every invalid field; CONFLICT when a concurrent save took the same version
    */
   public ConfigResponse save(String projectId, ConfigRequest request) {
-    projectAccess.require(projectId, Permission.CONFIG_EDIT);
+    Project project = projectAccess.require(projectId, Permission.CONFIG_EDIT);
     String userId = OrgAccessService.currentUserId();
     ConfigValidator.check(request);
     try {
-      return transactions.execute(status -> append(projectId, request, userId));
+      return transactions.execute(status -> append(project.getOrgId(), projectId, request, userId));
     } catch (DataIntegrityViolationException e) {
       if (!isVersionClash(e)) {
         throw e;
@@ -115,8 +126,12 @@ public class ConfigService {
     return false;
   }
 
-  /** Inserts the next version. Runs inside the transaction opened by {@link #save}. */
-  private ConfigResponse append(String projectId, ConfigRequest request, String userId) {
+  /**
+   * Inserts the next version and audits the change. Runs inside the transaction opened by {@link
+   * #save}, so the audit row commits or rolls back with the version.
+   */
+  private ConfigResponse append(
+      String orgId, String projectId, ConfigRequest request, String userId) {
     ProjectConfig previous = configs.findLatest(projectId).orElse(null);
     String id = Ids.newUlid();
     int version = previous == null ? 1 : previous.getVersion() + 1;
@@ -137,7 +152,52 @@ public class ConfigService {
     config.setAiModel(nullIfBlank(request.aiModel()));
     config.setAiApiKeyEnc(apiKeyEnc(request.aiApiKey(), previous, id));
     configs.saveAndFlush(config);
+    auditRecorder.record(
+        orgId,
+        "config.update",
+        "project",
+        projectId,
+        AuditMetadata.changed(changedFieldNames(previous, config, request)));
     return toResponse(config);
+  }
+
+  /**
+   * The names of the settings that differ from the previous version, sorted. The API key counts
+   * when the request replaces it or clears a stored one; keeping it, or sending an empty key over a
+   * row that has none, changes nothing.
+   */
+  private static List<String> changedFieldNames(
+      @Nullable ProjectConfig previous, ProjectConfig config, ConfigRequest request) {
+    List<String> names =
+        new ArrayList<>(AuditMetadata.changedFields(settings(previous), settings(config)));
+    String submitted = request.aiApiKey();
+    boolean hadKey = previous != null && previous.getAiApiKeyEnc() != null;
+    if (submitted != null && !(submitted.isEmpty() && !hadKey)) {
+      names.add(API_KEY_FIELD);
+    }
+    Collections.sort(names);
+    return names;
+  }
+
+  /** The settings an audit row may name, by request field name. The API key is not among them. */
+  private static Map<String, Object> settings(@Nullable ProjectConfig config) {
+    Map<String, Object> settings = new LinkedHashMap<>();
+    if (config == null) {
+      return settings;
+    }
+    settings.put("versionStrategy", config.getVersionStrategy());
+    settings.put("outputs", config.getOutputs());
+    settings.put("sdkLanguages", config.getSdkLanguages());
+    settings.put("outputDir", config.getOutputDir());
+    settings.put("npmScope", config.getNpmScope());
+    settings.put("pypiName", config.getPypiName());
+    settings.put("mavenGroupId", config.getMavenGroupId());
+    settings.put("mavenArtifactId", config.getMavenArtifactId());
+    settings.put("breakingGate", config.getBreakingGate());
+    settings.put("lintFailOn", config.getLintFailOn());
+    settings.put("aiProvider", config.getAiProvider());
+    settings.put("aiModel", config.getAiModel());
+    return settings;
   }
 
   /**

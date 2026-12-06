@@ -2,6 +2,7 @@ package dev.emitkit.api.projects;
 
 import dev.emitkit.api.access.Permission;
 import dev.emitkit.api.access.ProjectAccess;
+import dev.emitkit.api.audit.AuditRecorder;
 import dev.emitkit.api.runs.RunService;
 import dev.emitkit.common.error.AppException;
 import dev.emitkit.common.error.ErrorCode;
@@ -27,6 +28,8 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Reads and saves the API spec of a project, of its default source or of another named source. A
@@ -54,6 +57,8 @@ public class SpecService {
   private final SpecSnapshotRepository snapshots;
   private final VcsProvider vcsProvider;
   private final RunService runs;
+  private final AuditRecorder auditRecorder;
+  private final TransactionTemplate transactions;
 
   public SpecService(
       ProjectAccess projectAccess,
@@ -61,13 +66,17 @@ public class SpecService {
       SpecSourceResolver resolver,
       SpecSnapshotRepository snapshots,
       VcsProvider vcsProvider,
-      RunService runs) {
+      RunService runs,
+      AuditRecorder auditRecorder,
+      PlatformTransactionManager transactionManager) {
     this.projectAccess = projectAccess;
     this.projects = projects;
     this.resolver = resolver;
     this.snapshots = snapshots;
     this.vcsProvider = vcsProvider;
     this.runs = runs;
+    this.auditRecorder = auditRecorder;
+    this.transactions = new TransactionTemplate(transactionManager);
   }
 
   /**
@@ -132,11 +141,26 @@ public class SpecService {
     } catch (VcsConflictException e) {
       throw saveConflict(vcs, project, path, request.sha(), e);
     }
+    auditSpecUpdate(projectId, project.getOrgId(), commit.sha());
     String newSha = GitBlob.sha(request.content());
     if (!request.generate()) {
       return new SaveSpecResponse(commit.sha(), newSha, null, null);
     }
     return startRun(source, userId, commit.sha(), newSha);
+  }
+
+  /**
+   * Records the commit in its own short transaction. The commit is already on the VCS host and
+   * cannot be undone, so a failed audit write is logged and the save still succeeds.
+   */
+  private void auditSpecUpdate(String projectId, String orgId, String commitSha) {
+    try {
+      transactions.executeWithoutResult(status ->
+          auditRecorder.record(
+              orgId, "spec.update", "project", projectId, Map.of("commitSha", commitSha)));
+    } catch (RuntimeException e) {
+      LOG.error("could not audit spec update of project {} at {}", projectId, commitSha, e);
+    }
   }
 
   /**
