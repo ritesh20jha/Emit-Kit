@@ -53,6 +53,7 @@ import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -91,6 +92,7 @@ class NTF02ApiRunEventsIT {
   @Autowired private RunApprovalRepository approvals;
   @Autowired private OutboxEventRepository outbox;
   @Autowired private PlatformTransactionManager transactions;
+  @Autowired private JdbcClient jdbc;
 
   private User creator;
   private Project project;
@@ -103,7 +105,8 @@ class NTF02ApiRunEventsIT {
     approvals.deleteAll();
     runs.deleteAllInBatch();
     configs.deleteAll();
-    projects.deleteAll();
+    // Raw SQL, so soft-deleted rows go too; the entity hides them from its own queries.
+    jdbc.sql("delete from projects").update();
     orgMembers.deleteAll();
     organizations.deleteAll();
     oauth.deleteAll();
@@ -216,6 +219,7 @@ class NTF02ApiRunEventsIT {
     assertThat(finishedEvents(running)).isEmpty();
     assertThat(finishedEvents(success)).isEmpty();
     assertThat(runs.findById(running).orElseThrow().getStatus()).isEqualTo(RUNNING);
+    assertThat(runs.findById(running).orElseThrow().isCancelRequested()).isTrue();
     assertThat(outbox.findAll().stream().filter(row -> "RunFinished".equals(row.getType())))
         .hasSize(3);
   }

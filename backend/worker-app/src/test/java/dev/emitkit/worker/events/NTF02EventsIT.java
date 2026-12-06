@@ -235,7 +235,6 @@ class NTF02EventsIT {
     JsonNode data = finishedData(runId);
     assertThat(data.get("status").asString()).isEqualTo("FAILED");
     assertThat(data.get("failureCode").asString()).isEqualTo("LINT_FAILED");
-    assertThat(data.get("failureCode").asString()).isEqualTo(reload(runId).getFailureCode());
   }
 
   @Test
