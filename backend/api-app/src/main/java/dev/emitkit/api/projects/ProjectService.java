@@ -258,10 +258,12 @@ public class ProjectService {
   /**
    * A deleted project's runs can no longer be reached by the worker, so the ones that have not
    * finished are stopped here: queued and awaiting-approval runs are cancelled, and running ones
-   * are asked to stop.
+   * are asked to stop. The rows are locked until the transaction ends, so a concurrent cancel or
+   * rejection cannot also finish them and emit a second RunFinished: a run it finishes first is no
+   * longer in flight when the lock is granted, and is skipped.
    */
   private void cancelInFlightRuns(String projectId, Instant now) {
-    for (GenerationRun run : runs.findByProjectIdAndStatusIn(projectId, IN_FLIGHT)) {
+    for (GenerationRun run : runs.findByProjectIdAndStatusInForUpdate(projectId, IN_FLIGHT)) {
       if (run.getStatus() == RunStatus.RUNNING) {
         run.setCancelRequested(true);
       } else {
