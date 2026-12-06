@@ -16,6 +16,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -34,6 +35,7 @@ import dev.emitkit.common.secret.SecretContext;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunRepository;
 import dev.emitkit.domain.OrgMember;
+import dev.emitkit.domain.OrgMemberId;
 import dev.emitkit.domain.OrgMemberRepository;
 import dev.emitkit.domain.Organization;
 import dev.emitkit.domain.OrganizationRepository;
@@ -42,6 +44,7 @@ import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
 import dev.emitkit.domain.ProjectConfigRepository;
 import dev.emitkit.domain.ProjectRepository;
+import dev.emitkit.domain.Role;
 import dev.emitkit.domain.RoleSource;
 import dev.emitkit.domain.RunApproval;
 import dev.emitkit.domain.RunApprovalRepository;
@@ -89,9 +92,10 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * AUD-02 task 1: the project, config and spec actions write one audit row each, in the same
- * transaction as the change they describe. Audit rows cannot be deleted, so every test works on a
- * fresh organization or project and selects rows by its ids, never by a count of the table.
+ * AUD-02 tasks 1-3: the project, config, spec, run and member actions write one audit row each, in
+ * the same transaction as the change they describe. Audit rows cannot be deleted, so every test
+ * works on a fresh organization or project and selects rows by its ids, never by a count of the
+ * table.
  */
 @SpringBootTest(
     properties = {
@@ -121,6 +125,7 @@ class AUD02V1ActionsIT {
   private static final String CANCEL = "/api/v1/runs/{runId}/cancel";
   private static final String RERUN = "/api/v1/runs/{runId}/rerun";
   private static final String APPROVAL = "/api/v1/runs/{runId}/approval";
+  private static final String MEMBER = "/api/v1/orgs/{orgId}/members/{userId}";
   private static final String WEBHOOK = "/webhooks/github";
   private static final String WEBHOOK_SECRET = "aud02-webhook-secret";
   private static final String REPO = "acme/api";
@@ -614,6 +619,53 @@ class AUD02V1ActionsIT {
         .containsExactly("spec.update", "run.trigger");
   }
 
+  // ---- member.role_change ------------------------------------------------------------------
+
+  @Test
+  void roleChange_recordsNewRoleInMetadata() throws Exception {
+    Fixture f = newOrg();
+    User target = user();
+    orgMembers.save(new OrgMember(f.org().getId(), target.getId(), Role.VIEWER, RoleSource.SYNC));
+
+    changeRole(f.admin(), f.org(), target, "EDITOR").andExpect(status().isOk());
+
+    Map<String, Object> row = onlyRow(target.getId());
+    assertThat(row)
+        .containsEntry("org_id", f.org().getId())
+        .containsEntry("actor_type", "USER")
+        .containsEntry("actor_id", f.admin().getId())
+        .containsEntry("action", "member.role_change")
+        .containsEntry("target_type", "member")
+        .containsEntry("target_id", target.getId());
+    assertThat(metadata(row)).isEqualTo(JSON.readTree("{\"role\":\"EDITOR\"}"));
+  }
+
+  @Test
+  void roleChange_asEditor_forbiddenAndWritesNothing() throws Exception {
+    Fixture f = newOrg();
+    User editor = user();
+    orgMembers.save(new OrgMember(f.org().getId(), editor.getId(), Role.EDITOR, RoleSource.SYNC));
+    User target = user();
+    orgMembers.save(new OrgMember(f.org().getId(), target.getId(), Role.VIEWER, RoleSource.SYNC));
+
+    changeRole(editor, f.org(), target, "ADMIN").andExpect(status().isForbidden());
+
+    assertThat(rowsWhere("target_id", target.getId())).isEmpty();
+    assertThat(orgMembers.findById(new OrgMemberId(f.org().getId(), target.getId())))
+        .hasValueSatisfying(member -> assertThat(member.getRole()).isEqualTo(Role.VIEWER));
+  }
+
+  @Test
+  void demoteLastAdmin_rejectedAndWritesNothing() throws Exception {
+    Fixture f = newOrg();
+
+    changeRole(f.admin(), f.org(), f.admin(), "VIEWER")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+    assertThat(rowsWhere("target_id", f.admin().getId())).isEmpty();
+  }
+
   // ---- helpers -----------------------------------------------------------------------------
 
   /** Checks that the recorder was asked to write {@code action} in {@code orgId}. */
@@ -792,6 +844,16 @@ class AUD02V1ActionsIT {
             .with(signedInAs(caller))
             .contentType("application/json")
             .content(json));
+  }
+
+  private ResultActions changeRole(User caller, Organization org, User target, String role)
+      throws Exception {
+    return mvc.perform(
+        patch(MEMBER, org.getId(), target.getId())
+            .with(csrf())
+            .with(signedInAs(caller))
+            .contentType("application/json")
+            .content("{\"role\":\"" + role + "\"}"));
   }
 
   /** A signed push to the project's default branch that changes its spec, as GitHub sends it. */
