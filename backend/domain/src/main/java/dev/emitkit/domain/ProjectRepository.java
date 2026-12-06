@@ -1,6 +1,7 @@
 package dev.emitkit.domain;
 
 import java.util.List;
+import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -22,6 +23,14 @@ public interface ProjectRepository extends JpaRepository<Project, String> {
       String repoFullName, String outputRepoFullName);
 
   boolean existsByOrgIdAndRepoFullName(String orgId, String repoFullName);
+
+  /**
+   * Finds a project even when it is soft-deleted. Plain {@code findById} hides a deleted project,
+   * but a run of a deleted project still finishes, and its terminal event needs the project's
+   * organization and repository (NTF-02).
+   */
+  @Query(value = "SELECT * FROM projects WHERE id = :id", nativeQuery = true)
+  Optional<Project> findByIdIncludingDeleted(@Param("id") String id);
 
   /**
    * Forgets the project's webhook, but only while it is still {@code webhookId}. A concurrent

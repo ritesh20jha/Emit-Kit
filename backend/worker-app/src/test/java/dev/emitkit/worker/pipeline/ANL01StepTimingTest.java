@@ -17,6 +17,7 @@ import static org.mockito.Mockito.when;
 
 import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.common.error.TransientException;
+import dev.emitkit.domain.DomainEventPublisher;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunRepository;
 import dev.emitkit.domain.OutputMode;
@@ -24,6 +25,7 @@ import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
 import dev.emitkit.domain.ProjectConfigRepository;
 import dev.emitkit.domain.ProjectRepository;
+import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
 import dev.emitkit.domain.StepName;
@@ -78,6 +80,7 @@ class ANL01StepTimingTest {
     when(runs.findById(RUN_ID)).thenReturn(Optional.of(run));
     when(runs.findByIdForUpdate(RUN_ID)).thenReturn(Optional.of(run));
     when(projects.findById(PROJECT_ID)).thenReturn(Optional.of(project));
+    when(projects.findByIdIncludingDeleted(PROJECT_ID)).thenReturn(Optional.of(project));
     when(configs.findById(CONFIG_ID)).thenReturn(Optional.of(config));
     for (StepName name : StepName.values()) {
       PipelineStep step = mock(PipelineStep.class);
@@ -185,6 +188,7 @@ class ANL01StepTimingTest {
         id -> RunLogger.NOOP,
         clock,
         new WorkDir(workRoot),
-        timings);
+        timings,
+        new RunEvents(mock(DomainEventPublisher.class), projects));
   }
 }

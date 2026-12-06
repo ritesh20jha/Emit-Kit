@@ -6,6 +6,7 @@ import dev.emitkit.common.error.TransientException;
 import dev.emitkit.common.messaging.GenerationJob;
 import dev.emitkit.common.messaging.Queues;
 import dev.emitkit.domain.GenerationRunRepository;
+import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.worker.logs.RunLoggerFactory;
 import dev.emitkit.worker.pipeline.CancelledException;
@@ -48,6 +49,7 @@ class GenerationJobListener {
   private final GenerationRunRepository runs;
   private final RunLoggerFactory loggers;
   private final TransactionTemplate transactions;
+  private final RunEvents runEvents;
 
   GenerationJobListener(
       PipelineRunner runner,
@@ -56,7 +58,8 @@ class GenerationJobListener {
       CancelCleanup cancels,
       GenerationRunRepository runs,
       RunLoggerFactory loggers,
-      PlatformTransactionManager transactionManager) {
+      PlatformTransactionManager transactionManager,
+      RunEvents runEvents) {
     this.runner = runner;
     this.locks = locks;
     this.retries = retries;
@@ -64,6 +67,7 @@ class GenerationJobListener {
     this.runs = runs;
     this.loggers = loggers;
     this.transactions = new TransactionTemplate(transactionManager);
+    this.runEvents = runEvents;
   }
 
   @RabbitListener(queues = Queues.JOBS_QUEUE)
@@ -147,6 +151,7 @@ class GenerationJobListener {
               r.setStatus(RunStatus.FAILED);
               r.setFailure(ErrorCode.INTERNAL.name(), "Internal error");
               r.setFinishedAt(Instant.now());
+              runEvents.runFinished(r);
             });
     if (failed) {
       RunLogger log = loggers.create(runId);

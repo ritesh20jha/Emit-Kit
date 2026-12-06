@@ -9,6 +9,7 @@ import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
 import dev.emitkit.domain.ProjectConfigRepository;
 import dev.emitkit.domain.ProjectRepository;
+import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.StepName;
 import dev.emitkit.domain.StepRunStatus;
@@ -62,6 +63,7 @@ public class PipelineRunner {
   private final InstantSource clock;
   private final WorkDir workDir;
   private final StepTimings timings;
+  private final RunEvents runEvents;
 
   @Autowired
   public PipelineRunner(
@@ -74,7 +76,8 @@ public class PipelineRunner {
       CancellationRegistry cancellation,
       RunLoggerFactory loggers,
       WorkDir workDir,
-      StepTimings timings) {
+      StepTimings timings,
+      RunEvents runEvents) {
     this(
         steps,
         runs,
@@ -86,7 +89,8 @@ public class PipelineRunner {
         loggers::create,
         InstantSource.system(),
         workDir,
-        timings);
+        timings,
+        runEvents);
   }
 
   public PipelineRunner(
@@ -100,7 +104,8 @@ public class PipelineRunner {
       Function<String, RunLogger> loggers,
       InstantSource clock,
       WorkDir workDir,
-      StepTimings timings) {
+      StepTimings timings,
+      RunEvents runEvents) {
     this.steps = indexSteps(steps);
     this.runs = runs;
     this.projects = projects;
@@ -112,6 +117,7 @@ public class PipelineRunner {
     this.clock = clock;
     this.workDir = workDir;
     this.timings = timings;
+    this.runEvents = runEvents;
   }
 
   /**
@@ -246,6 +252,7 @@ public class PipelineRunner {
     run.setStatus(RunStatus.FAILED);
     run.setFailure(failure.code().name(), failure.message());
     run.setFinishedAt(clock.instant());
+    runEvents.runFinished(run);
   }
 
   /** Runs one step. An {@link AppException} becomes a {@link StepResult.Fail}. */
