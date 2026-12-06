@@ -53,6 +53,38 @@ describe("SettingsLayout", () => {
     expect(links[0]).toHaveAttribute("href", "/orgs/org1/settings");
   });
 
+  it("lists every settings tab, in order, with its path when all flags are on", async () => {
+    server.use(
+      http.get("/api/v1/me", ({ request }) =>
+        HttpResponse.json({
+          ...defaultMe,
+          features:
+            new URL(request.url).searchParams.get("orgId") === "org1"
+              ? ["API_TOKENS", "INVITES", "NOTIFICATIONS", "DIRECT_PUBLISH"]
+              : [],
+        }),
+      ),
+    );
+    renderWithProviders(
+      <SettingsLayout orgId="org1">
+        <p>body</p>
+      </SettingsLayout>,
+      { route: ROUTE, me: { ...defaultMe, features: [] } },
+    );
+
+    const nav = await screen.findByRole("navigation", { name: "Organization settings" });
+    const links = within(nav).getAllByRole("link");
+    expect(links.map((link) => link.textContent)).toEqual(["General", "Tokens", "Invites", "Notifications", "Credentials"]);
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "/orgs/org1/settings",
+      "/orgs/org1/settings/tokens",
+      "/orgs/org1/settings/invites",
+      "/orgs/org1/settings/notifications",
+      "/orgs/org1/settings/credentials",
+    ]);
+    expect(links[0]).toHaveAttribute("aria-current", "page");
+  });
+
   it("hides Invites for an org not on the allowlist", async () => {
     server.use(
       http.get("/api/v1/me", ({ request }) =>
