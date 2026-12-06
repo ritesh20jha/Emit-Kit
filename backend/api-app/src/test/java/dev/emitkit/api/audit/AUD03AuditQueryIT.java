@@ -7,8 +7,10 @@ import static dev.emitkit.domain.Role.VIEWER;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import dev.emitkit.api.GitHubTestCredentials;
@@ -28,6 +30,7 @@ import dev.emitkit.domain.Role;
 import dev.emitkit.domain.RoleSource;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -47,6 +50,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -78,6 +82,8 @@ class AUD03AuditQueryIT {
   }
 
   private static final String LIST = "/api/v1/orgs/{orgId}/audit";
+  private static final String CSV_HEADER =
+      "id,created_at,actor_type,actor_id,action,target_type,target_id,metadata,ip,user_agent";
   private static final Instant T0 = Instant.parse("2026-12-01T10:00:00Z");
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -317,7 +323,159 @@ class AUD03AuditQueryIT {
     list(orgB, adminB).andExpect(status().isOk());
   }
 
+  @Test
+  void csv_returnsEveryMatchingRowAcrossBatches() throws Exception {
+    Organization org = newOrg();
+    User admin = newMember(org, ADMIN);
+    // Three rows share each instant, so the id tie-break crosses the 500-row batch boundary.
+    List<AuditEvent> rows = new ArrayList<>();
+    for (int i = 0; i < 1200; i++) {
+      rows.add(
+          new AuditEvent(
+              null,
+              org.getId(),
+              AuditActorType.USER,
+              "alice",
+              "run.trigger",
+              null,
+              null,
+              Map.of("n", 1),
+              null,
+              null,
+              T0.plusSeconds(i / 3)));
+    }
+    List<AuditEvent> saved = events.saveAll(rows);
+    List<String> expected =
+        saved.stream()
+            .sorted(
+                Comparator.<AuditEvent, Instant>comparing(AuditEvent::getCreatedAt)
+                    .thenComparing(AuditEvent::getId)
+                    .reversed())
+            .map(AuditEvent::getId)
+            .toList();
+
+    String[] lines =
+        csvBody(org, admin).getResponse().getContentAsString(StandardCharsets.UTF_8).split("\r\n");
+
+    assertThat(lines).hasSize(1201);
+    assertThat(lines[0]).isEqualTo(CSV_HEADER);
+    List<String> seen = new ArrayList<>();
+    for (int i = 1; i < lines.length; i++) {
+      seen.add(lines[i].substring(0, lines[i].indexOf(',')));
+    }
+    assertThat(seen).containsExactlyElementsOf(expected);
+  }
+
+  @Test
+  void csv_headersAndContentDisposition() throws Exception {
+    Organization org = newOrg();
+    User admin = newMember(org, ADMIN);
+    AuditEvent row =
+        record(org, "bob", "project.create", null, null, null, null, T0.plusSeconds(60));
+
+    MvcResult result = csvBody(org, admin);
+
+    assertThat(result.getResponse().getHeader("Content-Type")).isEqualTo("text/csv; charset=utf-8");
+    assertThat(result.getResponse().getHeader("Content-Disposition"))
+        .isEqualTo("attachment; filename=\"audit-" + org.getId() + ".csv\"");
+    String body = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
+    assertThat(body)
+        .isEqualTo(
+            CSV_HEADER
+                + "\r\n"
+                + row.getId()
+                + ",2026-12-01T10:01:00Z,USER,bob,project.create,,,\"{\"\"n\"\":1}\",,\r\n");
+  }
+
+  @Test
+  void csv_ignoresLimitAndCursor() throws Exception {
+    Organization org = newOrg();
+    User admin = newMember(org, ADMIN);
+    for (int i = 0; i < 5; i++) {
+      record(org, "alice", "run.trigger", null, null, T0.plusSeconds(i));
+    }
+
+    String body =
+        csvBody(org, admin, "limit", "2", "cursor", "!!not-a-cursor!!")
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+
+    assertThat(body.split("\\r\\n")).hasSize(6);
+  }
+
+  @Test
+  void csv_appliesFilters_andOtherOrgRowsNeverIncluded() throws Exception {
+    Organization orgA = newOrg();
+    Organization orgB = newOrg();
+    User admin = newMember(orgA, ADMIN);
+    AuditEvent mine = record(orgA, "alice", "run.trigger", null, null, T0);
+    record(orgA, "bob", "run.trigger", null, null, T0.plusSeconds(1));
+    record(orgB, "alice", "run.trigger", null, null, T0.plusSeconds(2));
+    insert(null, "alice", "run.trigger", null, null, "203.0.113.7", "agent/1", T0.plusSeconds(3));
+
+    String body =
+        csvBody(orgA, admin, "actor", "alice")
+            .getResponse()
+            .getContentAsString(StandardCharsets.UTF_8);
+
+    assertThat(body.split("\\r\\n"))
+        .containsExactly(
+            CSV_HEADER,
+            mine.getId()
+                + ",2026-12-01T10:00:00Z,USER,alice,run.trigger,,,\"{\"\"n\"\":1}\",203.0.113.7,agent/1");
+  }
+
+  @Test
+  void csv_invalidFilter_returns400BeforeStreaming() throws Exception {
+    Organization org = newOrg();
+    User admin = newMember(org, ADMIN);
+
+    csv(org, admin, "from", T0.plusSeconds(60).toString(), "to", T0.toString())
+        .andExpect(request().asyncNotStarted())
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+  }
+
+  @Test
+  void csv_forbiddenForEditor() throws Exception {
+    Organization org = newOrg();
+    User editor = newMember(org, EDITOR);
+
+    csv(org, editor)
+        .andExpect(request().asyncNotStarted())
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+  }
+
+  @Test
+  void csv_flagOff_returns404() throws Exception {
+    Organization org = newOrg();
+    User admin = newMember(org, ADMIN);
+    flags.set(AUDIT_LOG, false);
+
+    csv(org, admin)
+        .andExpect(request().asyncNotStarted())
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+  }
+
   // ---- helpers ----
+
+  private ResultActions csv(Organization org, User caller, String... nameValues) throws Exception {
+    MockHttpServletRequestBuilder request =
+        get(LIST, org.getId()).with(signedInAs(caller)).param("format", "csv");
+    for (int i = 0; i < nameValues.length; i += 2) {
+      request.param(nameValues[i], nameValues[i + 1]);
+    }
+    return mvc.perform(request);
+  }
+
+  /** Runs a CSV export through its async dispatch and returns the finished response. */
+  private MvcResult csvBody(Organization org, User caller, String... nameValues) throws Exception {
+    MvcResult started =
+        csv(org, caller, nameValues).andExpect(request().asyncStarted()).andReturn();
+    return mvc.perform(asyncDispatch(started)).andExpect(status().isOk()).andReturn();
+  }
 
   private Organization newOrg() {
     return organizations.save(
