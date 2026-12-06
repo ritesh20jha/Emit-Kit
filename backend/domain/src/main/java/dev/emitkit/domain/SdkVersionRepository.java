@@ -24,4 +24,7 @@ public interface SdkVersionRepository extends JpaRepository<SdkVersion, String> 
 
   /** Whether one spec source has already released this version. */
   boolean existsBySpecSourceIdAndVersion(String specSourceId, String version);
+
+  /** How many versions one spec source has released. */
+  long countBySpecSourceId(String specSourceId);
 }

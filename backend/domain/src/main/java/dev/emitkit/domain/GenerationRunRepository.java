@@ -81,6 +81,15 @@ public interface GenerationRunRepository extends JpaRepository<GenerationRun, St
   Optional<GenerationRun> findFirstBySpecSourceIdAndStatusAndDryRunFalseOrderByCreatedAtDescIdDesc(
       String specSourceId, RunStatus status);
 
+  /** The newest run of one spec source, whatever its status: the source's last fetch. */
+  Optional<GenerationRun> findFirstBySpecSourceIdOrderByCreatedAtDescIdDesc(String specSourceId);
+
+  /** How many runs one spec source has, whatever their status. */
+  long countBySpecSourceId(String specSourceId);
+
+  /** Whether one spec source has a run in any of the given statuses. */
+  boolean existsBySpecSourceIdAndStatusIn(String specSourceId, Collection<RunStatus> statuses);
+
   @Query(
       "select r from GenerationRun r where r.projectId = :projectId"
           + " and (:specSourceId is null or r.specSourceId = :specSourceId)"
