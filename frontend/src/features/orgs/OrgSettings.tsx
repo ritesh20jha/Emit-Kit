@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { failureFeedback } from "@/lib/api/appError";
-import { Button, CopyButton, ErrorState, PageHeader, Skeleton } from "@/ui";
+import { Button, CopyButton, ErrorState, Skeleton } from "@/ui";
 import { orgQuery, useResync } from "./api";
 
 export interface OrgSettingsProps {
@@ -52,10 +52,5 @@ export function OrgSettings({ orgId }: OrgSettingsProps) {
     );
   }
 
-  return (
-    <div className="flex flex-col gap-6">
-      <PageHeader title="Settings" description="Organization details and how they are kept in step with GitHub." />
-      {body}
-    </div>
-  );
+  return <div className="flex flex-col gap-6">{body}</div>;
 }
