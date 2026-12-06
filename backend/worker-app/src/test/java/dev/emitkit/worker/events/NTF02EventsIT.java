@@ -37,7 +37,7 @@ import dev.emitkit.domain.UserRepository;
 import dev.emitkit.domain.VersionStrategy;
 import dev.emitkit.vcs.VcsProvider;
 import dev.emitkit.worker.logs.RunLoggerFactory;
-import dev.emitkit.worker.messaging.WorkerProperties;
+import dev.emitkit.worker.messaging.MessagingTestBeans;
 import dev.emitkit.worker.pipeline.CancellationRegistry;
 import dev.emitkit.worker.pipeline.PipelineRunner;
 import dev.emitkit.worker.pipeline.PipelineStep;
@@ -63,14 +63,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.persistence.autoconfigure.EntityScan;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -87,9 +84,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The worker's RunFinished events (NTF-02), each read from the outbox after its terminal write. The
- * job listener, control listener and retry router run against RabbitMQ, with PostgreSQL and Redis
- * behind them, and the pipeline steps are fakes except FINALIZE.
+ * The worker's RunFinished events (NTF-02), read from the outbox after each terminal write. The
+ * job, control and retry listeners run against RabbitMQ, with PostgreSQL and Redis behind them. The
+ * pipeline steps are fakes, except FINALIZE, which is the real step.
  */
 @SpringBootTest(
     classes = NTF02EventsIT.TestApp.class,
@@ -108,6 +105,7 @@ class NTF02EventsIT {
   private static final Instant EPOCH = Instant.parse("2026-11-01T10:00:00Z");
   private static final String SDK_VERSION = "1.2.0";
   private static final AtomicLong SEQUENCE = new AtomicLong();
+  private static final Duration WAIT = Duration.ofSeconds(20);
   private static final Duration POLL = Duration.ofMillis(50);
 
   @Container @ServiceConnection
@@ -137,7 +135,6 @@ class NTF02EventsIT {
   private String configId;
   private String repo;
   private String runId;
-  private int previewPr = 40;
 
   @BeforeEach
   void seed() {
@@ -172,69 +169,49 @@ class NTF02EventsIT {
   }
 
   @Test
-  void finalizeSuccess_publishesRunFinishedSuccess_inSameTransaction() {
-    publish(new GenerationJob(runId, 0));
+  void finalizeSuccess_publishesRunFinishedSuccess() {
+    runAndAwait(runId, RunStatus.SUCCESS);
 
-    awaitTerminal();
-    GenerationRun run = reload();
-    assertThat(run.getStatus()).isEqualTo(RunStatus.SUCCESS);
-    long expectedDuration = Duration.between(run.getStartedAt(), run.getFinishedAt()).toMillis();
-
-    assertThat(runFinishedFor(runId))
-        .singleElement()
-        .satisfies(event -> {
-          assertThat(event.get("type").asString()).isEqualTo("RunFinished");
-          assertThat(event.get("orgId").asString()).isEqualTo(orgId);
-          JsonNode data = event.get("data");
-          assertThat(data.get("status").asString()).isEqualTo("SUCCESS");
-          assertThat(data.get("trigger").asString()).isEqualTo("MANUAL");
-          assertThat(data.get("projectId").asString()).isEqualTo(projectId);
-          assertThat(data.get("repoFullName").asString()).isEqualTo(repo);
-          assertThat(data.get("version").asString()).isEqualTo(SDK_VERSION);
-          assertThat(data.get("failureCode").isNull()).isTrue();
-          // Stored with microseconds, so the event's duration may differ by one millisecond.
-          assertThat(data.get("durationMs").asLong()).isCloseTo(expectedDuration, within(1L));
-        });
+    JsonNode event = finishedEvent(runId);
+    JsonNode data = event.get("data");
+    assertThat(event.get("orgId").asString()).isEqualTo(orgId);
+    assertThat(data.get("status").asString()).isEqualTo("SUCCESS");
+    assertThat(data.get("trigger").asString()).isEqualTo("MANUAL");
+    assertThat(data.get("projectId").asString()).isEqualTo(projectId);
+    assertThat(data.get("repoFullName").asString()).isEqualTo(repo);
+    assertThat(data.get("version").asString()).isEqualTo(SDK_VERSION);
+    assertThat(data.get("failureCode").isNull()).isTrue();
+    GenerationRun run = reload(runId);
+    long expected = Duration.between(run.getStartedAt(), run.getFinishedAt()).toMillis();
+    // Stored with microseconds, so the duration may differ by one millisecond.
+    assertThat(data.get("durationMs").asLong()).isCloseTo(expected, within(1L));
   }
 
   @Test
   void terminalFailure_publishesRunFinishedFailed_withFailureCode() {
-    fakes.on(
-        LINT_SPEC,
-        ctx -> new StepResult.Fail(ErrorCode.LINT_FAILED, "the spec has a lint problem"));
+    failLint();
 
-    publish(new GenerationJob(runId, 0));
+    runAndAwait(runId, RunStatus.FAILED);
 
-    awaitTerminal();
-    GenerationRun run = reload();
-    assertThat(run.getStatus()).isEqualTo(RunStatus.FAILED);
-    assertThat(runFinishedFor(runId))
-        .singleElement()
-        .satisfies(event -> {
-          JsonNode data = event.get("data");
-          assertThat(data.get("status").asString()).isEqualTo("FAILED");
-          assertThat(data.get("failureCode").asString()).isEqualTo("LINT_FAILED");
-          assertThat(data.get("failureCode").asString()).isEqualTo(run.getFailureCode());
-        });
+    JsonNode data = finishedData(runId);
+    assertThat(data.get("status").asString()).isEqualTo("FAILED");
+    assertThat(data.get("failureCode").asString()).isEqualTo("LINT_FAILED");
+    assertThat(data.get("failureCode").asString()).isEqualTo(reload(runId).getFailureCode());
   }
 
   @Test
   void cancel_publishesRunFinishedCancelled() {
     fakes.on(SYNTAX_CHECK, NTF02EventsIT::blockUntilCancelled);
+    publish(runId);
+    await().atMost(WAIT).until(() -> reload(runId).getCurrentStep() == SYNTAX_CHECK);
 
-    publish(new GenerationJob(runId, 0));
-    await().atMost(Duration.ofSeconds(10)).until(() -> reload().getCurrentStep() == SYNTAX_CHECK);
-    rabbit.convertAndSend(Queues.CONTROL_EXCHANGE, "", new ControlMessage("CANCEL", runId));
+    cancel(runId);
 
-    await().atMost(Duration.ofSeconds(10)).until(() -> reload().getStatus() == RunStatus.CANCELLED);
-    assertThat(runFinishedFor(runId))
-        .singleElement()
-        .satisfies(event -> {
-          JsonNode data = event.get("data");
-          assertThat(data.get("status").asString()).isEqualTo("CANCELLED");
-          assertThat(data.get("failureCode").isNull()).isTrue();
-          assertThat(data.get("durationMs").isNull()).isFalse();
-        });
+    awaitStatus(runId, RunStatus.CANCELLED);
+    JsonNode data = finishedData(runId);
+    assertThat(data.get("status").asString()).isEqualTo("CANCELLED");
+    assertThat(data.get("failureCode").isNull()).isTrue();
+    assertThat(data.get("durationMs").isNull()).isFalse();
   }
 
   @Test
@@ -245,17 +222,12 @@ class NTF02EventsIT {
           throw new TransientException(ErrorCode.STORAGE_ERROR, "blip");
         });
 
-    publish(new GenerationJob(runId, 0));
+    runAndAwait(runId, RunStatus.FAILED);
 
-    await().atMost(Duration.ofSeconds(20)).until(() -> reload().getStatus() == RunStatus.FAILED);
-    assertThat(reload().getFailureCode()).isEqualTo("STORAGE_ERROR");
-    assertThat(runFinishedFor(runId))
-        .singleElement()
-        .satisfies(event -> {
-          JsonNode data = event.get("data");
-          assertThat(data.get("status").asString()).isEqualTo("FAILED");
-          assertThat(data.get("failureCode").asString()).isEqualTo("STORAGE_ERROR");
-        });
+    assertThat(reload(runId).getFailureCode()).isEqualTo("STORAGE_ERROR");
+    JsonNode data = finishedData(runId);
+    assertThat(data.get("status").asString()).isEqualTo("FAILED");
+    assertThat(data.get("failureCode").asString()).isEqualTo("STORAGE_ERROR");
   }
 
   @Test
@@ -266,27 +238,20 @@ class NTF02EventsIT {
           throw new RuntimeException("secret detail");
         });
 
-    publish(new GenerationJob(runId, 0));
+    runAndAwait(runId, RunStatus.FAILED);
 
-    awaitTerminal();
-    assertThat(reload().getFailureCode()).isEqualTo("INTERNAL");
-    assertThat(runFinishedFor(runId))
-        .singleElement()
-        .satisfies(event -> {
-          JsonNode data = event.get("data");
-          assertThat(data.get("status").asString()).isEqualTo("FAILED");
-          assertThat(data.get("failureCode").asString()).isEqualTo("INTERNAL");
-        });
+    assertThat(reload(runId).getFailureCode()).isEqualTo("INTERNAL");
+    JsonNode data = finishedData(runId);
+    assertThat(data.get("status").asString()).isEqualTo("FAILED");
+    assertThat(data.get("failureCode").asString()).isEqualTo("INTERNAL");
   }
 
   @Test
-  void alreadyTerminalRun_secondTerminalWrite_publishesNothing() {
-    publish(new GenerationJob(runId, 0));
-    awaitTerminal();
-    assertThat(reload().getStatus()).isEqualTo(RunStatus.SUCCESS);
+  void terminalRun_redelivered_publishesNothing() {
+    runAndAwait(runId, RunStatus.SUCCESS);
 
-    // A redelivered job finds the run terminal and writes nothing, so no second event appears.
-    publish(new GenerationJob(runId, 0));
+    // The redelivered job finds the run terminal, so the runner returns before any write.
+    publish(runId);
 
     await()
         .during(Duration.ofSeconds(1))
@@ -297,57 +262,39 @@ class NTF02EventsIT {
 
   @Test
   void durationMs_isNull_whenRunNeverStarted() {
-    // A run whose project is missing fails before its first status write, so it never starts.
+    // The project is soft-deleted, so the run fails before its first status write and never starts.
     jdbc.update("UPDATE projects SET deleted_at = now() WHERE id = ?", projectId);
 
-    publish(new GenerationJob(runId, 0));
+    runAndAwait(runId, RunStatus.FAILED);
 
-    awaitTerminal();
-    GenerationRun run = reload();
-    assertThat(run.getStatus()).isEqualTo(RunStatus.FAILED);
-    assertThat(run.getStartedAt()).isNull();
-    assertThat(runFinishedFor(runId))
-        .singleElement()
-        .satisfies(event -> {
-          assertThat(event.get("data").get("status").asString()).isEqualTo("FAILED");
-          assertThat(event.get("data").get("durationMs").isNull()).isTrue();
-        });
+    assertThat(reload(runId).getStartedAt()).isNull();
+    JsonNode data = finishedData(runId);
+    assertThat(data.get("status").asString()).isEqualTo("FAILED");
+    assertThat(data.get("durationMs").isNull()).isTrue();
   }
 
   @Test
   void previewRun_emitsNoRunFinished() {
     // A preview run ends on every push to its PR, so none of its terminal writes emit an event.
-    GenerationRun previewSuccess = newRun(RunTrigger.PR_PREVIEW);
-    publish(new GenerationJob(previewSuccess.getId(), 0));
-    await()
-        .atMost(Duration.ofSeconds(20))
-        .until(() -> reload(previewSuccess.getId()).getStatus() == RunStatus.SUCCESS);
-    assertThat(runFinishedFor(previewSuccess.getId())).isEmpty();
+    String previewOk = newRun(RunTrigger.PR_PREVIEW).getId();
+    runAndAwait(previewOk, RunStatus.SUCCESS);
+    assertThat(runFinishedFor(previewOk)).isEmpty();
 
-    fakes.on(LINT_SPEC, ctx -> new StepResult.Fail(ErrorCode.LINT_FAILED, "lint"));
-    GenerationRun previewFailed = newRun(RunTrigger.PR_PREVIEW);
-    publish(new GenerationJob(previewFailed.getId(), 0));
-    await()
-        .atMost(Duration.ofSeconds(20))
-        .until(() -> reload(previewFailed.getId()).getStatus() == RunStatus.FAILED);
-    assertThat(runFinishedFor(previewFailed.getId())).isEmpty();
+    failLint();
+    String previewFailed = newRun(RunTrigger.PR_PREVIEW).getId();
+    runAndAwait(previewFailed, RunStatus.FAILED);
+    assertThat(runFinishedFor(previewFailed)).isEmpty();
 
-    // The same paths for a MANUAL run still write one event each.
+    // The same two paths for a MANUAL run each write one event.
     fakes.reset();
-    GenerationRun manualSuccess = newRun(RunTrigger.MANUAL);
-    publish(new GenerationJob(manualSuccess.getId(), 0));
-    await()
-        .atMost(Duration.ofSeconds(20))
-        .until(() -> reload(manualSuccess.getId()).getStatus() == RunStatus.SUCCESS);
-    assertThat(runFinishedFor(manualSuccess.getId())).hasSize(1);
+    String manualOk = newRun(RunTrigger.MANUAL).getId();
+    runAndAwait(manualOk, RunStatus.SUCCESS);
+    assertThat(runFinishedFor(manualOk)).hasSize(1);
 
-    fakes.on(LINT_SPEC, ctx -> new StepResult.Fail(ErrorCode.LINT_FAILED, "lint"));
-    GenerationRun manualFailed = newRun(RunTrigger.MANUAL);
-    publish(new GenerationJob(manualFailed.getId(), 0));
-    await()
-        .atMost(Duration.ofSeconds(20))
-        .until(() -> reload(manualFailed.getId()).getStatus() == RunStatus.FAILED);
-    assertThat(runFinishedFor(manualFailed.getId())).hasSize(1);
+    failLint();
+    String manualFailed = newRun(RunTrigger.MANUAL).getId();
+    runAndAwait(manualFailed, RunStatus.FAILED);
+    assertThat(runFinishedFor(manualFailed)).hasSize(1);
   }
 
   @Test
@@ -359,7 +306,7 @@ class NTF02EventsIT {
         .isInstanceOf(IllegalStateException.class)
         .hasMessage("outbox is unavailable");
 
-    GenerationRun run = reload();
+    GenerationRun run = reload(runId);
     assertThat(run.getStatus()).isEqualTo(RunStatus.RUNNING);
     assertThat(run.getFinishedAt()).isNull();
     assertThat(runFinishedFor(runId)).isEmpty();
@@ -368,20 +315,17 @@ class NTF02EventsIT {
   @Test
   void softDeletedProject_cancelledRun_writesOneRunFinishedCancelled() {
     fakes.on(SYNTAX_CHECK, NTF02EventsIT::blockUntilCancelled);
+    publish(runId);
+    await().atMost(WAIT).until(() -> reload(runId).getCurrentStep() == SYNTAX_CHECK);
 
-    publish(new GenerationJob(runId, 0));
-    await().atMost(Duration.ofSeconds(10)).until(() -> reload().getCurrentStep() == SYNTAX_CHECK);
     // The project is deleted while its run is in flight. A plain findById would not see it.
     jdbc.update("UPDATE projects SET deleted_at = now() WHERE id = ?", projectId);
-    rabbit.convertAndSend(Queues.CONTROL_EXCHANGE, "", new ControlMessage("CANCEL", runId));
+    cancel(runId);
 
-    await().atMost(Duration.ofSeconds(10)).until(() -> reload().getStatus() == RunStatus.CANCELLED);
-    assertThat(runFinishedFor(runId))
-        .singleElement()
-        .satisfies(event -> {
-          assertThat(event.get("data").get("status").asString()).isEqualTo("CANCELLED");
-          assertThat(event.get("data").get("projectId").asString()).isEqualTo(projectId);
-        });
+    awaitStatus(runId, RunStatus.CANCELLED);
+    JsonNode data = finishedData(runId);
+    assertThat(data.get("status").asString()).isEqualTo("CANCELLED");
+    assertThat(data.get("projectId").asString()).isEqualTo(projectId);
   }
 
   /** Holds the step until the run is cancelled, as the sandbox step does. */
@@ -392,15 +336,41 @@ class NTF02EventsIT {
     }
   }
 
-  /** A run of this project with the given trigger, in QUEUED, with its version already set. */
+  private void failLint() {
+    fakes.on(LINT_SPEC, ctx -> new StepResult.Fail(ErrorCode.LINT_FAILED, "lint"));
+  }
+
+  /** A run of this project with the given trigger, queued, with its version already set. */
   private GenerationRun newRun(RunTrigger trigger) {
     GenerationRun run = new GenerationRun(null, projectId, configId, trigger, false, EPOCH);
     run.setChangeType(ChangeType.MINOR);
     run.setSdkVersion(SDK_VERSION);
     if (trigger == RunTrigger.PR_PREVIEW) {
-      run.setPreviewPrNumber(++previewPr);
+      // No run is deleted in this class, so one more than the count is unique.
+      run.setPreviewPrNumber((int) runs.count() + 1);
     }
     return runs.saveAndFlush(run);
+  }
+
+  private void runAndAwait(String id, RunStatus status) {
+    publish(id);
+    awaitStatus(id, status);
+  }
+
+  private void awaitStatus(String id, RunStatus status) {
+    await().atMost(WAIT).until(() -> reload(id).getStatus() == status);
+  }
+
+  private void publish(String id) {
+    rabbit.convertAndSend(Queues.JOBS_EXCHANGE, Queues.JOBS_ROUTING_KEY, new GenerationJob(id, 0));
+  }
+
+  private void cancel(String id) {
+    rabbit.convertAndSend(Queues.CONTROL_EXCHANGE, "", new ControlMessage("CANCEL", id));
+  }
+
+  private GenerationRun reload(String id) {
+    return runs.findById(id).orElseThrow();
   }
 
   /** The RunFinished envelopes in the outbox for run {@code id}, parsed from their payloads. */
@@ -413,20 +383,15 @@ class NTF02EventsIT {
         .toList();
   }
 
-  private void publish(GenerationJob job) {
-    rabbit.convertAndSend(Queues.JOBS_EXCHANGE, Queues.JOBS_ROUTING_KEY, job);
+  /** The one RunFinished envelope for run {@code id}. */
+  private JsonNode finishedEvent(String id) {
+    List<JsonNode> events = runFinishedFor(id);
+    assertThat(events).hasSize(1);
+    return events.get(0);
   }
 
-  private void awaitTerminal() {
-    await().atMost(Duration.ofSeconds(20)).until(() -> reload().getStatus().isTerminal());
-  }
-
-  private GenerationRun reload() {
-    return reload(runId);
-  }
-
-  private GenerationRun reload(String id) {
-    return runs.findById(id).orElseThrow();
+  private JsonNode finishedData(String id) {
+    return finishedEvent(id).get("data");
   }
 
   /** What a fake step does when it runs. */
@@ -451,10 +416,6 @@ class NTF02EventsIT {
 
     void failPublishes(boolean fails) {
       publishFails.set(fails);
-    }
-
-    boolean publishFails() {
-      return publishFails.get();
     }
 
     /** The fake step for {@code name}: its behaviour if set, otherwise a default that continues. */
@@ -495,32 +456,24 @@ class NTF02EventsIT {
 
     @Override
     public void publish(DomainEvent event) {
-      if (fakes.publishFails()) {
+      if (fakes.publishFails.get()) {
         throw new IllegalStateException("outbox is unavailable");
       }
       super.publish(event);
     }
   }
 
-  /**
-   * Boots the worker's listener, control and retry beans against the containers. The messaging
-   * classes are package-private, so they are scanned by name rather than referenced.
-   */
+  /** Boots the real listener, control and retry beans through {@link MessagingTestBeans}. */
   @Configuration(proxyBeanMethods = false)
   @EnableAutoConfiguration
   @EntityScan("dev.emitkit.domain")
   @EnableJpaRepositories("dev.emitkit.domain")
-  @EnableConfigurationProperties(WorkerProperties.class)
-  @ComponentScan(
-      basePackages = "dev.emitkit.worker.messaging",
-      useDefaultFilters = false,
-      includeFilters =
-          @ComponentScan.Filter(
-              type = FilterType.REGEX,
-              pattern =
-                  "dev\\.emitkit\\.worker\\.messaging\\.(RabbitTopologyConfig|RunLock"
-                      + "|ControlListener|GenerationJobListener|RetryRouter|CancelCleanup)"))
-  @Import({CancellationRegistry.class, RunLoggerFactory.class, RunEvents.class})
+  @Import({
+    MessagingTestBeans.class,
+    CancellationRegistry.class,
+    RunLoggerFactory.class,
+    RunEvents.class
+  })
   static class TestApp {
 
     @Bean
