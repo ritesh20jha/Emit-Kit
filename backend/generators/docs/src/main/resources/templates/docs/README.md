@@ -8,7 +8,8 @@ Each operation on a tag page has its parameters, request body fields, responses,
 tables and four code examples. The example templates are not files of their own: each one is
 rendered for each operation and placed in that operation's examples on the tag page, unless an AI
 assistant supplies the examples for that operation. Paths in the table are relative to the output
-directory. `{tag}` is the tag name in kebab-case, made unique with `-2`, `-3` and so on.
+directory. `{version}` in these paths is the version of the generation run, not the `version`
+variable. `{tag}` is the tag name in kebab-case, made unique with `-2`, `-3` and so on.
 
 ## Templates
 

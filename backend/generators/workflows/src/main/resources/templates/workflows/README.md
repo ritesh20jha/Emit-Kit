@@ -6,7 +6,6 @@ The workflows generator emits one GitHub Actions publish workflow for each reque
 npm for TypeScript, PyPI for Python and Maven for Java. The workflow files go under
 `.github/workflows/` at the repository root, not under the output directory. Each job works in the
 SDK's directory under the output directory. Paths in the table are relative to the repository root.
-
 The templates switch to `<% %>` delimiters on their first line, so the `${{ ... }}` expressions in
 them stay GitHub Actions syntax and are written out as they are. The only variables are `name` and
 `workDir`, and the generator has already quoted each of them as a YAML string.

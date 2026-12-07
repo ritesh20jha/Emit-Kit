@@ -4,8 +4,8 @@ Template contract version: 1
 
 The TypeScript SDK generator emits a package under `sdk/typescript/`: the client with auth and
 retries, the error classes, the schema types, one resource class per tag, the package metadata, and
-a user-owned custom stub under `src/custom/`. Files under `src/` other than `src/custom/` are
-overwritten on every generation run.
+a user-owned custom stub under `src/custom/`. Paths in the table are relative to `sdk/typescript/`.
+Every file except the custom stub is overwritten on each generation run.
 
 ## Templates
 
@@ -25,7 +25,7 @@ overwritten on every generation run.
 
 | Variable | Type | Description |
 |---|---|---|
-| `title` | string | API title from the spec |
+| `title` | string | API title from the spec, on one line, with `*/` escaped |
 | `className` | string | client class name, ending in `Client`; inside `resources`, the resource class name |
 | `packageName` | string | npm package name, scoped when the context has a scope |
 | `packageNameLiteral` | string | `packageName` as a quoted string literal |

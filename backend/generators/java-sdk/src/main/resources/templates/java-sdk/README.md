@@ -5,8 +5,7 @@ Template contract version: 1
 The Java SDK generator emits a Gradle project under `sdk/java/`: the client with auth and retries,
 the error classes, the model types, one resource class per tag, the build files, and a user-owned
 custom package stub under `src/main/java/{packagePath}/custom/`. Paths in the table are relative to
-`sdk/java/`. Files under `src/main/java/` other than `custom/` are overwritten on every generation
-run.
+`sdk/java/`. Every file except the custom stub is overwritten on each generation run.
 
 ## Templates
 

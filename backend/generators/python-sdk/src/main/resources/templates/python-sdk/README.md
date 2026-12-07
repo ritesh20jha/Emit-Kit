@@ -5,8 +5,8 @@ Template contract version: 1
 The Python SDK generator emits a package under `sdk/python/`: the sync and async clients with auth
 and retries (`{packageDir}/client.py`), the error classes, the Pydantic models, one resource module
 per tag, the package metadata, and a user-owned custom stub under `{packageDir}/custom/`, where
-`{packageDir}` is the importable package directory. Files under the package other than `custom/` are
-overwritten on every generation run.
+`{packageDir}` is the importable package directory. Paths in the table are relative to
+`sdk/python/`. Every file except the custom stub is overwritten on each generation run.
 
 ## Templates
 
@@ -25,7 +25,7 @@ overwritten on every generation run.
 
 | Variable | Type | Description |
 |---|---|---|
-| `title` | string | API title from the spec |
+| `title` | string | API title from the spec, on one line, as plain text |
 | `docTitle` | string | API title escaped for a docstring |
 | `className` | string | sync client class name; in `resources` and in `resource.py`, the resource class name |
 | `asyncClassName` | string | async client class name; in `resources` and in `resource.py`, the async resource class name |
@@ -42,7 +42,7 @@ overwritten on every generation run.
 | `maxRetriesErrorLiteral` | string | the sync client's retry validation message as a quoted string literal |
 | `asyncBaseUrlErrorLiteral` | string | the async client's base URL error message as a quoted string literal |
 | `asyncMaxRetriesErrorLiteral` | string | the async client's retry validation message as a quoted string literal |
-| `hasApiKey` | boolean | whether the API declares a header or query apiKey scheme |
+| `hasApiKey` | boolean | whether the API declares an apiKey scheme the SDK can send: one that names a header, cookie or query parameter |
 | `hasBearer` | boolean | whether the API declares an HTTP bearer, OAuth2 or OpenID Connect scheme |
 | `hasBasic` | boolean | whether the API declares an HTTP basic scheme |
 | `schemeLocations` | list | one item per scheme whose credential the client sends (`client.py`); inside it `text` applies |
