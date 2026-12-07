@@ -1,11 +1,14 @@
 package dev.emitkit.gen.core.templates;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -22,6 +25,8 @@ public record TemplateReadme(int contractVersion, Set<String> documentedVariable
   private static final Pattern CONTRACT_LINE =
       Pattern.compile("(?m)^Template contract version: (\\d+)$");
   private static final String CONTEXT_HEADING = "## Context variables";
+  private static final String TEMPLATES_HEADING = "## Templates";
+  private static final String TEMPLATES_RESOURCE_ROOT = "templates/";
   private static final String MUSTACHE_SUFFIX = ".mustache";
   private static final String DEFAULT_OPEN = "{{";
   private static final String DEFAULT_CLOSE = "}}";
@@ -146,6 +151,56 @@ public record TemplateReadme(int contractVersion, Set<String> documentedVariable
     } catch (IOException e) {
       throw new UncheckedIOException("cannot list template folder " + resource, e);
     }
+  }
+
+  /**
+   * The text of a classpath resource under {@code templates/}, read as UTF-8. {@code path} is
+   * relative to that folder, for example {@code "typescript-sdk/README.md"}. Throws {@link
+   * IllegalStateException} naming the full resource path when it is absent.
+   */
+  public static String resource(String path) {
+    String resource = TEMPLATES_RESOURCE_ROOT + path;
+    try (InputStream in =
+        Thread.currentThread().getContextClassLoader().getResourceAsStream(resource)) {
+      if (in == null) {
+        throw new IllegalStateException("classpath resource not found: " + resource);
+      }
+      return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+    } catch (IOException e) {
+      throw new UncheckedIOException("cannot read " + resource, e);
+    }
+  }
+
+  /**
+   * The first cell of each row under the {@code ## Templates} heading, up to the next {@code ## }
+   * heading, in file order. Only cells in backticks count, and the backticks are removed, so the
+   * header row and the separator row are dropped. Throws {@link IllegalArgumentException} when
+   * there is no {@code ## Templates} heading.
+   */
+  public static List<String> listedTemplates(String markdown) {
+    String text = markdown.replace("\r\n", "\n");
+    List<String> names = new ArrayList<>();
+    boolean inSection = false;
+    for (String line : text.split("\n", -1)) {
+      String trimmed = line.strip();
+      if (!inSection) {
+        inSection = trimmed.equals(TEMPLATES_HEADING);
+        continue;
+      }
+      if (trimmed.startsWith("## ")) {
+        break;
+      }
+      if (trimmed.startsWith("|")) {
+        String firstCell = trimmed.split("\\|", -1)[1].strip();
+        if (firstCell.length() > 2 && firstCell.startsWith("`") && firstCell.endsWith("`")) {
+          names.add(firstCell.substring(1, firstCell.length() - 1));
+        }
+      }
+    }
+    if (!inSection) {
+      throw new IllegalArgumentException("README has no '" + TEMPLATES_HEADING + "' heading");
+    }
+    return List.copyOf(names);
   }
 
   private static void addName(Set<String> names, String raw) {

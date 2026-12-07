@@ -1560,6 +1560,98 @@
         ],
         "type": "object"
       },
+      "SchedulePreviewResponse": {
+        "properties": {
+          "fireTimes": {
+            "items": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "fireTimes"
+        ],
+        "type": "object"
+      },
+      "ScheduleRequest": {
+        "properties": {
+          "cron": {
+            "maxLength": 126,
+            "minLength": 0,
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "skipIfUnchanged": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "timezone": {
+            "maxLength": 64,
+            "minLength": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "cron",
+          "enabled",
+          "timezone"
+        ],
+        "type": "object"
+      },
+      "ScheduleResponse": {
+        "properties": {
+          "createdBy": {
+            "type": "string"
+          },
+          "cron": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "lastFiredAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nextFireAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "skipIfUnchanged": {
+            "type": "boolean"
+          },
+          "specSourceId": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "createdBy",
+          "cron",
+          "enabled",
+          "id",
+          "lastFiredAt",
+          "nextFireAt",
+          "skipIfUnchanged",
+          "specSourceId",
+          "timezone"
+        ],
+        "type": "object"
+      },
       "Severity": {
         "enum": [
           "ERROR",
@@ -3487,6 +3579,45 @@
         ]
       }
     },
+    "/schedules/preview": {
+      "get": {
+        "operationId": "preview",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cron",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "timezone",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulePreviewResponse"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Preview the next five fire times of a cron expression",
+        "tags": [
+          "Schedules"
+        ]
+      }
+    },
     "/spec-sources/{sid}": {
       "delete": {
         "operationId": "deleteSource",
@@ -3559,6 +3690,98 @@
         ]
       }
     },
+    "/spec-sources/{sid}/schedule": {
+      "delete": {
+        "operationId": "deleteSchedule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "summary": "Remove the schedule of a spec source",
+        "tags": [
+          "Schedules"
+        ]
+      },
+      "get": {
+        "operationId": "getSchedule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleResponse"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Read the schedule of a spec source",
+        "tags": [
+          "Schedules"
+        ]
+      },
+      "put": {
+        "operationId": "putSchedule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleResponse"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Create or replace the schedule of a spec source",
+        "tags": [
+          "Schedules"
+        ]
+      }
+    },
     "/spec-sources/{sid}/usage": {
       "get": {
         "operationId": "usage",
@@ -3612,6 +3835,10 @@
     {
       "description": "Members of an organization and their roles.",
       "name": "Members"
+    },
+    {
+      "description": "Cron schedules that start a run of a spec source.",
+      "name": "Schedules"
     },
     {
       "description": "Generation runs: start, read, cancel, rerun and approve them.",

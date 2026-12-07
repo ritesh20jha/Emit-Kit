@@ -7,6 +7,7 @@ import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunRepository;
 import dev.emitkit.domain.RunApproval;
 import dev.emitkit.domain.RunApprovalRepository;
+import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.StepName;
 import dev.emitkit.spec.diff.SpecDiff;
@@ -49,15 +50,18 @@ public class BreakingGateStep implements PipelineStep {
   private final GenerationRunRepository runs;
   private final RunApprovalRepository approvals;
   private final TransactionTemplate transactions;
+  private final RunEvents runEvents;
 
   @Autowired
   public BreakingGateStep(
       GenerationRunRepository runs,
       RunApprovalRepository approvals,
-      PlatformTransactionManager transactionManager) {
+      PlatformTransactionManager transactionManager,
+      RunEvents runEvents) {
     this.runs = runs;
     this.approvals = approvals;
     this.transactions = new TransactionTemplate(transactionManager);
+    this.runEvents = runEvents;
   }
 
   @Override
@@ -82,7 +86,7 @@ public class BreakingGateStep implements PipelineStep {
       return new StepResult.Fail(
           ErrorCode.BREAKING_BLOCKED, count + " breaking changes; policy is BLOCK");
     }
-    return switch (requestApproval(run.getId())) {
+    return switch (requestApproval(run.getId(), count)) {
       case APPROVED -> new StepResult.Continue(new Output(count));
       case REJECTED ->
           new StepResult.Fail(
@@ -100,11 +104,14 @@ public class BreakingGateStep implements PipelineStep {
 
   /**
    * In one transaction: reads the run's approval under the run's lock. Creates the pending approval
-   * if there is none, and marks the run AWAITING_APPROVAL. Writes nothing if the run has become
-   * terminal, or if a decision is already recorded. Throws {@link CancelledException}, and writes
-   * nothing, if the run has been asked to stop.
+   * if there is none, publishes {@code ApprovalRequested} for it, and marks the run
+   * AWAITING_APPROVAL. Writes nothing if the run has become terminal, or if a decision is already
+   * recorded. Throws {@link CancelledException}, and writes nothing, if the run has been asked to
+   * stop.
+   *
+   * @param count the number of breaking changes the run's diff has
    */
-  private Approval requestApproval(String runId) {
+  private Approval requestApproval(String runId, int count) {
     Approval outcome =
         transactions.execute(tx ->
             runs.findByIdForUpdate(runId)
@@ -125,6 +132,7 @@ public class BreakingGateStep implements PipelineStep {
                   }
                   if (approval.isEmpty()) {
                     approvals.save(new RunApproval(null, runId, null));
+                    runEvents.approvalRequested(run, count);
                   }
                   run.setStatus(RunStatus.AWAITING_APPROVAL);
                   return Approval.PENDING;

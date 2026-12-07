@@ -38,6 +38,7 @@ import dev.emitkit.domain.OrgMember;
 import dev.emitkit.domain.OrgMemberRepository;
 import dev.emitkit.domain.Organization;
 import dev.emitkit.domain.OrganizationRepository;
+import dev.emitkit.domain.OutboxEventRepository;
 import dev.emitkit.domain.OutputMode;
 import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
@@ -120,6 +121,7 @@ class PRJ03ProjectCrudIT {
   @Autowired private JdbcClient jdbc;
   @Autowired private UserRepository users;
   @Autowired private OrganizationRepository organizations;
+  @Autowired private OutboxEventRepository outbox;
   @Autowired private OrgMemberRepository orgMembers;
   @Autowired private OAuthAccountRepository oauth;
   @Autowired private ProjectRepository projects;
@@ -146,6 +148,8 @@ class PRJ03ProjectCrudIT {
     // Raw SQL, so soft-deleted rows go too; the entity hides them from its own queries.
     jdbc.sql("delete from projects").update();
     orgMembers.deleteAll();
+    // Outbox rows reference the organization, so they go first.
+    outbox.deleteAll();
     organizations.deleteAll();
     oauth.deleteAll();
     users.deleteAll();

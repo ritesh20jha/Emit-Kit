@@ -16,6 +16,7 @@ import dev.emitkit.domain.ProjectConfigRepository;
 import dev.emitkit.domain.RunApproval;
 import dev.emitkit.domain.RunApprovalRepository;
 import dev.emitkit.domain.RunCursor;
+import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
 import dev.emitkit.domain.SpecSource;
@@ -52,6 +53,7 @@ public class RunService {
   private final RunMapper mapper;
   private final SpecSourceRepository specSources;
   private final ProjectAccess projectAccess;
+  private final RunEvents runEvents;
   private final AuditRecorder auditRecorder;
   private final AuditScopes auditScopes;
 
@@ -64,6 +66,7 @@ public class RunService {
       RunMapper mapper,
       SpecSourceRepository specSources,
       ProjectAccess projectAccess,
+      RunEvents runEvents,
       AuditRecorder auditRecorder,
       AuditScopes auditScopes) {
     this.runs = runs;
@@ -74,6 +77,7 @@ public class RunService {
     this.mapper = mapper;
     this.specSources = specSources;
     this.projectAccess = projectAccess;
+    this.runEvents = runEvents;
     this.auditRecorder = auditRecorder;
     this.auditScopes = auditScopes;
   }
@@ -186,6 +190,7 @@ public class RunService {
     if (run.getStatus() != RunStatus.RUNNING) {
       run.setStatus(RunStatus.CANCELLED);
       run.setFinishedAt(Instant.now());
+      runEvents.runFinished(run);
     }
     controls.cancelAfterCommit(runId);
     return run;
@@ -235,6 +240,7 @@ public class RunService {
       run.setStatus(RunStatus.CANCELLED);
       run.setFailure(ErrorCode.BREAKING_BLOCKED.name(), reason);
       run.setFinishedAt(now);
+      runEvents.runFinished(run);
     }
     // The comment is not recorded: an audit row never holds a free-text comment.
     auditRecorder.record(

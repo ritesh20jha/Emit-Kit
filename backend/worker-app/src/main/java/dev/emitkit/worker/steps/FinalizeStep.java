@@ -5,6 +5,7 @@ import static dev.emitkit.domain.StepName.FINALIZE;
 import dev.emitkit.domain.ChangeType;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunRepository;
+import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.SdkVersion;
 import dev.emitkit.domain.SdkVersionRepository;
@@ -33,6 +34,7 @@ public final class FinalizeStep implements PipelineStep {
   private final GenerationRunRepository runs;
   private final SdkVersionRepository sdkVersions;
   private final TransactionTemplate transactions;
+  private final RunEvents runEvents;
   private final InstantSource clock;
 
   @Autowired
@@ -40,8 +42,9 @@ public final class FinalizeStep implements PipelineStep {
       WorkDir workDir,
       GenerationRunRepository runs,
       SdkVersionRepository sdkVersions,
-      PlatformTransactionManager transactionManager) {
-    this(workDir, runs, sdkVersions, transactionManager, InstantSource.system());
+      PlatformTransactionManager transactionManager,
+      RunEvents runEvents) {
+    this(workDir, runs, sdkVersions, transactionManager, runEvents, InstantSource.system());
   }
 
   FinalizeStep(
@@ -49,11 +52,13 @@ public final class FinalizeStep implements PipelineStep {
       GenerationRunRepository runs,
       SdkVersionRepository sdkVersions,
       PlatformTransactionManager transactionManager,
+      RunEvents runEvents,
       InstantSource clock) {
     this.workDir = workDir;
     this.runs = runs;
     this.sdkVersions = sdkVersions;
     this.transactions = new TransactionTemplate(transactionManager);
+    this.runEvents = runEvents;
     this.clock = clock;
   }
 
@@ -103,6 +108,7 @@ public final class FinalizeStep implements PipelineStep {
             .map(run -> {
               run.setStatus(RunStatus.SUCCESS);
               run.setFinishedAt(clock.instant());
+              runEvents.runFinished(run);
               return release ? insertVersion(run, version, changelog) : Recording.NOT_RELEASED;
             }));
   }

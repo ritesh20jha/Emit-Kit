@@ -5,6 +5,7 @@ import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.common.messaging.GenerationJob;
 import dev.emitkit.common.messaging.Queues;
 import dev.emitkit.domain.GenerationRunRepository;
+import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import java.time.Instant;
 import java.util.Map;
@@ -19,7 +20,8 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Publishes a run's job after its creating transaction commits. A failed send marks the run FAILED.
+ * Publishes a run's job after its creating transaction commits. A failed send marks the run FAILED,
+ * unless it has already finished, for example by a cancel that ran while the send was pending.
  */
 @Component
 class JobPublisher {
@@ -30,14 +32,17 @@ class JobPublisher {
 
   private final RabbitTemplate rabbit;
   private final GenerationRunRepository runs;
+  private final RunEvents runEvents;
   private final TransactionTemplate requiresNew;
 
   JobPublisher(
       RabbitTemplate rabbit,
       GenerationRunRepository runs,
+      RunEvents runEvents,
       PlatformTransactionManager transactions) {
     this.rabbit = rabbit;
     this.runs = runs;
+    this.runEvents = runEvents;
     this.requiresNew = new TransactionTemplate(transactions);
     this.requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
   }
@@ -79,11 +84,13 @@ class JobPublisher {
 
   private void markFailed(String runId) {
     requiresNew.executeWithoutResult(status ->
-        runs.findById(runId)
+        runs.findByIdForUpdate(runId)
+            .filter(run -> !run.getStatus().isTerminal())
             .ifPresent(run -> {
               run.setStatus(RunStatus.FAILED);
               run.setFailure(ErrorCode.INTERNAL.name(), QUEUE_FAILURE_MESSAGE);
               run.setFinishedAt(Instant.now());
+              runEvents.runFinished(run);
             }));
   }
 }

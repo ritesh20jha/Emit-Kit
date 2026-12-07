@@ -4,6 +4,7 @@ import dev.emitkit.common.error.TransientException;
 import dev.emitkit.common.messaging.GenerationJob;
 import dev.emitkit.common.messaging.Queues;
 import dev.emitkit.domain.GenerationRunRepository;
+import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.worker.logs.RunLoggerFactory;
 import dev.emitkit.worker.pipeline.RunLogger;
@@ -27,18 +28,21 @@ class RetryRouter {
   private final TransactionTemplate transactions;
   private final RunLoggerFactory loggers;
   private final WorkerProperties properties;
+  private final RunEvents runEvents;
 
   RetryRouter(
       GenerationRunRepository runs,
       RabbitTemplate rabbit,
       PlatformTransactionManager transactionManager,
       RunLoggerFactory loggers,
-      WorkerProperties properties) {
+      WorkerProperties properties,
+      RunEvents runEvents) {
     this.runs = runs;
     this.rabbit = rabbit;
     this.transactions = new TransactionTemplate(transactionManager);
     this.loggers = loggers;
     this.properties = properties;
+    this.runEvents = runEvents;
   }
 
   /** Routes {@code job}, whose delivery failed with {@code failure}. */
@@ -92,6 +96,7 @@ class RetryRouter {
               r.setStatus(RunStatus.FAILED);
               r.setFailure(failure.code().name(), message);
               r.setFinishedAt(Instant.now());
+              runEvents.runFinished(r);
             });
     if (!failed) {
       return;

@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 import dev.emitkit.common.error.TransientException;
+import dev.emitkit.domain.DomainEventPublisher;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunRepository;
 import dev.emitkit.domain.Organization;
@@ -17,6 +18,7 @@ import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
 import dev.emitkit.domain.ProjectConfigRepository;
 import dev.emitkit.domain.ProjectRepository;
+import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
 import dev.emitkit.domain.SpecSnapshot;
@@ -538,7 +540,8 @@ class WRK03FetchParseTest {
         runId -> RunLogger.NOOP,
         InstantSource.system(),
         new WorkDir(Path.of(System.getProperty("java.io.tmpdir"), "emitkit-wrk03")),
-        mock(StepTimings.class));
+        mock(StepTimings.class),
+        new RunEvents(mock(DomainEventPublisher.class), projects));
   }
 
   private static PipelineStep noOp(StepName name) {

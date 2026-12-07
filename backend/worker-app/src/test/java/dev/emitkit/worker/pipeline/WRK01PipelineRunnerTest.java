@@ -27,6 +27,7 @@ import dev.emitkit.common.id.Ids;
 import dev.emitkit.common.secret.SecretCipher;
 import dev.emitkit.common.secret.SecretContext;
 import dev.emitkit.domain.FeatureFlags;
+import dev.emitkit.domain.DomainEventPublisher;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunRepository;
 import dev.emitkit.domain.Organization;
@@ -37,6 +38,7 @@ import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
 import dev.emitkit.domain.ProjectConfigRepository;
 import dev.emitkit.domain.ProjectRepository;
+import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
 import dev.emitkit.domain.SpecSnapshot;
@@ -538,7 +540,8 @@ class WRK01PipelineRunnerTest {
         id -> recorder,
         clock,
         new WorkDir(workRoot),
-        mock(StepTimings.class));
+        mock(StepTimings.class),
+        new RunEvents(mock(DomainEventPublisher.class), projects));
   }
 
   private GenerationRun reload() {

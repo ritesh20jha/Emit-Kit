@@ -13,6 +13,7 @@ import static org.mockito.Mockito.mock;
 import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.domain.BreakingGate;
 import dev.emitkit.domain.Decision;
+import dev.emitkit.domain.DomainEventPublisher;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunRepository;
 import dev.emitkit.domain.Organization;
@@ -24,6 +25,7 @@ import dev.emitkit.domain.ProjectConfigRepository;
 import dev.emitkit.domain.ProjectRepository;
 import dev.emitkit.domain.RunApproval;
 import dev.emitkit.domain.RunApprovalRepository;
+import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
 import dev.emitkit.domain.StepName;
@@ -152,7 +154,12 @@ class WRK05BreakingGateTest {
         configs.saveAndFlush(
             new ProjectConfig(
                 null, project.getId(), 1, VersionStrategy.EMITKIT_MANAGED, creator.getId()));
-    gate = new BreakingGateStep(runs, approvals, transactions);
+    gate =
+        new BreakingGateStep(
+            runs,
+            approvals,
+            transactions,
+            new RunEvents(mock(DomainEventPublisher.class), projects));
   }
 
   @Test
@@ -283,7 +290,8 @@ class WRK05BreakingGateTest {
         id -> RunLogger.NOOP,
         InstantSource.system(),
         new WorkDir(workRoot),
-        mock(StepTimings.class));
+        mock(StepTimings.class),
+        new RunEvents(mock(DomainEventPublisher.class), projects));
   }
 
   /** Adds the step's name to {@code executed} when it runs, then runs the step. */

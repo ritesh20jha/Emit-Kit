@@ -1,6 +1,7 @@
 package dev.emitkit.worker.config;
 
 import dev.emitkit.domain.DomainEventPublisher;
+import dev.emitkit.domain.RunEvents;
 import org.springframework.boot.persistence.autoconfigure.EntityScan;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
@@ -13,5 +14,5 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 @Configuration(proxyBeanMethods = false)
 @EntityScan("dev.emitkit.domain")
 @EnableJpaRepositories("dev.emitkit.domain")
-@Import(DomainEventPublisher.class)
+@Import({DomainEventPublisher.class, RunEvents.class})
 class WorkerPersistenceConfig {}

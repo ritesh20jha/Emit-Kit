@@ -44,6 +44,7 @@ import dev.emitkit.domain.OrgMember;
 import dev.emitkit.domain.OrgMemberRepository;
 import dev.emitkit.domain.Organization;
 import dev.emitkit.domain.OrganizationRepository;
+import dev.emitkit.domain.OutboxEventRepository;
 import dev.emitkit.domain.OutputMode;
 import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
@@ -123,6 +124,7 @@ class RUN01RunsIT {
   @Autowired private GenerationRunLogRepository logs;
   @Autowired private LintResultRepository lintResults;
   @Autowired private OAuthAccountRepository oauth;
+  @Autowired private OutboxEventRepository outbox;
 
   @BeforeEach
   void resetData() {
@@ -134,6 +136,8 @@ class RUN01RunsIT {
     configs.deleteAll();
     projects.deleteAll();
     orgMembers.deleteAll();
+    // Outbox rows reference the organization, so they go first.
+    outbox.deleteAll();
     organizations.deleteAll();
     oauth.deleteAll();
     users.deleteAll();

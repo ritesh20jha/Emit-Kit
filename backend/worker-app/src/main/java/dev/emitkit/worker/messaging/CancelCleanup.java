@@ -5,6 +5,7 @@ import dev.emitkit.domain.GenerationRunRepository;
 import dev.emitkit.domain.OutputMode;
 import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectRepository;
+import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.vcs.VcsProvider;
 import dev.emitkit.worker.logs.RunLoggerFactory;
@@ -28,18 +29,21 @@ class CancelCleanup {
   private final VcsProvider vcsProvider;
   private final TransactionTemplate transactions;
   private final RunLoggerFactory loggers;
+  private final RunEvents runEvents;
 
   CancelCleanup(
       GenerationRunRepository runs,
       ProjectRepository projects,
       VcsProvider vcsProvider,
       PlatformTransactionManager transactionManager,
-      RunLoggerFactory loggers) {
+      RunLoggerFactory loggers,
+      RunEvents runEvents) {
     this.runs = runs;
     this.projects = projects;
     this.vcsProvider = vcsProvider;
     this.transactions = new TransactionTemplate(transactionManager);
     this.loggers = loggers;
+    this.runEvents = runEvents;
   }
 
   /** Ends the cancelled run {@code runId}. The caller holds the run's lock. */
@@ -59,6 +63,7 @@ class CancelCleanup {
             r -> {
               r.setStatus(RunStatus.CANCELLED);
               r.setFinishedAt(Instant.now());
+              runEvents.runFinished(r);
             });
     if (ended) {
       loggers.create(runId).done();
