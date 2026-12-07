@@ -200,7 +200,11 @@ final class ConfigValidator {
     }
   }
 
-  /** Outputs that exist only behind a flag, and the TypeScript rule for React Query hooks. */
+  /**
+   * Outputs that exist only behind a flag, and the React Query rule. React Query builds on the
+   * TypeScript SDK, so it needs the SDK output with TypeScript; the rule applies only once the
+   * React Query flag is on, so a disabled output reports just that it is not available.
+   */
   private static void checkOutputs(
       ConfigRequest request, Set<FeatureFlag> enabled, List<Map<String, String>> errors) {
     for (OutputKind output : request.outputs()) {
@@ -211,7 +215,9 @@ final class ConfigValidator {
       }
     }
     if (request.outputs().contains(OutputKind.REACT_QUERY)
-        && !sdkLanguages(request).contains("typescript")) {
+        && enabled.contains(FeatureFlag.OUTPUT_REACT_QUERY)
+        && !(request.outputs().contains(OutputKind.SDK)
+            && sdkLanguages(request).contains("typescript"))) {
       error(errors, "outputs", "React Query hooks need the TypeScript SDK.");
     }
   }

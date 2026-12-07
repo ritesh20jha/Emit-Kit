@@ -151,6 +151,11 @@ class CFG01ConfigV2IT {
 
   @Test
   void generateTestsNull_storesTrue() throws Exception {
+    // Store false first, so a null that wrongly kept the old value would show as false.
+    putConfig(octo, changes("generateTests", false))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.generateTests").value(false));
+
     putConfig(octo, changes("generateTests", null))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.generateTests").value(true));
@@ -207,6 +212,15 @@ class CFG01ConfigV2IT {
     Map<String, Object> last = rows.getLast();
     assertThat(changedFields(last)).containsExactly("goModulePath");
     assertThat((String) last.get("metadata")).doesNotContain("pets-sdk");
+  }
+
+  @Test
+  void flippedGenerateTests_auditRowNamesField() throws Exception {
+    // The project starts with generateTests true, so sending false is a flip.
+    putConfig(octo, changes("generateTests", false)).andExpect(status().isOk());
+
+    List<Map<String, Object>> rows = configUpdateRows();
+    assertThat(changedFields(rows.getLast())).containsExactly("generateTests");
   }
 
   /** The config.update rows of the project, in the order they were written. */

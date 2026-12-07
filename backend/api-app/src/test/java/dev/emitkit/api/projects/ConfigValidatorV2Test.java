@@ -2,6 +2,7 @@ package dev.emitkit.api.projects;
 
 import static dev.emitkit.common.flags.FeatureFlag.OUTPUT_DOCS_SITE;
 import static dev.emitkit.common.flags.FeatureFlag.OUTPUT_REACT_QUERY;
+import static dev.emitkit.common.flags.FeatureFlag.SDK_CSHARP;
 import static dev.emitkit.common.flags.FeatureFlag.SDK_GO;
 import static dev.emitkit.common.flags.FeatureFlag.SDK_KOTLIN;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -44,8 +45,55 @@ class ConfigValidatorV2Test {
     var e =
         catchThrowable(() ->
             ConfigValidator.check(
-                reqOutputs(OutputKind.REACT_QUERY, "python"), Set.of(OUTPUT_REACT_QUERY)));
+                request(
+                    List.of(OutputKind.REACT_QUERY),
+                    List.of("python"),
+                    "pets",
+                    null,
+                    null,
+                    null,
+                    null,
+                    null),
+                Set.of(OUTPUT_REACT_QUERY)));
     assertFieldError(e, "outputs", "React Query hooks need the TypeScript SDK.");
+  }
+
+  @Test
+  void reactQuery_withTypescriptButNoSdkOutput_rejected() {
+    var e =
+        catchThrowable(() ->
+            ConfigValidator.check(
+                reqOutputs(OutputKind.REACT_QUERY, "typescript"), Set.of(OUTPUT_REACT_QUERY)));
+    assertFieldError(e, "outputs", "React Query hooks need the TypeScript SDK.");
+  }
+
+  @Test
+  void reactQuery_flagOff_reportsOnlyNotAvailable() {
+    var e =
+        catchThrowable(() ->
+            ConfigValidator.check(reqOutputs(OutputKind.REACT_QUERY, "typescript"), Set.of()));
+    assertFieldError(e, "outputs", "REACT_QUERY is not available.");
+  }
+
+  @Test
+  void reactQuery_withSdkAndTypescript_accepted() {
+    assertThatCode(() ->
+            ConfigValidator.check(
+                req(List.of(OutputKind.SDK, OutputKind.REACT_QUERY), "typescript"),
+                Set.of(OUTPUT_REACT_QUERY)))
+        .doesNotThrowAnyException();
+  }
+
+  @Test
+  void csharp_flagOn_withoutNugetPackageId_namesNugetPackageId() {
+    var e = catchThrowable(() -> ConfigValidator.check(req(sdk(), "csharp"), Set.of(SDK_CSHARP)));
+    assertFieldError(e, "nugetPackageId", "nugetPackageId is required for csharp.");
+  }
+
+  @Test
+  void csharp_withSpaceInNugetPackageId_rejected() {
+    var e = catchThrowable(() -> ConfigValidator.check(csharp("Acme Pets"), Set.of(SDK_CSHARP)));
+    assertFieldError(e, "nugetPackageId", "nugetPackageId must be a NuGet ID such as Acme.Pets.");
   }
 
   @Test
@@ -64,6 +112,20 @@ class ConfigValidatorV2Test {
   @Test
   void goModulePath_withQuote_rejected() {
     var e = catchThrowable(() -> ConfigValidator.check(go("github.com/acme/\"x"), Set.of(SDK_GO)));
+    assertFieldError(
+        e, "goModulePath", "goModulePath must be a module path such as github.com/acme/pets-sdk.");
+  }
+
+  @Test
+  void goModulePath_withNewline_rejected() {
+    var e = catchThrowable(() -> ConfigValidator.check(go("github.com/acme/x\n"), Set.of(SDK_GO)));
+    assertFieldError(
+        e, "goModulePath", "goModulePath must be a module path such as github.com/acme/pets-sdk.");
+  }
+
+  @Test
+  void goModulePath_withSpace_rejected() {
+    var e = catchThrowable(() -> ConfigValidator.check(go("github.com/acme x"), Set.of(SDK_GO)));
     assertFieldError(
         e, "goModulePath", "goModulePath must be a module path such as github.com/acme/pets-sdk.");
   }
@@ -103,7 +165,7 @@ class ConfigValidatorV2Test {
   }
 
   private static ConfigRequest req(List<OutputKind> outputs, String... languages) {
-    return request(outputs, List.of(languages), null, null, null, null);
+    return request(outputs, List.of(languages), null, null, null, null, null, null);
   }
 
   private static ConfigRequest reqOutputs(OutputKind output, String... languages) {
@@ -111,22 +173,32 @@ class ConfigValidatorV2Test {
   }
 
   private static ConfigRequest go(String goModulePath) {
-    return request(sdk(), List.of("go"), goModulePath, null, null, null);
+    return request(sdk(), List.of("go"), null, goModulePath, null, null, null, null);
+  }
+
+  private static ConfigRequest csharp(String nugetPackageId) {
+    return request(sdk(), List.of("csharp"), null, null, nugetPackageId, null, null, null);
   }
 
   private static ConfigRequest kotlin(String groupId, String artifactId) {
-    return request(sdk(), List.of("kotlin"), null, groupId, artifactId, null);
+    return request(sdk(), List.of("kotlin"), null, null, null, groupId, artifactId, null);
   }
 
   private static ConfigRequest docsSite(String basePath) {
-    return request(List.of(OutputKind.DOCS_SITE), List.of(), null, null, null, basePath);
+    return request(
+        List.of(OutputKind.DOCS_SITE), List.of(), null, null, null, null, null, basePath);
   }
 
-  /** A valid v1 baseline with the v2 components set as given; the rest are null. */
+  /**
+   * A valid v1 baseline with the v2 components set as given; the rest are null. {@code pypiName} is
+   * the Python package name, needed only when python is in {@code languages}.
+   */
   private static ConfigRequest request(
       List<OutputKind> outputs,
       List<String> languages,
+      @Nullable String pypiName,
       @Nullable String goModulePath,
+      @Nullable String nugetPackageId,
       @Nullable String kotlinGroupId,
       @Nullable String kotlinArtifactId,
       @Nullable String docsSiteBasePath) {
@@ -135,7 +207,7 @@ class ConfigValidatorV2Test {
         languages,
         ".emitkit/",
         null,
-        "pets",
+        pypiName,
         "com.acme",
         "pets",
         VersionStrategy.EMITKIT_MANAGED,
@@ -145,7 +217,7 @@ class ConfigValidatorV2Test {
         null,
         null,
         goModulePath,
-        null,
+        nugetPackageId,
         kotlinGroupId,
         kotlinArtifactId,
         docsSiteBasePath,
