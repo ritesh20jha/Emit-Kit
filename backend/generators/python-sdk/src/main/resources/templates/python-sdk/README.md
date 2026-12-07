@@ -46,7 +46,7 @@ overwritten on every generation run.
 | `hasBearer` | boolean | whether the API declares an HTTP bearer, OAuth2 or OpenID Connect scheme |
 | `hasBasic` | boolean | whether the API declares an HTTP basic scheme |
 | `schemeLocations` | list | one item per scheme whose credential the client sends (`client.py`); inside it `text` applies |
-| `text` | string | `schemeLocations` section: one entry of the client's scheme table; `generatedNames` section: one quoted top-level name; `lines` section: one line of a method body in `resource.py` |
+| `text` | string | `schemeLocations` section: one entry of the client's scheme table; `generatedNames` section: one top-level name, without quotes (the template adds them); `lines` section: one line of a method body in `resource.py` |
 | `resources` | list | one item per resource module (`client.py`); inside it `module`, `attribute`, `className` and `asyncClassName` apply |
 | `module` | string | `resources` section: module file stem under `resources/` |
 | `attribute` | string | `resources` section: client attribute that holds the resource |
