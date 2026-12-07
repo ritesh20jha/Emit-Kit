@@ -14,6 +14,7 @@ import dev.emitkit.common.messaging.ControlMessage;
 import dev.emitkit.common.messaging.GenerationJob;
 import dev.emitkit.common.messaging.Queues;
 import dev.emitkit.domain.ChangeType;
+import dev.emitkit.domain.DomainEventPublisher;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunLog;
 import dev.emitkit.domain.GenerationRunLogRepository;
@@ -25,6 +26,7 @@ import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
 import dev.emitkit.domain.ProjectConfigRepository;
 import dev.emitkit.domain.ProjectRepository;
+import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
 import dev.emitkit.domain.SdkVersionRepository;
@@ -590,7 +592,9 @@ class WRK11RetryCancelIT {
     RetryRouter.class,
     CancelCleanup.class,
     CancellationRegistry.class,
-    RunLoggerFactory.class
+    RunLoggerFactory.class,
+    DomainEventPublisher.class,
+    RunEvents.class
   })
   static class TestApp {
 
@@ -645,12 +649,13 @@ class WRK11RetryCancelIT {
         CancellationRegistry cancellation,
         RunLoggerFactory loggers,
         WorkDir workDir,
-        SdkVersionRepository sdkVersions) {
+        SdkVersionRepository sdkVersions,
+        RunEvents runEvents) {
       List<PipelineStep> steps = new ArrayList<>();
       for (StepName name : StepName.values()) {
         steps.add(
             name == StepName.FINALIZE
-                ? new FinalizeStep(workDir, runs, sdkVersions, transactions)
+                ? new FinalizeStep(workDir, runs, sdkVersions, transactions, runEvents)
                 : fakes.step(name));
       }
       return new PipelineRunner(
@@ -663,7 +668,8 @@ class WRK11RetryCancelIT {
           cancellation,
           loggers,
           workDir,
-          mock(StepTimings.class));
+          mock(StepTimings.class),
+          runEvents);
     }
   }
 }

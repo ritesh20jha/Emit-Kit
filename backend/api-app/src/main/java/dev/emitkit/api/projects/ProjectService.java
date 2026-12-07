@@ -18,6 +18,7 @@ import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfigRepository;
 import dev.emitkit.domain.ProjectRepository;
 import dev.emitkit.domain.RunCursor;
+import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.vcs.VcsClient;
 import dev.emitkit.vcs.VcsProvider;
@@ -70,6 +71,7 @@ public class ProjectService {
   private final ProjectListQuery listing;
   private final SecretCipher cipher;
   private final WebhookRegistrar webhooks;
+  private final RunEvents runEvents;
   private final AuditRecorder auditRecorder;
   private final TransactionTemplate transactions;
 
@@ -82,6 +84,7 @@ public class ProjectService {
       ProjectListQuery listing,
       SecretCipher cipher,
       WebhookRegistrar webhooks,
+      RunEvents runEvents,
       AuditRecorder auditRecorder,
       PlatformTransactionManager transactionManager) {
     this.orgAccess = orgAccess;
@@ -92,6 +95,7 @@ public class ProjectService {
     this.listing = listing;
     this.cipher = cipher;
     this.webhooks = webhooks;
+    this.runEvents = runEvents;
     this.auditRecorder = auditRecorder;
     this.transactions = new TransactionTemplate(transactionManager);
   }
@@ -268,15 +272,18 @@ public class ProjectService {
   /**
    * A deleted project's runs can no longer be reached by the worker, so the ones that have not
    * finished are stopped here: queued and awaiting-approval runs are cancelled, and running ones
-   * are asked to stop.
+   * are asked to stop. The rows are locked until the transaction ends, so a concurrent cancel or
+   * rejection cannot also finish them and emit a second RunFinished: a run it finishes first is no
+   * longer in flight when the lock is granted, and is skipped.
    */
   private void cancelInFlightRuns(String projectId, Instant now) {
-    for (GenerationRun run : runs.findByProjectIdAndStatusIn(projectId, IN_FLIGHT)) {
+    for (GenerationRun run : runs.findByProjectIdAndStatusInForUpdate(projectId, IN_FLIGHT)) {
       if (run.getStatus() == RunStatus.RUNNING) {
         run.setCancelRequested(true);
       } else {
         run.setStatus(RunStatus.CANCELLED);
         run.setFinishedAt(now);
+        runEvents.runFinished(run);
       }
     }
   }

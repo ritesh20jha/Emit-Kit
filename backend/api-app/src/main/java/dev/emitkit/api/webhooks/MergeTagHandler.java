@@ -11,6 +11,7 @@ import dev.emitkit.domain.OutputMode;
 import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
 import dev.emitkit.domain.ProjectConfigRepository;
+import dev.emitkit.domain.RunEvents;
 import dev.emitkit.vcs.VcsClient;
 import dev.emitkit.vcs.VcsProvider;
 import java.util.ArrayList;
@@ -20,11 +21,14 @@ import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 
 /**
  * Tags the version of a generation run when its pull request is merged: {@code sdk/v} and, when MCP
  * is an output, {@code mcp/v}, both at the merge commit. A tag that already exists is left alone.
+ * Each tag the VCS creates publishes a {@code ReleaseTagged} event in its own transaction.
  */
 @Component
 class MergeTagHandler {
@@ -35,12 +39,20 @@ class MergeTagHandler {
   private final GenerationRunRepository runs;
   private final ProjectConfigRepository configs;
   private final VcsProvider vcsProvider;
+  private final RunEvents runEvents;
+  private final TransactionTemplate transactions;
 
   MergeTagHandler(
-      GenerationRunRepository runs, ProjectConfigRepository configs, VcsProvider vcsProvider) {
+      GenerationRunRepository runs,
+      ProjectConfigRepository configs,
+      VcsProvider vcsProvider,
+      RunEvents runEvents,
+      PlatformTransactionManager transactionManager) {
     this.runs = runs;
     this.configs = configs;
     this.vcsProvider = vcsProvider;
+    this.runEvents = runEvents;
+    this.transactions = new TransactionTemplate(transactionManager);
   }
 
   WebhookOutcome handle(Project project, WebhookEvent event) {
@@ -78,12 +90,15 @@ class MergeTagHandler {
     if (sha == null) {
       return WebhookOutcome.ignored("no-merge-commit");
     }
+    int prNumber = pull.path("number").asInt();
     List<String> tags = tagsFor(run);
     VcsClient vcs = vcsProvider.forProject(project.getCreatedBy());
     boolean created = false;
     for (String tag : tags) {
       if (vcs.createTag(repo, tag, sha)) {
         created = true;
+        transactions.executeWithoutResult(
+            status -> runEvents.releaseTagged(project, tag, sha, prNumber));
       } else {
         LOG.info("Tag {} already exists in {}; left as it is", forLog(tag), forLog(repo));
       }

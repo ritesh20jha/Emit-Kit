@@ -66,8 +66,14 @@ public interface GenerationRunRepository extends JpaRepository<GenerationRun, St
         projectId, specSourceId, status, trigger, after.createdAt(), after.id(), page);
   }
 
-  /** A project's runs in any of the given statuses. */
-  List<GenerationRun> findByProjectIdAndStatusIn(String projectId, Collection<RunStatus> statuses);
+  /**
+   * Loads a project's runs in the given statuses and locks their rows until the transaction ends.
+   * Call only inside a transaction.
+   */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select r from GenerationRun r where r.projectId = :projectId and r.status in :statuses")
+  List<GenerationRun> findByProjectIdAndStatusInForUpdate(
+      @Param("projectId") String projectId, @Param("statuses") Collection<RunStatus> statuses);
 
   Optional<GenerationRun> findFirstByProjectIdAndStatusAndDryRunFalseOrderByCreatedAtDescIdDesc(
       String projectId, RunStatus status);

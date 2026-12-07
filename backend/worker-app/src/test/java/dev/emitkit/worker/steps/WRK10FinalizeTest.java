@@ -1,14 +1,21 @@
 package dev.emitkit.worker.steps;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 import dev.emitkit.common.id.Ids;
 import dev.emitkit.domain.ChangeType;
+import dev.emitkit.domain.DomainEventPublisher;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunRepository;
 import dev.emitkit.domain.OutputMode;
 import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
+import dev.emitkit.domain.ProjectRepository;
+import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
 import dev.emitkit.domain.SdkVersion;
@@ -88,6 +95,7 @@ class WRK10FinalizeTest {
   private CountingLogger log;
   private CancellationRegistry cancellation;
   private FinalizeStep step;
+  private DomainEventPublisher publisher;
   private Project project;
   private GenerationRun run;
 
@@ -98,10 +106,18 @@ class WRK10FinalizeTest {
     versions = new FakeVersions();
     log = new CountingLogger();
     cancellation = new CancellationRegistry(runs.repo());
+    project = new Project(null, "org-1", REPO, "openapi.yaml", "main", OutputMode.APPEND, USER);
+    ProjectRepository projects = mock(ProjectRepository.class);
+    when(projects.findByIdIncludingDeleted(project.getId())).thenReturn(Optional.of(project));
+    publisher = mock(DomainEventPublisher.class);
     step =
         new FinalizeStep(
-            workDir, runs.repo(), versions.repo(), NO_TRANSACTIONS, InstantSource.fixed(NOW));
-    project = new Project(null, "org-1", REPO, "openapi.yaml", "main", OutputMode.APPEND, USER);
+            workDir,
+            runs.repo(),
+            versions.repo(),
+            NO_TRANSACTIONS,
+            new RunEvents(publisher, projects),
+            InstantSource.fixed(NOW));
   }
 
   @Test
@@ -173,8 +189,10 @@ class WRK10FinalizeTest {
     givenRun(ChangeType.MINOR, false, null);
     step.execute(context());
 
-    // A redelivered run finds its row terminal: it writes nothing and parks.
+    // A redelivered run finds its row terminal: it writes nothing, publishes nothing, and parks.
+    clearInvocations(publisher);
     assertThat(step.execute(context())).isInstanceOf(StepResult.Park.class);
+    verifyNoInteractions(publisher);
 
     // Another run that releases the same version finds the version already recorded.
     givenAnotherRun(ChangeType.MINOR, false, null);

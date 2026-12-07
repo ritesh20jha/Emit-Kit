@@ -2,16 +2,22 @@ package dev.emitkit.worker.steps;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import dev.emitkit.common.error.AppException;
 import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.common.id.Ids;
+import dev.emitkit.domain.DomainEventPublisher;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunRepository;
 import dev.emitkit.domain.LintResultRepository;
 import dev.emitkit.domain.OutputMode;
 import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
+import dev.emitkit.domain.ProjectRepository;
+import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunTrigger;
 import dev.emitkit.domain.Severity;
 import dev.emitkit.domain.SeverityCount;
@@ -96,7 +102,14 @@ class WRK09CommitOutputTest {
     runs = new FakeRuns();
     lintCounts = List.of();
     cancellation = new CancellationRegistry(runs.repo());
-    step = new CommitOutputStep(workDir, runs.repo(), lintRepo(), NO_TRANSACTIONS, WEB + "/");
+    step =
+        new CommitOutputStep(
+            workDir,
+            runs.repo(),
+            lintRepo(),
+            NO_TRANSACTIONS,
+            WEB + "/",
+            new RunEvents(mock(DomainEventPublisher.class), projectRepo()));
     project = project(OutputMode.APPEND);
   }
 
@@ -274,6 +287,13 @@ class WRK09CommitOutputTest {
 
   private static Object output(StepResult result) {
     return ((StepResult.Continue) result).output();
+  }
+
+  /** A project repository that returns the test's project, which RunEvents looks up. */
+  private ProjectRepository projectRepo() {
+    ProjectRepository projects = mock(ProjectRepository.class);
+    when(projects.findByIdIncludingDeleted(anyString())).thenAnswer(call -> Optional.of(project));
+    return projects;
   }
 
   private LintResultRepository lintRepo() {
