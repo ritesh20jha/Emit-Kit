@@ -24,6 +24,7 @@ import dev.emitkit.api.runs.LogStreamService;
 import dev.emitkit.api.runs.RunFilesService;
 import dev.emitkit.api.runs.RunService;
 import dev.emitkit.api.runs.VersionService;
+import dev.emitkit.api.schedules.ScheduleService;
 import dev.emitkit.api.spec.LintRateLimiter;
 import dev.emitkit.api.spec.SpecHistoryService;
 import dev.emitkit.api.webhooks.DeliveryDeduper;
@@ -91,6 +92,7 @@ class CON02ContractTest {
   @MockitoBean private ConfigService configService;
   @MockitoBean private ProjectService projectService;
   @MockitoBean private SpecSourceService specSourceService;
+  @MockitoBean private ScheduleService scheduleService;
   @MockitoBean private SpecService specService;
   @MockitoBean private VcsProvider vcsProvider;
   @MockitoBean private LintRateLimiter lintRateLimiter;

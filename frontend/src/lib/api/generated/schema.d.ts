@@ -540,6 +540,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/schedules/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview the next five fire times of a cron expression */
+        get: operations["preview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spec-sources/{sid}": {
         parameters: {
             query?: never;
@@ -556,6 +573,25 @@ export interface paths {
         head?: never;
         /** Edit a spec source */
         patch: operations["updateSource"];
+        trace?: never;
+    };
+    "/spec-sources/{sid}/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the schedule of a spec source */
+        get: operations["getSchedule"];
+        /** Create or replace the schedule of a spec source */
+        put: operations["putSchedule"];
+        post?: never;
+        /** Remove the schedule of a spec source */
+        delete: operations["deleteSchedule"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/spec-sources/{sid}/usage": {
@@ -909,6 +945,28 @@ export interface components {
             newSha: string;
             runError: components["schemas"]["ProblemSummary"] | null;
             runId: string | null;
+        };
+        SchedulePreviewResponse: {
+            fireTimes: string[];
+        };
+        ScheduleRequest: {
+            cron: string;
+            enabled: boolean;
+            skipIfUnchanged?: boolean | null;
+            timezone: string;
+        };
+        ScheduleResponse: {
+            createdBy: string;
+            cron: string;
+            enabled: boolean;
+            id: string;
+            /** Format: date-time */
+            lastFiredAt: string | null;
+            /** Format: date-time */
+            nextFireAt: string;
+            skipIfUnchanged: boolean;
+            specSourceId: string;
+            timezone: string;
         };
         /** @enum {string} */
         Severity: "ERROR" | "WARNING" | "INFO";
@@ -1924,6 +1982,29 @@ export interface operations {
             };
         };
     };
+    preview: {
+        parameters: {
+            query: {
+                cron: string;
+                timezone: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchedulePreviewResponse"];
+                };
+            };
+        };
+    };
     deleteSource: {
         parameters: {
             query?: {
@@ -1969,6 +2050,74 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SpecSourceView"];
                 };
+            };
+        };
+    };
+    getSchedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleResponse"];
+                };
+            };
+        };
+    };
+    putSchedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleResponse"];
+                };
+            };
+        };
+    };
+    deleteSchedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
