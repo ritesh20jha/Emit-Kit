@@ -37,6 +37,12 @@ class ConfigRequestTest {
         LintFailOn.NEVER,
         "gemini",
         null,
-        aiApiKey);
+        aiApiKey,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null);
   }
 }

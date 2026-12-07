@@ -10,6 +10,7 @@ import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.common.id.Ids;
 import dev.emitkit.common.secret.SecretCipher;
 import dev.emitkit.common.secret.SecretContext;
+import dev.emitkit.domain.FeatureFlags;
 import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
 import dev.emitkit.domain.ProjectConfigRepository;
@@ -56,18 +57,21 @@ public class ConfigService {
   private final SecretCipher cipher;
   private final AuditRecorder auditRecorder;
   private final TransactionTemplate transactions;
+  private final FeatureFlags flags;
 
   public ConfigService(
       ProjectAccess projectAccess,
       ProjectConfigRepository configs,
       SecretCipher cipher,
       AuditRecorder auditRecorder,
-      PlatformTransactionManager transactionManager) {
+      PlatformTransactionManager transactionManager,
+      FeatureFlags flags) {
     this.projectAccess = projectAccess;
     this.configs = configs;
     this.cipher = cipher;
     this.auditRecorder = auditRecorder;
     this.transactions = new TransactionTemplate(transactionManager);
+    this.flags = flags;
   }
 
   /**
@@ -95,7 +99,7 @@ public class ConfigService {
   public ConfigResponse save(String projectId, ConfigRequest request) {
     Project project = projectAccess.require(projectId, Permission.CONFIG_EDIT);
     String userId = OrgAccessService.currentUserId();
-    ConfigValidator.check(request);
+    ConfigValidator.check(request, flags.enabledFor(project.getOrgId()));
     try {
       return transactions.execute(status -> append(project.getOrgId(), projectId, request, userId));
     } catch (DataIntegrityViolationException e) {
