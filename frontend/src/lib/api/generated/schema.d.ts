@@ -624,10 +624,16 @@ export interface components {
             aiModel?: string | null;
             aiProvider?: string | null;
             breakingGate: components["schemas"]["BreakingGate"];
+            docsSiteBasePath?: string | null;
+            generateTests?: boolean | null;
+            goModulePath?: string | null;
+            kotlinArtifactId?: string | null;
+            kotlinGroupId?: string | null;
             lintFailOn: components["schemas"]["LintFailOn"];
             mavenArtifactId?: string | null;
             mavenGroupId?: string | null;
             npmScope?: string | null;
+            nugetPackageId?: string | null;
             outputDir: string;
             outputs: components["schemas"]["OutputKind"][];
             pypiName?: string | null;
@@ -639,10 +645,16 @@ export interface components {
             aiModel: string | null;
             aiProvider: string | null;
             breakingGate: components["schemas"]["BreakingGate"];
+            docsSiteBasePath: string | null;
+            generateTests: boolean;
+            goModulePath: string | null;
+            kotlinArtifactId: string | null;
+            kotlinGroupId: string | null;
             lintFailOn: components["schemas"]["LintFailOn"];
             mavenArtifactId: string | null;
             mavenGroupId: string | null;
             npmScope: string | null;
+            nugetPackageId: string | null;
             outputDir: string;
             outputs: components["schemas"]["OutputKind"][];
             pypiName: string | null;
@@ -780,7 +792,7 @@ export interface components {
             slug: string;
         };
         /** @enum {string} */
-        OutputKind: "SDK" | "CLI" | "MCP" | "DOCS";
+        OutputKind: "SDK" | "CLI" | "MCP" | "DOCS" | "POSTMAN" | "MOCK" | "REACT_QUERY" | "DOCS_SITE";
         /** @enum {string} */
         OutputMode: "APPEND" | "SEPARATE";
         PageAuditEventView: {

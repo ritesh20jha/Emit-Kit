@@ -214,6 +214,36 @@
           "breakingGate": {
             "$ref": "#/components/schemas/BreakingGate"
           },
+          "docsSiteBasePath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "generateTests": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "goModulePath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kotlinArtifactId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kotlinGroupId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "lintFailOn": {
             "$ref": "#/components/schemas/LintFailOn"
           },
@@ -230,6 +260,12 @@
             ]
           },
           "npmScope": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nugetPackageId": {
             "type": [
               "string",
               "null"
@@ -294,6 +330,33 @@
           "breakingGate": {
             "$ref": "#/components/schemas/BreakingGate"
           },
+          "docsSiteBasePath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "generateTests": {
+            "type": "boolean"
+          },
+          "goModulePath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kotlinArtifactId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kotlinGroupId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "lintFailOn": {
             "$ref": "#/components/schemas/LintFailOn"
           },
@@ -310,6 +373,12 @@
             ]
           },
           "npmScope": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nugetPackageId": {
             "type": [
               "string",
               "null"
@@ -352,10 +421,16 @@
           "aiModel",
           "aiProvider",
           "breakingGate",
+          "docsSiteBasePath",
+          "generateTests",
+          "goModulePath",
+          "kotlinArtifactId",
+          "kotlinGroupId",
           "lintFailOn",
           "mavenArtifactId",
           "mavenGroupId",
           "npmScope",
+          "nugetPackageId",
           "outputDir",
           "outputs",
           "pypiName",
@@ -908,7 +983,11 @@
           "SDK",
           "CLI",
           "MCP",
-          "DOCS"
+          "DOCS",
+          "POSTMAN",
+          "MOCK",
+          "REACT_QUERY",
+          "DOCS_SITE"
         ],
         "type": "string"
       },

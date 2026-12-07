@@ -154,6 +154,12 @@ public class ConfigService {
     config.setAiProvider(
         provider == null || provider.isBlank() ? ConfigValidator.DEFAULT_PROVIDER : provider);
     config.setAiModel(nullIfBlank(request.aiModel()));
+    config.setGoModulePath(nullIfBlank(request.goModulePath()));
+    config.setNugetPackageId(nullIfBlank(request.nugetPackageId()));
+    config.setKotlinGroupId(nullIfBlank(request.kotlinGroupId()));
+    config.setKotlinArtifactId(nullIfBlank(request.kotlinArtifactId()));
+    config.setDocsSiteBasePath(nullIfBlank(request.docsSiteBasePath()));
+    config.setGenerateTests(request.generateTests() == null || request.generateTests());
     config.setAiApiKeyEnc(apiKeyEnc(request.aiApiKey(), previous, id));
     configs.saveAndFlush(config);
     auditRecorder.record(
@@ -201,6 +207,12 @@ public class ConfigService {
     settings.put("lintFailOn", config.getLintFailOn());
     settings.put("aiProvider", config.getAiProvider());
     settings.put("aiModel", config.getAiModel());
+    settings.put("goModulePath", config.getGoModulePath());
+    settings.put("nugetPackageId", config.getNugetPackageId());
+    settings.put("kotlinGroupId", config.getKotlinGroupId());
+    settings.put("kotlinArtifactId", config.getKotlinArtifactId());
+    settings.put("docsSiteBasePath", config.getDocsSiteBasePath());
+    settings.put("generateTests", config.isGenerateTests());
     return settings;
   }
 
@@ -246,6 +258,12 @@ public class ConfigService {
         config.getLintFailOn(),
         config.getAiProvider(),
         config.getAiModel(),
-        config.getAiApiKeyEnc() != null);
+        config.getAiApiKeyEnc() != null,
+        config.getGoModulePath(),
+        config.getNugetPackageId(),
+        config.getKotlinGroupId(),
+        config.getKotlinArtifactId(),
+        config.getDocsSiteBasePath(),
+        config.isGenerateTests());
   }
 }
