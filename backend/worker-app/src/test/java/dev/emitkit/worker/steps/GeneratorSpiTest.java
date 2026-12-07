@@ -27,7 +27,7 @@ class GeneratorSpiTest {
   void everyV1GeneratorDeclaresItsTemplateNameAndContract() {
     GeneratorRegistry registry = new GeneratorRegistry();
 
-    for (GeneratorId id : GeneratorId.values()) {
+    for (GeneratorId id : TEMPLATE_NAMES.keySet()) {
       Generator generator = registry.get(id);
 
       assertThat(generator.templateName()).as(id.name()).isEqualTo(TEMPLATE_NAMES.get(id));
