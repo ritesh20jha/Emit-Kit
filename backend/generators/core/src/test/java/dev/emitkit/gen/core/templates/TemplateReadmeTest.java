@@ -114,4 +114,68 @@ class TemplateReadmeTest {
   void templateNames_listsDummyTemplatesSorted() {
     assertThat(TemplateReadme.templateNames("dummy")).containsExactly("bye", "hello");
   }
+
+  private static final String TEMPLATES_README =
+      """
+      # dummy templates
+
+      Template contract version: 1
+
+      Emits two files.
+
+      ## Templates
+
+      | Template | Output |
+      |---|---|
+      | `hello` | `hello.txt` |
+      | `bye` | `bye.txt` |
+
+      ## Context variables
+
+      | Variable | Type | Description |
+      |---|---|---|
+      | `ghost` | string | a row after the templates section |
+      """;
+
+  @Test
+  void listedTemplates_readsBacktickedFirstCellOfEachRow() {
+    assertThat(TemplateReadme.listedTemplates(TEMPLATES_README)).containsExactly("hello", "bye");
+  }
+
+  @Test
+  void listedTemplates_dropsHeaderAndSeparatorRows() {
+    // The header cell "Template" and the "---" separator are not backticked, so neither is listed.
+    assertThat(TemplateReadme.listedTemplates(TEMPLATES_README)).doesNotContain("Template", "---");
+  }
+
+  @Test
+  void listedTemplates_stopsAtNextHeading() {
+    assertThat(TemplateReadme.listedTemplates(TEMPLATES_README)).doesNotContain("ghost");
+  }
+
+  @Test
+  void listedTemplates_crlfTolerant() {
+    assertThat(TemplateReadme.listedTemplates(TEMPLATES_README.replace("\n", "\r\n")))
+        .containsExactly("hello", "bye");
+  }
+
+  @Test
+  void listedTemplates_missingTemplatesHeading_throws() {
+    String readme = TEMPLATES_README.replace("## Templates", "## Files");
+    assertThatThrownBy(() -> TemplateReadme.listedTemplates(readme))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("## Templates");
+  }
+
+  @Test
+  void resource_readsPathRelativeToTemplatesFolder() {
+    assertThat(TemplateReadme.resource("dummy/hello.mustache")).isNotEmpty();
+  }
+
+  @Test
+  void resource_missingPath_throwsNamingThePath() {
+    assertThatThrownBy(() -> TemplateReadme.resource("dummy/absent.md"))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("templates/dummy/absent.md");
+  }
 }
