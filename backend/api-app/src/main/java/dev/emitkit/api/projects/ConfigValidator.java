@@ -166,8 +166,8 @@ final class ConfigValidator {
   }
 
   /**
-   * A Go module path must match the pattern and must not contain a {@code .} or {@code ..}
-   * segment, because the generated paths are built from it.
+   * A Go module path must match the pattern and must not contain a {@code .} or {@code ..} segment,
+   * because the generated paths are built from it.
    */
   private static void checkGoModulePath(@Nullable String path, List<Map<String, String>> errors) {
     if (path == null || path.isBlank()) {

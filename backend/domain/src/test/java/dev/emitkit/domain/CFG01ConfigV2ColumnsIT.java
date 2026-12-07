@@ -52,12 +52,11 @@ class CFG01ConfigV2ColumnsIT extends PostgresIT {
   @Test
   void goAndKotlinFields_roundTrip() {
     ProjectConfig saved =
-        saveConfig(
-            c -> {
-              c.setGoModulePath("github.com/acme/pets-sdk");
-              c.setKotlinGroupId("com.acme");
-              c.setKotlinArtifactId("pets-kt");
-            });
+        saveConfig(c -> {
+          c.setGoModulePath("github.com/acme/pets-sdk");
+          c.setKotlinGroupId("com.acme");
+          c.setKotlinArtifactId("pets-kt");
+        });
 
     ProjectConfig reloaded = reload(saved.getId());
     assertThat(reloaded.getGoModulePath()).isEqualTo("github.com/acme/pets-sdk");
@@ -68,12 +67,11 @@ class CFG01ConfigV2ColumnsIT extends PostgresIT {
   @Test
   void nugetDocsAndTestFlags_roundTrip() {
     ProjectConfig saved =
-        saveConfig(
-            c -> {
-              c.setNugetPackageId("Acme.Pets");
-              c.setDocsSiteBasePath("/docs/");
-              c.setGenerateTests(false);
-            });
+        saveConfig(c -> {
+          c.setNugetPackageId("Acme.Pets");
+          c.setDocsSiteBasePath("/docs/");
+          c.setGenerateTests(false);
+        });
 
     ProjectConfig reloaded = reload(saved.getId());
     assertThat(reloaded.getNugetPackageId()).isEqualTo("Acme.Pets");

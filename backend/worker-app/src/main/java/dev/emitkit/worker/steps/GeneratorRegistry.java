@@ -48,7 +48,7 @@ public final class GeneratorRegistry {
   public Generator require(GeneratorId id) {
     Generator generator = byId.get(id);
     if (generator == null) {
-      throw new AppException(ErrorCode.GENERATOR_ERROR, "no generator registered for " + id);
+      throw new AppException(ErrorCode.GENERATOR_ERROR, "no generator is registered for " + id);
     }
     return generator;
   }

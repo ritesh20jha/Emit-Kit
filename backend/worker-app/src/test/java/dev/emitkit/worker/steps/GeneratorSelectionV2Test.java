@@ -29,8 +29,11 @@ class GeneratorSelectionV2Test {
   void require_unregisteredGenerator_failsWithGeneratorError() {
     var registry = new GeneratorRegistry(List.of());
     assertThatThrownBy(() -> registry.require(GeneratorId.GO_SDK))
-        .isInstanceOf(AppException.class)
-        .extracting("code")
-        .isEqualTo(ErrorCode.GENERATOR_ERROR);
+        .isInstanceOfSatisfying(
+            AppException.class,
+            e -> {
+              assertThat(e.code()).isEqualTo(ErrorCode.GENERATOR_ERROR);
+              assertThat(e).hasMessage("no generator is registered for GO_SDK");
+            });
   }
 }

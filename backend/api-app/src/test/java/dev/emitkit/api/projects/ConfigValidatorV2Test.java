@@ -16,8 +16,8 @@ import dev.emitkit.domain.VersionStrategy;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.junit.jupiter.api.Test;
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.Test;
 
 class ConfigValidatorV2Test {
 
@@ -35,64 +35,50 @@ class ConfigValidatorV2Test {
 
   @Test
   void postmanOutput_flagOff_rejectedOnOutputs() {
-    var e =
-        catchThrowable(
-            () -> ConfigValidator.check(reqOutputs(OutputKind.POSTMAN), Set.of()));
+    var e = catchThrowable(() -> ConfigValidator.check(reqOutputs(OutputKind.POSTMAN), Set.of()));
     assertFieldError(e, "outputs", "POSTMAN is not available.");
   }
 
   @Test
   void reactQuery_withoutTypescript_rejected() {
     var e =
-        catchThrowable(
-            () ->
-                ConfigValidator.check(
-                    reqOutputs(OutputKind.REACT_QUERY, "python"),
-                    Set.of(OUTPUT_REACT_QUERY)));
+        catchThrowable(() ->
+            ConfigValidator.check(
+                reqOutputs(OutputKind.REACT_QUERY, "python"), Set.of(OUTPUT_REACT_QUERY)));
     assertFieldError(e, "outputs", "React Query hooks need the TypeScript SDK.");
   }
 
   @Test
   void kotlin_flagOn_withBothCoordinates_accepted() {
-    assertThatCode(
-            () ->
-                ConfigValidator.check(
-                    kotlin("com.acme", "pets-kt"), Set.of(SDK_KOTLIN)))
+    assertThatCode(() -> ConfigValidator.check(kotlin("com.acme", "pets-kt"), Set.of(SDK_KOTLIN)))
         .doesNotThrowAnyException();
   }
 
   @Test
   void docsSiteBasePath_withoutLeadingSlash_rejected() {
     var e =
-        catchThrowable(
-            () -> ConfigValidator.check(docsSite("docs/"), Set.of(OUTPUT_DOCS_SITE)));
+        catchThrowable(() -> ConfigValidator.check(docsSite("docs/"), Set.of(OUTPUT_DOCS_SITE)));
     assertFieldError(e, "docsSiteBasePath", "docsSiteBasePath must start with a slash.");
   }
 
   @Test
   void goModulePath_withQuote_rejected() {
-    var e =
-        catchThrowable(() -> ConfigValidator.check(go("github.com/acme/\"x"), Set.of(SDK_GO)));
+    var e = catchThrowable(() -> ConfigValidator.check(go("github.com/acme/\"x"), Set.of(SDK_GO)));
     assertFieldError(
-        e,
-        "goModulePath",
-        "goModulePath must be a module path such as github.com/acme/pets-sdk.");
+        e, "goModulePath", "goModulePath must be a module path such as github.com/acme/pets-sdk.");
   }
 
   @Test
   void goModulePath_withDotDotSegment_rejected() {
     var e = catchThrowable(() -> ConfigValidator.check(go("github.com/../x"), Set.of(SDK_GO)));
     assertFieldError(
-        e,
-        "goModulePath",
-        "goModulePath must be a module path such as github.com/acme/pets-sdk.");
+        e, "goModulePath", "goModulePath must be a module path such as github.com/acme/pets-sdk.");
   }
 
   @Test
   void kotlinArtifactId_startingWithDot_rejected() {
     var e =
-        catchThrowable(
-            () -> ConfigValidator.check(kotlin("com.acme", "..x"), Set.of(SDK_KOTLIN)));
+        catchThrowable(() -> ConfigValidator.check(kotlin("com.acme", "..x"), Set.of(SDK_KOTLIN)));
     assertFieldError(
         e,
         "kotlinArtifactId",
@@ -102,8 +88,7 @@ class ConfigValidatorV2Test {
   @Test
   void v1Request_noFlags_accepted() {
     // Every flag off: a v1 config still saves.
-    assertThatCode(
-            () -> ConfigValidator.check(req(sdk(), "typescript"), Set.of()))
+    assertThatCode(() -> ConfigValidator.check(req(sdk(), "typescript"), Set.of()))
         .doesNotThrowAnyException();
   }
 
