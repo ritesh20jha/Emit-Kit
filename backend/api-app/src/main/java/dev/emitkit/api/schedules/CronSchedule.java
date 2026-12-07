@@ -24,7 +24,10 @@ final class CronSchedule {
 
   /** Returns the 6-field form of a 5-field (seconds = 0) or 6-field cron expression. */
   static String normalize(String cron) {
-    String[] fields = cron == null ? new String[0] : cron.trim().split("\\s+");
+    if (cron == null || cron.isBlank()) {
+      throw invalid("cron is required");
+    }
+    String[] fields = cron.trim().split("\\s+");
     String cron6;
     if (fields.length == 5) {
       cron6 = "0 " + String.join(" ", fields);
@@ -39,6 +42,9 @@ final class CronSchedule {
 
   /** Resolves an IANA zone id. */
   static ZoneId zone(String timezone) {
+    if (timezone == null || timezone.isBlank()) {
+      throw invalid("timezone is required");
+    }
     try {
       return ZoneId.of(timezone);
     } catch (DateTimeException e) {

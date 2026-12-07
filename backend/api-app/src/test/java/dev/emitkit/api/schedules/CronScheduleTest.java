@@ -9,6 +9,9 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class CronScheduleTest {
 
@@ -65,6 +68,28 @@ class CronScheduleTest {
   void unknownZone_rejected() {
     assertThatThrownBy(() -> CronSchedule.zone("Mars/Olympus"))
         .isInstanceOf(AppException.class)
+        .extracting(e -> ((AppException) e).code())
+        .isEqualTo(ErrorCode.VALIDATION_FAILED);
+  }
+
+  @ParameterizedTest
+  @NullAndEmptySource
+  @ValueSource(strings = {"  "})
+  void nullOrBlankCron_rejectedAsValidationFailed(String cron) {
+    assertThatThrownBy(() -> CronSchedule.normalize(cron))
+        .isInstanceOf(AppException.class)
+        .hasMessage("cron is required")
+        .extracting(e -> ((AppException) e).code())
+        .isEqualTo(ErrorCode.VALIDATION_FAILED);
+  }
+
+  @ParameterizedTest
+  @NullAndEmptySource
+  @ValueSource(strings = {"  "})
+  void nullOrBlankTimezone_rejectedAsValidationFailed(String timezone) {
+    assertThatThrownBy(() -> CronSchedule.zone(timezone))
+        .isInstanceOf(AppException.class)
+        .hasMessage("timezone is required")
         .extracting(e -> ((AppException) e).code())
         .isEqualTo(ErrorCode.VALIDATION_FAILED);
   }
