@@ -15,7 +15,9 @@ import dev.emitkit.domain.SpecSourceRepository;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.Map;
 import java.util.Objects;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -63,7 +65,8 @@ public class ScheduleService {
    *
    * @throws AppException NOT_FOUND ("spec source not found") for a missing, foreign or flagged-off
    *     source; FORBIDDEN without {@code CONFIG_EDIT}; VALIDATION_FAILED for a bad cron, zone, or
-   *     an expression that fires more than once an hour
+   *     an expression that fires more than once an hour; CONFLICT when a concurrent request saved
+   *     the schedule first or the source was removed during the save
    */
   @Transactional
   public ScheduleResponse put(String sourceId, ScheduleRequest request, String userId) {
@@ -94,7 +97,18 @@ public class ScheduleService {
     schedule.setEnabled(request.enabled());
     schedule.setSkipIfUnchanged(skipIfUnchanged);
     schedule.setNextFireAt(nextFireAt);
-    return toResponse(schedules.save(schedule));
+    try {
+      // Flushing here, inside the transaction, makes a failed insert surface as a conflict. Two
+      // first PUTs can both insert (UNIQUE spec_source_id), and a source deleted after the check
+      // breaks the foreign key; either would otherwise reach the client as a 500.
+      return toResponse(schedules.saveAndFlush(schedule));
+    } catch (DataIntegrityViolationException e) {
+      throw new AppException(
+          ErrorCode.CONFLICT,
+          "the schedule was saved by another request; reload and try again",
+          Map.of(),
+          e);
+    }
   }
 
   /**

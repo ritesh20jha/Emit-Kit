@@ -180,13 +180,16 @@ class SCH01SchedulesIT {
 
     putSchedule(
             defaultSourceId,
-            "{\"cron\":\"0 10 * * *\",\"timezone\":\"UTC\",\"enabled\":false}",
+            "{\"cron\":\"0 10 * * *\",\"timezone\":\"UTC\",\"enabled\":false,"
+                + "\"skipIfUnchanged\":false}",
             colleague)
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.cron").value("0 0 10 * * *"))
         .andExpect(jsonPath("$.enabled").value(false))
+        .andExpect(jsonPath("$.skipIfUnchanged").value(false))
         .andExpect(jsonPath("$.createdBy").value(admin.getId()));
     assertThat(schedulesOf(defaultSourceId)).isEqualTo(1);
+    assertThat(skipIfUnchangedOf(defaultSourceId)).isFalse();
   }
 
   @Test
@@ -268,6 +271,10 @@ class SCH01SchedulesIT {
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.code").value("NOT_FOUND"))
         .andExpect(jsonPath("$.detail").value("spec source not found"));
+    putSchedule(defaultSourceId, "{\"cron\":\"\",\"timezone\":\"UTC\",\"enabled\":true}", admin)
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("NOT_FOUND"))
+        .andExpect(jsonPath("$.detail").value("spec source not found"));
     deleteSchedule(defaultSourceId, admin)
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.code").value("NOT_FOUND"))
@@ -277,6 +284,16 @@ class SCH01SchedulesIT {
         .andExpect(jsonPath("$.code").value("NOT_FOUND"))
         .andExpect(jsonPath("$.detail").value("Not found."));
     assertThat(schedulesOf(defaultSourceId)).isOne();
+  }
+
+  @Test
+  void schedulesFlagOff_viewerGetsNotFoundNotForbidden() throws Exception {
+    flags.set(SCHEDULES, false);
+
+    getSchedule(defaultSourceId, viewer)
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("NOT_FOUND"))
+        .andExpect(jsonPath("$.detail").value("spec source not found"));
   }
 
   @Test
@@ -385,6 +402,13 @@ class SCH01SchedulesIT {
   private Project newProject(String orgId, String repo) {
     return projects.save(
         new Project(null, orgId, repo, "openapi.yaml", "main", OutputMode.APPEND, admin.getId()));
+  }
+
+  private boolean skipIfUnchangedOf(String sourceId) {
+    return jdbc.sql("select skip_if_unchanged from run_schedules where spec_source_id = :sid")
+        .param("sid", sourceId)
+        .query(Boolean.class)
+        .single();
   }
 
   private ResultActions putSchedule(String sourceId, String body, User user) throws Exception {

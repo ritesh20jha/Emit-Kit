@@ -2,6 +2,8 @@ package dev.emitkit.api.schedules;
 
 import dev.emitkit.api.auth.CurrentUser;
 import dev.emitkit.api.auth.EmitKitUser;
+import dev.emitkit.api.flags.RequiresFlag;
+import dev.emitkit.common.flags.FeatureFlag;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -27,12 +29,14 @@ public class ScheduleController {
   }
 
   @GetMapping("/api/v1/spec-sources/{sid}/schedule")
+  @RequiresFlag(FeatureFlag.SCHEDULES)
   @Operation(summary = "Read the schedule of a spec source")
   public ScheduleResponse getSchedule(@PathVariable("sid") String sid) {
     return schedules.get(sid);
   }
 
   @PutMapping("/api/v1/spec-sources/{sid}/schedule")
+  @RequiresFlag(FeatureFlag.SCHEDULES)
   @Operation(summary = "Create or replace the schedule of a spec source")
   public ScheduleResponse putSchedule(
       @PathVariable("sid") String sid,
@@ -43,6 +47,7 @@ public class ScheduleController {
 
   @DeleteMapping("/api/v1/spec-sources/{sid}/schedule")
   @ResponseStatus(HttpStatus.NO_CONTENT)
+  @RequiresFlag(FeatureFlag.SCHEDULES)
   @Operation(summary = "Remove the schedule of a spec source")
   public void deleteSchedule(@PathVariable("sid") String sid) {
     schedules.delete(sid);

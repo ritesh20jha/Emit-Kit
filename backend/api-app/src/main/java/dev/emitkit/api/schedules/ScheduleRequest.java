@@ -13,6 +13,6 @@ import org.jspecify.annotations.Nullable;
  */
 public record ScheduleRequest(
     @NotBlank @Size(max = 126) String cron,
-    @NotBlank String timezone,
+    @NotBlank @Size(max = 64) String timezone,
     @NotNull Boolean enabled,
     @Schema(types = {"boolean", "null"}) @Nullable Boolean skipIfUnchanged) {}
