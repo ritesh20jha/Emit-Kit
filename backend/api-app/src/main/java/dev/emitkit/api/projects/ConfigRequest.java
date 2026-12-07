@@ -28,7 +28,13 @@ public record ConfigRequest(
     @NotNull LintFailOn lintFailOn,
     @Schema(types = {"string", "null"}) @Nullable String aiProvider,
     @Schema(types = {"string", "null"}) @Nullable String aiModel,
-    @Schema(types = {"string", "null"}) @Nullable String aiApiKey) {
+    @Schema(types = {"string", "null"}) @Nullable String aiApiKey,
+    @Schema(types = {"string", "null"}) @Nullable String goModulePath,
+    @Schema(types = {"string", "null"}) @Nullable String nugetPackageId,
+    @Schema(types = {"string", "null"}) @Nullable String kotlinGroupId,
+    @Schema(types = {"string", "null"}) @Nullable String kotlinArtifactId,
+    @Schema(types = {"string", "null"}) @Nullable String docsSiteBasePath,
+    @Schema(types = {"boolean", "null"}) @Nullable Boolean generateTests) {
 
   /** Prints every component except the API key, which shows only whether one was sent. */
   @Override
@@ -60,6 +66,18 @@ public record ConfigRequest(
         + aiModel
         + ", aiApiKey="
         + (aiApiKey == null ? "null" : "[REDACTED]")
+        + ", goModulePath="
+        + goModulePath
+        + ", nugetPackageId="
+        + nugetPackageId
+        + ", kotlinGroupId="
+        + kotlinGroupId
+        + ", kotlinArtifactId="
+        + kotlinArtifactId
+        + ", docsSiteBasePath="
+        + docsSiteBasePath
+        + ", generateTests="
+        + generateTests
         + "]";
   }
 }

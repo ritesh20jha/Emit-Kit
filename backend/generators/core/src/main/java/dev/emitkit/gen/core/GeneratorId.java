@@ -8,5 +8,12 @@ public enum GeneratorId {
   CLI,
   MCP,
   DOCS,
-  WORKFLOWS
+  WORKFLOWS,
+  GO_SDK,
+  CSHARP_SDK,
+  KOTLIN_SDK,
+  POSTMAN,
+  MOCK,
+  REACT_QUERY,
+  DOCS_SITE
 }

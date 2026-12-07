@@ -49,4 +49,25 @@ public record ConfigResponse(
             requiredMode = REQUIRED,
             types = {"string", "null"})
         @Nullable String aiModel,
-    @Schema(requiredMode = REQUIRED) boolean aiKeySet) {}
+    @Schema(requiredMode = REQUIRED) boolean aiKeySet,
+    @Schema(
+            requiredMode = REQUIRED,
+            types = {"string", "null"})
+        @Nullable String goModulePath,
+    @Schema(
+            requiredMode = REQUIRED,
+            types = {"string", "null"})
+        @Nullable String nugetPackageId,
+    @Schema(
+            requiredMode = REQUIRED,
+            types = {"string", "null"})
+        @Nullable String kotlinGroupId,
+    @Schema(
+            requiredMode = REQUIRED,
+            types = {"string", "null"})
+        @Nullable String kotlinArtifactId,
+    @Schema(
+            requiredMode = REQUIRED,
+            types = {"string", "null"})
+        @Nullable String docsSiteBasePath,
+    @Schema(requiredMode = REQUIRED) boolean generateTests) {}

@@ -4,7 +4,24 @@ import type { components } from "@/lib/api/generated/schema";
 type ConfigResponse = components["schemas"]["ConfigResponse"];
 type ConfigRequest = components["schemas"]["ConfigRequest"];
 
+type OutputKind = components["schemas"]["OutputKind"];
+
+/** The outputs the form offers. The flagged kinds below are not offered until their flags are on. */
 export const OUTPUT_KINDS = ["SDK", "CLI", "MCP", "DOCS"] as const;
+/**
+ * Every output kind the server knows. A flagged kind the server already holds stays in the form value
+ * so a save does not drop it; the form shows only OUTPUT_KINDS.
+ */
+const ALL_OUTPUT_KINDS = [
+  "SDK",
+  "CLI",
+  "MCP",
+  "DOCS",
+  "POSTMAN",
+  "MOCK",
+  "REACT_QUERY",
+  "DOCS_SITE",
+] as const satisfies readonly OutputKind[];
 export const SDK_LANGUAGES = ["typescript", "python", "java"] as const;
 export const VERSION_STRATEGIES = ["EMITKIT_MANAGED", "SPEC_VERSION"] as const;
 export const BREAKING_GATES = ["ALLOW", "REQUIRE_APPROVAL", "BLOCK"] as const;
@@ -14,11 +31,15 @@ export const AI_PROVIDERS = ["gemini"] as const;
 
 export type SdkLanguage = (typeof SDK_LANGUAGES)[number];
 
-export const OUTPUT_LABELS: Record<(typeof OUTPUT_KINDS)[number], string> = {
+export const OUTPUT_LABELS: Record<OutputKind, string> = {
   SDK: "SDK",
   CLI: "CLI",
   MCP: "MCP server",
   DOCS: "Docs",
+  POSTMAN: "Postman collection",
+  MOCK: "Mock server",
+  REACT_QUERY: "React Query hooks",
+  DOCS_SITE: "Docs site",
 };
 export const LANGUAGE_LABELS: Record<SdkLanguage, string> = {
   typescript: "TypeScript",
@@ -76,7 +97,7 @@ const text = z.string().trim().max(TEXT_MAX, `Use at most ${TEXT_MAX} characters
  */
 export const configSchema = z
   .object({
-    outputs: z.array(z.enum(OUTPUT_KINDS)).min(1, "Choose at least one output."),
+    outputs: z.array(z.enum(ALL_OUTPUT_KINDS)).min(1, "Choose at least one output."),
     sdkLanguages: z.array(z.enum(SDK_LANGUAGES)),
     outputDir: text.superRefine((value, ctx) => {
       const problem = outputDirProblem(value);

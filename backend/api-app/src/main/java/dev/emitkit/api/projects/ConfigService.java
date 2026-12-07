@@ -10,6 +10,7 @@ import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.common.id.Ids;
 import dev.emitkit.common.secret.SecretCipher;
 import dev.emitkit.common.secret.SecretContext;
+import dev.emitkit.domain.FeatureFlags;
 import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
 import dev.emitkit.domain.ProjectConfigRepository;
@@ -56,18 +57,21 @@ public class ConfigService {
   private final SecretCipher cipher;
   private final AuditRecorder auditRecorder;
   private final TransactionTemplate transactions;
+  private final FeatureFlags flags;
 
   public ConfigService(
       ProjectAccess projectAccess,
       ProjectConfigRepository configs,
       SecretCipher cipher,
       AuditRecorder auditRecorder,
-      PlatformTransactionManager transactionManager) {
+      PlatformTransactionManager transactionManager,
+      FeatureFlags flags) {
     this.projectAccess = projectAccess;
     this.configs = configs;
     this.cipher = cipher;
     this.auditRecorder = auditRecorder;
     this.transactions = new TransactionTemplate(transactionManager);
+    this.flags = flags;
   }
 
   /**
@@ -95,7 +99,7 @@ public class ConfigService {
   public ConfigResponse save(String projectId, ConfigRequest request) {
     Project project = projectAccess.require(projectId, Permission.CONFIG_EDIT);
     String userId = OrgAccessService.currentUserId();
-    ConfigValidator.check(request);
+    ConfigValidator.check(request, flags.enabledFor(project.getOrgId()));
     try {
       return transactions.execute(status -> append(project.getOrgId(), projectId, request, userId));
     } catch (DataIntegrityViolationException e) {
@@ -150,6 +154,12 @@ public class ConfigService {
     config.setAiProvider(
         provider == null || provider.isBlank() ? ConfigValidator.DEFAULT_PROVIDER : provider);
     config.setAiModel(nullIfBlank(request.aiModel()));
+    config.setGoModulePath(nullIfBlank(request.goModulePath()));
+    config.setNugetPackageId(nullIfBlank(request.nugetPackageId()));
+    config.setKotlinGroupId(nullIfBlank(request.kotlinGroupId()));
+    config.setKotlinArtifactId(nullIfBlank(request.kotlinArtifactId()));
+    config.setDocsSiteBasePath(nullIfBlank(request.docsSiteBasePath()));
+    config.setGenerateTests(request.generateTests() == null || request.generateTests());
     config.setAiApiKeyEnc(apiKeyEnc(request.aiApiKey(), previous, id));
     configs.saveAndFlush(config);
     auditRecorder.record(
@@ -197,6 +207,12 @@ public class ConfigService {
     settings.put("lintFailOn", config.getLintFailOn());
     settings.put("aiProvider", config.getAiProvider());
     settings.put("aiModel", config.getAiModel());
+    settings.put("goModulePath", config.getGoModulePath());
+    settings.put("nugetPackageId", config.getNugetPackageId());
+    settings.put("kotlinGroupId", config.getKotlinGroupId());
+    settings.put("kotlinArtifactId", config.getKotlinArtifactId());
+    settings.put("docsSiteBasePath", config.getDocsSiteBasePath());
+    settings.put("generateTests", config.isGenerateTests());
     return settings;
   }
 
@@ -242,6 +258,12 @@ public class ConfigService {
         config.getLintFailOn(),
         config.getAiProvider(),
         config.getAiModel(),
-        config.getAiApiKeyEnc() != null);
+        config.getAiApiKeyEnc() != null,
+        config.getGoModulePath(),
+        config.getNugetPackageId(),
+        config.getKotlinGroupId(),
+        config.getKotlinArtifactId(),
+        config.getDocsSiteBasePath(),
+        config.isGenerateTests());
   }
 }

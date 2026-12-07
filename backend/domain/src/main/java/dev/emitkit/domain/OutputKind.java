@@ -5,5 +5,9 @@ public enum OutputKind {
   SDK,
   CLI,
   MCP,
-  DOCS
+  DOCS,
+  POSTMAN,
+  MOCK,
+  REACT_QUERY,
+  DOCS_SITE
 }
