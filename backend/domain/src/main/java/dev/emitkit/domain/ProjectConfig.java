@@ -54,6 +54,25 @@ public class ProjectConfig extends BaseEntity {
   @Column(name = "maven_artifact_id", length = 255)
   private String mavenArtifactId;
 
+  @Column(name = "go_module_path", length = 255)
+  private String goModulePath;
+
+  @Column(name = "nuget_package_id", length = 255)
+  private String nugetPackageId;
+
+  @Column(name = "kotlin_group_id", length = 255)
+  private String kotlinGroupId;
+
+  @Column(name = "kotlin_artifact_id", length = 255)
+  private String kotlinArtifactId;
+
+  /** Mirrors the column default in V20__config_v2_fields.sql: generated tests are on. */
+  @Column(name = "generate_tests", nullable = false)
+  private boolean generateTests = true;
+
+  @Column(name = "docs_site_base_path", length = 255)
+  private String docsSiteBasePath;
+
   @Enumerated(EnumType.STRING)
   @Column(name = "version_strategy", nullable = false, length = 32)
   private VersionStrategy versionStrategy;
@@ -163,6 +182,54 @@ public class ProjectConfig extends BaseEntity {
 
   public void setMavenArtifactId(String mavenArtifactId) {
     this.mavenArtifactId = mavenArtifactId;
+  }
+
+  public String getGoModulePath() {
+    return goModulePath;
+  }
+
+  public void setGoModulePath(String goModulePath) {
+    this.goModulePath = goModulePath;
+  }
+
+  public String getNugetPackageId() {
+    return nugetPackageId;
+  }
+
+  public void setNugetPackageId(String nugetPackageId) {
+    this.nugetPackageId = nugetPackageId;
+  }
+
+  public String getKotlinGroupId() {
+    return kotlinGroupId;
+  }
+
+  public void setKotlinGroupId(String kotlinGroupId) {
+    this.kotlinGroupId = kotlinGroupId;
+  }
+
+  public String getKotlinArtifactId() {
+    return kotlinArtifactId;
+  }
+
+  public void setKotlinArtifactId(String kotlinArtifactId) {
+    this.kotlinArtifactId = kotlinArtifactId;
+  }
+
+  public boolean isGenerateTests() {
+    return generateTests;
+  }
+
+  public void setGenerateTests(boolean generateTests) {
+    this.generateTests = generateTests;
+  }
+
+  public String getDocsSiteBasePath() {
+    return docsSiteBasePath;
+  }
+
+  public void setDocsSiteBasePath(String docsSiteBasePath) {
+    this.docsSiteBasePath = docsSiteBasePath;
   }
 
   public VersionStrategy getVersionStrategy() {
