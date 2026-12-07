@@ -140,4 +140,50 @@ class CronScheduleTest {
             "0 0 9 * * *", ZoneId.of("UTC"), Instant.parse("2026-11-29T09:00:00Z"), 1);
     assertThat(fires).containsExactly(Instant.parse("2026-11-30T09:00:00Z"));
   }
+
+  @Test
+  void hourly_inLordHoweFallBack_fireTimesStrictlyIncrease() {
+    // Lord Howe falls back by 30 minutes, so Spring's next() can return an instant that is not
+    // after the cursor. The fire times must still strictly increase and never repeat.
+    ZoneId lordHowe = ZoneId.of("Australia/Lord_Howe");
+    Instant after = Instant.parse("2026-04-04T14:00:30Z");
+    String cron6 = CronSchedule.normalize("0 * * * *");
+
+    List<Instant> fires = CronSchedule.nextFires(cron6, lordHowe, after, 6);
+
+    assertThat(fires.getFirst()).isAfter(after);
+    for (int i = 1; i < fires.size(); i++) {
+      assertThat(fires.get(i)).isAfter(fires.get(i - 1));
+    }
+    CronSchedule.checkMinimumInterval(cron6, lordHowe, after);
+  }
+
+  @Test
+  void hourly_inLordHoweFallBackFromLaterInTheHour_stillAcceptedAndIncreasing() {
+    ZoneId lordHowe = ZoneId.of("Australia/Lord_Howe");
+    Instant after = Instant.parse("2026-04-04T14:29:59Z");
+    String cron6 = CronSchedule.normalize("0 * * * *");
+
+    List<Instant> fires = CronSchedule.nextFires(cron6, lordHowe, after, 6);
+
+    assertThat(fires.getFirst()).isAfter(after);
+    for (int i = 1; i < fires.size(); i++) {
+      assertThat(fires.get(i)).isAfter(fires.get(i - 1));
+    }
+    CronSchedule.checkMinimumInterval(cron6, lordHowe, after);
+  }
+
+  @Test
+  void hourly_acrossSpringForwardInEuropeBerlin_fireTimesStrictlyIncrease() {
+    ZoneId berlin = ZoneId.of("Europe/Berlin");
+    Instant after = Instant.parse("2026-03-28T22:00:00Z");
+    String cron6 = CronSchedule.normalize("0 * * * *");
+
+    List<Instant> fires = CronSchedule.nextFires(cron6, berlin, after, 6);
+
+    for (int i = 1; i < fires.size(); i++) {
+      assertThat(fires.get(i)).isAfter(fires.get(i - 1));
+    }
+    CronSchedule.checkMinimumInterval(cron6, berlin, after);
+  }
 }

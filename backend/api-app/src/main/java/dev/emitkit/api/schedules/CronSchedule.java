@@ -19,6 +19,7 @@ final class CronSchedule {
 
   private static final Duration MIN_INTERVAL = Duration.ofHours(1);
   private static final int INTERVAL_SAMPLE = 25;
+  private static final int MAX_OVERLAP_STEPS = 120;
 
   private CronSchedule() {}
 
@@ -58,13 +59,36 @@ final class CronSchedule {
     List<Instant> fires = new ArrayList<>(count);
     ZonedDateTime cursor = after.atZone(zone);
     for (int i = 0; i < count; i++) {
-      cursor = expr.next(cursor);
-      if (cursor == null) {
+      ZonedDateTime next = nextAfter(expr, cursor);
+      if (next == null) {
         throw invalid("the schedule never fires");
       }
-      fires.add(cursor.toInstant());
+      fires.add(next.toInstant());
+      cursor = next;
     }
     return fires;
+  }
+
+  /**
+   * The first fire time strictly after the cursor, or null when there is none. Spring's {@code
+   * next} can return an instant at or before the cursor during a fall-back overlap (Lord Howe's is
+   * 30 minutes), which would repeat a fire time and give a zero gap. Then the search is retried
+   * from the cursor's later offset, and after that one minute at a time, a bounded number of steps.
+   */
+  private static ZonedDateTime nextAfter(CronExpression expr, ZonedDateTime cursor) {
+    ZonedDateTime next = expr.next(cursor);
+    if (next == null || next.toInstant().isAfter(cursor.toInstant())) {
+      return next;
+    }
+    ZonedDateTime from = cursor.withLaterOffsetAtOverlap();
+    for (int step = 0; step < MAX_OVERLAP_STEPS; step++) {
+      next = expr.next(from);
+      if (next == null || next.toInstant().isAfter(cursor.toInstant())) {
+        return next;
+      }
+      from = from.plusMinutes(1);
+    }
+    return null;
   }
 
   /**
