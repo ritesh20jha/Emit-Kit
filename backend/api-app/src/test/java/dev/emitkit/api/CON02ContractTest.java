@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import dev.emitkit.api.access.OrgAccessService;
 import dev.emitkit.api.access.ProjectAccess;
+import dev.emitkit.api.audit.AuditQueryService;
 import dev.emitkit.api.auth.GitHubUserService;
 import dev.emitkit.api.auth.LoginSuccessHandler;
 import dev.emitkit.api.config.SecurityConfig;
@@ -105,6 +106,7 @@ class CON02ContractTest {
   @MockitoBean private SecretCipher secretCipher;
   @MockitoBean private DeliveryDeduper deliveryDeduper;
   @MockitoBean private WebhookDispatcher webhookDispatcher;
+  @MockitoBean private AuditQueryService auditQueryService;
 
   @Test
   @WithMockUser

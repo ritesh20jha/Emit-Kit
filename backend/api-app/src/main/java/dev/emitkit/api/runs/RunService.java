@@ -2,6 +2,9 @@ package dev.emitkit.api.runs;
 
 import dev.emitkit.api.access.Permission;
 import dev.emitkit.api.access.ProjectAccess;
+import dev.emitkit.api.audit.AuditRecorder;
+import dev.emitkit.api.audit.AuditScopes;
+import dev.emitkit.api.audit.Audited;
 import dev.emitkit.api.common.Page;
 import dev.emitkit.common.error.AppException;
 import dev.emitkit.common.error.ErrorCode;
@@ -21,6 +24,7 @@ import dev.emitkit.domain.SpecSourceRepository;
 import java.time.Instant;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
@@ -50,6 +54,8 @@ public class RunService {
   private final SpecSourceRepository specSources;
   private final ProjectAccess projectAccess;
   private final RunEvents runEvents;
+  private final AuditRecorder auditRecorder;
+  private final AuditScopes auditScopes;
 
   RunService(
       GenerationRunRepository runs,
@@ -60,7 +66,9 @@ public class RunService {
       RunMapper mapper,
       SpecSourceRepository specSources,
       ProjectAccess projectAccess,
-      RunEvents runEvents) {
+      RunEvents runEvents,
+      AuditRecorder auditRecorder,
+      AuditScopes auditScopes) {
     this.runs = runs;
     this.configs = configs;
     this.approvals = approvals;
@@ -70,6 +78,8 @@ public class RunService {
     this.specSources = specSources;
     this.projectAccess = projectAccess;
     this.runEvents = runEvents;
+    this.auditRecorder = auditRecorder;
+    this.auditScopes = auditScopes;
   }
 
   /**
@@ -77,6 +87,12 @@ public class RunService {
    * rerun.
    */
   @Transactional
+  @Audited(
+      action = "run.trigger",
+      targetType = "run",
+      target = "#result.id",
+      org = "@auditScopes.orgOfProject(#source.projectId)",
+      metadata = "{'trigger': #trigger.name(), 'dryRun': #dryRun}")
   public GenerationRun create(
       SpecSource source,
       RunTrigger trigger,
@@ -159,6 +175,11 @@ public class RunService {
    * stops.
    */
   @Transactional
+  @Audited(
+      action = "run.cancel",
+      targetType = "run",
+      target = "#runId",
+      org = "@auditScopes.orgOfRun(#runId)")
   public GenerationRun cancel(String runId) {
     GenerationRun run = lockRun(runId);
     if (!CANCELLABLE.contains(run.getStatus())) {
@@ -177,6 +198,12 @@ public class RunService {
 
   /** Starts a new run from a finished one, on the same config version and dry-run setting. */
   @Transactional
+  @Audited(
+      action = "run.rerun",
+      targetType = "run",
+      target = "#result.id",
+      org = "@auditScopes.orgOfRun(#sourceRunId)",
+      metadata = "{'sourceRunId': #sourceRunId}")
   public GenerationRun rerun(String sourceRunId, String userId) {
     GenerationRun source = find(sourceRunId);
     if (!source.getStatus().isTerminal()) {
@@ -215,6 +242,13 @@ public class RunService {
       run.setFinishedAt(now);
       runEvents.runFinished(run);
     }
+    // The comment is not recorded: an audit row never holds a free-text comment.
+    auditRecorder.record(
+        auditScopes.orgOfProject(run.getProjectId()),
+        decision == Decision.APPROVED ? "run.approve" : "run.reject",
+        "run",
+        runId,
+        Map.of());
     return run;
   }
 
