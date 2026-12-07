@@ -12,17 +12,22 @@ import static dev.emitkit.domain.StepName.RUN_GENERATORS;
 import static dev.emitkit.domain.StepName.SYNTAX_CHECK;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import dev.emitkit.ai.AiProperties;
 import dev.emitkit.ai.ChatModelFactory;
 import dev.emitkit.common.error.AppException;
 import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.common.error.TransientException;
+import dev.emitkit.common.flags.FeatureFlag;
 import dev.emitkit.common.id.Ids;
 import dev.emitkit.common.secret.SecretCipher;
 import dev.emitkit.common.secret.SecretContext;
 import dev.emitkit.domain.GenerationRun;
+import dev.emitkit.domain.FeatureFlags;
 import dev.emitkit.domain.GenerationRunRepository;
 import dev.emitkit.domain.Organization;
 import dev.emitkit.domain.OrganizationRepository;
@@ -45,6 +50,7 @@ import dev.emitkit.gen.core.GeneratedFile;
 import dev.emitkit.gen.core.Generator;
 import dev.emitkit.gen.core.GeneratorContext;
 import dev.emitkit.gen.core.GeneratorId;
+import dev.emitkit.gen.core.GeneratorOptions;
 import dev.emitkit.spec.model.ApiModel;
 import dev.emitkit.spec.model.ApiModelJson;
 import dev.emitkit.spec.model.Info;
@@ -556,6 +562,7 @@ class WRK01PipelineRunnerTest {
         new EnumMap<>(GeneratorId.class);
     private final List<GeneratorId> invoked = Collections.synchronizedList(new ArrayList<>());
     private final List<GeneratorContext> contexts = Collections.synchronizedList(new ArrayList<>());
+    private final FeatureFlags flags = mock(FeatureFlags.class);
 
     /** The default Gemini model; null means none is configured. */
     private String defaultModel = "gemini-test";
@@ -587,6 +594,45 @@ class WRK01PipelineRunnerTest {
       assertThat(ctx.outputDir()).isEqualTo(".emitkit/");
       assertThat(ctx.sdkLanguages()).containsExactly("typescript", "python");
       assertThat(ctx.names().npmName()).isEqualTo("petstore-" + n);
+    }
+
+    @Test
+    void generatorOptions_comeFromConfigAndSdkTestsFlag() {
+      when(flags.isEnabled(eq(FeatureFlag.SDK_TESTS), any())).thenReturn(true);
+      configure(List.of(OutputKind.CLI), List.of(), null);
+      ProjectConfig config = configs.findById(reload().getConfigId()).orElseThrow();
+      config.setDocsSiteBasePath("/pets/");
+      config.setGoModulePath("github.com/acme/pets");
+      configs.saveAndFlush(config);
+
+      runner().run(runId);
+
+      GeneratorContext ctx = contexts.getFirst();
+      assertThat(ctx.options()).isEqualTo(new GeneratorOptions("/pets/", true));
+      assertThat(ctx.names().goModulePath()).isEqualTo("github.com/acme/pets");
+    }
+
+    @Test
+    void generateTests_falseWhileSdkTestsFlagOff() {
+      // The mock's default answer is false.
+      configure(List.of(OutputKind.CLI), List.of(), null);
+
+      runner().run(runId);
+
+      assertThat(contexts.getFirst().options().generateTests()).isFalse();
+    }
+
+    @Test
+    void generateTests_falseWhenConfigTurnsItOff() {
+      when(flags.isEnabled(eq(FeatureFlag.SDK_TESTS), any())).thenReturn(true);
+      configure(List.of(OutputKind.CLI), List.of(), null);
+      ProjectConfig config = configs.findById(reload().getConfigId()).orElseThrow();
+      config.setGenerateTests(false);
+      configs.saveAndFlush(config);
+
+      runner().run(runId);
+
+      assertThat(contexts.getFirst().options().generateTests()).isFalse();
     }
 
     @Test
@@ -759,7 +805,8 @@ class WRK01PipelineRunnerTest {
               snapshots,
               new WorkDir(workRoot),
               cipher,
-              new ChatModelFactory(new AiProperties(defaultModel, Duration.ofSeconds(30), 1))));
+              new ChatModelFactory(new AiProperties(defaultModel, Duration.ofSeconds(30), 1)),
+              flags));
       return runnerWith(pipeline);
     }
 

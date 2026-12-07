@@ -1,5 +1,7 @@
 package dev.emitkit.worker.steps;
 
+import dev.emitkit.common.error.AppException;
+import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.gen.cli.CliGenerator;
 import dev.emitkit.gen.core.Generator;
 import dev.emitkit.gen.core.GeneratorId;
@@ -37,5 +39,17 @@ public final class GeneratorRegistry {
 
   public Generator get(GeneratorId id) {
     return byId.get(id);
+  }
+
+  /**
+   * The generator for {@code id}. Fails with {@code GENERATOR_ERROR} when none is registered,
+   * rather than returning null.
+   */
+  public Generator require(GeneratorId id) {
+    Generator generator = byId.get(id);
+    if (generator == null) {
+      throw new AppException(ErrorCode.GENERATOR_ERROR, "no generator registered for " + id);
+    }
+    return generator;
   }
 }

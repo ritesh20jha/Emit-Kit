@@ -16,22 +16,32 @@ final class GeneratorSelection {
       Map.of(
           "typescript", GeneratorId.TS_SDK,
           "python", GeneratorId.PY_SDK,
-          "java", GeneratorId.JAVA_SDK);
+          "java", GeneratorId.JAVA_SDK,
+          "go", GeneratorId.GO_SDK,
+          "csharp", GeneratorId.CSHARP_SDK,
+          "kotlin", GeneratorId.KOTLIN_SDK);
 
   private GeneratorSelection() {}
 
   static List<GeneratorId> select(List<OutputKind> outputs, List<String> sdkLanguages) {
     Set<GeneratorId> selected = EnumSet.noneOf(GeneratorId.class);
     for (OutputKind output : outputs) {
-      switch (output) {
-        case SDK -> {
-          selected.addAll(sdkGenerators(sdkLanguages));
-          selected.add(GeneratorId.WORKFLOWS);
-        }
-        case CLI -> selected.add(GeneratorId.CLI);
-        case MCP -> selected.add(GeneratorId.MCP);
-        case DOCS -> selected.add(GeneratorId.DOCS);
-      }
+      // A switch expression, not a statement: javac rejects it when an OutputKind has no case.
+      selected.addAll(
+          switch (output) {
+            case SDK -> {
+              Set<GeneratorId> sdk = sdkGenerators(sdkLanguages);
+              sdk.add(GeneratorId.WORKFLOWS);
+              yield sdk;
+            }
+            case CLI -> Set.of(GeneratorId.CLI);
+            case MCP -> Set.of(GeneratorId.MCP);
+            case DOCS -> Set.of(GeneratorId.DOCS);
+            case POSTMAN -> Set.of(GeneratorId.POSTMAN);
+            case MOCK -> Set.of(GeneratorId.MOCK);
+            case REACT_QUERY -> Set.of(GeneratorId.REACT_QUERY);
+            case DOCS_SITE -> Set.of(GeneratorId.DOCS_SITE);
+          });
     }
     return List.copyOf(selected);
   }

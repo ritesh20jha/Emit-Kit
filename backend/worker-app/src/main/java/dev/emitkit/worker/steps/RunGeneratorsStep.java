@@ -4,9 +4,11 @@ import dev.emitkit.ai.ChatModelFactory;
 import dev.emitkit.common.error.AppException;
 import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.common.error.TransientException;
+import dev.emitkit.common.flags.FeatureFlag;
 import dev.emitkit.common.id.Ids;
 import dev.emitkit.common.secret.SecretCipher;
 import dev.emitkit.common.secret.SecretContext;
+import dev.emitkit.domain.FeatureFlags;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
@@ -18,6 +20,7 @@ import dev.emitkit.gen.core.GeneratedFile;
 import dev.emitkit.gen.core.Generator;
 import dev.emitkit.gen.core.GeneratorContext;
 import dev.emitkit.gen.core.GeneratorId;
+import dev.emitkit.gen.core.GeneratorOptions;
 import dev.emitkit.gen.core.PackageNames;
 import dev.emitkit.spec.model.ApiModel;
 import dev.emitkit.spec.model.ApiModelJson;
@@ -54,6 +57,7 @@ public final class RunGeneratorsStep implements PipelineStep {
   private final WorkDir workDir;
   private final SecretCipher cipher;
   private final ChatModelFactory chatModels;
+  private final FeatureFlags flags;
 
   @Autowired
   public RunGeneratorsStep(
@@ -61,12 +65,14 @@ public final class RunGeneratorsStep implements PipelineStep {
       SpecSnapshotRepository snapshots,
       WorkDir workDir,
       SecretCipher cipher,
-      ChatModelFactory chatModels) {
+      ChatModelFactory chatModels,
+      FeatureFlags flags) {
     this.registry = registry;
     this.snapshots = snapshots;
     this.workDir = workDir;
     this.cipher = cipher;
     this.chatModels = chatModels;
+    this.flags = flags;
   }
 
   @Override
@@ -85,11 +91,12 @@ public final class RunGeneratorsStep implements PipelineStep {
         selected.contains(GeneratorId.DOCS) ? assistant(config, ctx.log()) : Optional.empty();
     GeneratorContext generatorCtx =
         new GeneratorContext(
-            config.getOutputDir(),
-            run.getSdkVersion(),
-            names(ctx.project(), config),
-            config.getSdkLanguages(),
-            ai);
+                config.getOutputDir(),
+                run.getSdkVersion(),
+                names(ctx.project(), config),
+                config.getSdkLanguages(),
+                ai)
+            .withOptions(options(ctx.project(), config));
     List<GeneratedFile> files = generate(selected, model, generatorCtx, ctx);
     String generationId = Ids.newUlid();
     workDir.write(run.getId(), generationId, files);
@@ -133,7 +140,18 @@ public final class RunGeneratorsStep implements PipelineStep {
         npmName(repo.substring(repo.lastIndexOf('/') + 1)),
         config.getPypiName(),
         config.getMavenGroupId(),
-        config.getMavenArtifactId());
+        config.getMavenArtifactId(),
+        config.getGoModulePath(),
+        config.getNugetPackageId(),
+        config.getKotlinGroupId(),
+        config.getKotlinArtifactId());
+  }
+
+  /** Test generation also needs the SDK_TESTS flag on for the project's org. */
+  private GeneratorOptions options(Project project, ProjectConfig config) {
+    boolean generateTests =
+        config.isGenerateTests() && flags.isEnabled(FeatureFlag.SDK_TESTS, project.getOrgId());
+    return new GeneratorOptions(config.getDocsSiteBasePath(), generateTests);
   }
 
   private static String npmName(String repoName) {
@@ -148,7 +166,7 @@ public final class RunGeneratorsStep implements PipelineStep {
     Map<GeneratorId, Future<List<GeneratedFile>>> futures = new EnumMap<>(GeneratorId.class);
     try {
       for (GeneratorId id : selected) {
-        Generator generator = registry.get(id);
+        Generator generator = registry.require(id);
         futures.put(id, executor.submit(() -> generator.generate(model, generatorCtx)));
       }
       return awaitAll(futures, ctx).values().stream().flatMap(List::stream).toList();
