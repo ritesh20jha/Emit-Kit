@@ -1,0 +1,118 @@
+package dev.emitkit.api.schedules;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import dev.emitkit.common.error.AppException;
+import dev.emitkit.common.error.ErrorCode;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+class CronScheduleTest {
+
+  private static final Instant NOW = Instant.parse("2026-11-29T00:00:00Z");
+
+  @Test
+  void fiveFieldPreset_isNormalizedToSixFields() {
+    assertThat(CronSchedule.normalize("0 * * * *")).isEqualTo("0 0 * * * *");
+  }
+
+  @Test
+  void sixFieldExpression_isKeptAsIs() {
+    assertThat(CronSchedule.normalize("0 0 9 * * 1")).isEqualTo("0 0 9 * * 1");
+  }
+
+  @Test
+  void fieldsAreSplitOnWhitespaceAndTrimmed() {
+    assertThat(CronSchedule.normalize("  0   9 * * 1  ")).isEqualTo("0 0 9 * * 1");
+  }
+
+  @Test
+  void wrongFieldCount_rejected() {
+    assertThatThrownBy(() -> CronSchedule.normalize("* * *"))
+        .isInstanceOf(AppException.class)
+        .extracting(e -> ((AppException) e).code())
+        .isEqualTo(ErrorCode.VALIDATION_FAILED);
+  }
+
+  @Test
+  void stringSpringRejects_rejected() {
+    assertThatThrownBy(() -> CronSchedule.normalize("61 * * * *"))
+        .isInstanceOf(AppException.class)
+        .extracting(e -> ((AppException) e).code())
+        .isEqualTo(ErrorCode.VALIDATION_FAILED);
+  }
+
+  @Test
+  void everyFiveMinutes_belowMinimumInterval_rejected() {
+    String cron6 = CronSchedule.normalize("*/5 * * * *");
+    assertThatThrownBy(() -> CronSchedule.checkMinimumInterval(cron6, ZoneId.of("UTC"), NOW))
+        .isInstanceOf(AppException.class)
+        .hasMessage("a schedule runs at most once an hour")
+        .extracting(e -> ((AppException) e).code())
+        .isEqualTo(ErrorCode.VALIDATION_FAILED);
+  }
+
+  @Test
+  void hourly_isAccepted() {
+    String cron6 = CronSchedule.normalize("0 * * * *");
+    CronSchedule.checkMinimumInterval(cron6, ZoneId.of("UTC"), NOW);
+  }
+
+  @Test
+  void unknownZone_rejected() {
+    assertThatThrownBy(() -> CronSchedule.zone("Mars/Olympus"))
+        .isInstanceOf(AppException.class)
+        .extracting(e -> ((AppException) e).code())
+        .isEqualTo(ErrorCode.VALIDATION_FAILED);
+  }
+
+  @Test
+  void knownZone_isResolved() {
+    assertThat(CronSchedule.zone("Europe/Berlin")).isEqualTo(ZoneId.of("Europe/Berlin"));
+  }
+
+  @Test
+  void hourly_acrossDstChangeInEuropeBerlin_isAccepted() {
+    String cron6 = CronSchedule.normalize("0 * * * *");
+    CronSchedule.checkMinimumInterval(
+        cron6, ZoneId.of("Europe/Berlin"), Instant.parse("2026-10-24T22:00:00Z"));
+  }
+
+  @Test
+  void neverFiringExpression_rejected() {
+    assertThatThrownBy(() -> CronSchedule.nextFires("0 0 0 30 2 *", ZoneId.of("UTC"), NOW, 5))
+        .isInstanceOf(AppException.class)
+        .hasMessage("the schedule never fires")
+        .extracting(e -> ((AppException) e).code())
+        .isEqualTo(ErrorCode.VALIDATION_FAILED);
+  }
+
+  @Test
+  void dailyAtNineBerlin_firesAt0800Utc_inWinter() {
+    List<Instant> fires = CronSchedule.nextFires("0 0 9 * * *", ZoneId.of("Europe/Berlin"), NOW, 1);
+    assertThat(fires).containsExactly(Instant.parse("2026-11-29T08:00:00Z"));
+  }
+
+  @Test
+  void nextFires_dailyAtNine_fiveDatesFromAfter() {
+    List<Instant> fires = CronSchedule.nextFires("0 0 9 * * *", ZoneId.of("UTC"), NOW, 5);
+    assertThat(fires)
+        .containsExactly(
+            Instant.parse("2026-11-29T09:00:00Z"),
+            Instant.parse("2026-11-30T09:00:00Z"),
+            Instant.parse("2026-12-01T09:00:00Z"),
+            Instant.parse("2026-12-02T09:00:00Z"),
+            Instant.parse("2026-12-03T09:00:00Z"));
+  }
+
+  @Test
+  void nextFires_isStrictlyAfter_whenAfterIsOnAFireTime() {
+    List<Instant> fires =
+        CronSchedule.nextFires(
+            "0 0 9 * * *", ZoneId.of("UTC"), Instant.parse("2026-11-29T09:00:00Z"), 1);
+    assertThat(fires).containsExactly(Instant.parse("2026-11-30T09:00:00Z"));
+  }
+}
