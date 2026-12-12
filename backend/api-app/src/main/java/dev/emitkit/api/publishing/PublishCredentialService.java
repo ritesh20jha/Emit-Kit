@@ -63,8 +63,8 @@ public class PublishCredentialService {
   }
 
   /** The org's credentials, by name. */
-  public PublishCredentialResponse.CredentialList list(String orgId) {
-    return new PublishCredentialResponse.CredentialList(
+  public PublishCredentialList list(String orgId) {
+    return new PublishCredentialList(
         credentials.findByOrgIdOrderByNameAsc(orgId).stream()
             .map(PublishCredentialService::toResponse)
             .toList());
@@ -86,7 +86,7 @@ public class PublishCredentialService {
           "{'operation': 'create', 'registry': #result.credential().registry().name(),"
               + " 'changedFields': #result.changedFields()}")
   public CredentialChange create(
-      String orgId, PublishCredentialRequest.Create request, String userId) {
+      String orgId, CreatePublishCredentialRequest request, String userId) {
     if (request.registry() == null) {
       throw invalid("registry is required");
     }
@@ -124,8 +124,7 @@ public class PublishCredentialService {
       metadata =
           "{'operation': 'update', 'registry': #result.credential().registry().name(),"
               + " 'changedFields': #result.changedFields()}")
-  public CredentialChange update(
-      String orgId, String cid, PublishCredentialRequest.Update request) {
+  public CredentialChange update(String orgId, String cid, UpdatePublishCredentialRequest request) {
     PublishCredential credential = find(orgId, cid);
     if (request.registry() != null) {
       throw invalid("registry cannot be changed");

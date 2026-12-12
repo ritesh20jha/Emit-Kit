@@ -4,7 +4,6 @@ import dev.emitkit.domain.PublishRegistry;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.media.Schema.RequiredMode;
 import java.time.Instant;
-import java.util.List;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
 
@@ -34,9 +33,4 @@ public record PublishCredentialResponse(
     @Schema(
             requiredMode = RequiredMode.REQUIRED,
             types = {"string", "null"})
-        @Nullable Instant rotatedAt) {
-
-  /** The body of a list: {@code {"credentials": [...]}}. */
-  public record CredentialList(
-      @Schema(requiredMode = RequiredMode.REQUIRED) List<PublishCredentialResponse> credentials) {}
-}
+        @Nullable Instant rotatedAt) {}

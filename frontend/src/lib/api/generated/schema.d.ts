@@ -183,10 +183,10 @@ export interface paths {
             cookie?: never;
         };
         /** List the registry credentials of an organization */
-        get: operations["list"];
+        get: operations["listPublishCredentials"];
         put?: never;
         /** Create a registry credential; its secret is stored encrypted */
-        post: operations["create"];
+        post: operations["createPublishCredential"];
         delete?: never;
         options?: never;
         head?: never;
@@ -202,10 +202,10 @@ export interface paths {
         };
         get?: never;
         /** Update a registry credential; a secret in the body rotates it */
-        put: operations["update"];
+        put: operations["updatePublishCredential"];
         post?: never;
         /** Delete a registry credential that no publish target uses */
-        delete: operations["delete"];
+        delete: operations["deletePublishCredential"];
         options?: never;
         head?: never;
         patch?: never;
@@ -735,12 +735,6 @@ export interface components {
             version: number;
             versionStrategy: components["schemas"]["VersionStrategy"];
         };
-        Create: {
-            metadata?: Record<string, never> | null;
-            name: string;
-            registry: components["schemas"]["PublishRegistry"];
-            secret: Record<string, never>;
-        };
         CreateProjectRequest: {
             defaultBranch: string;
             mode: components["schemas"]["Mode"];
@@ -750,6 +744,12 @@ export interface components {
             specPath: string;
             visibility?: components["schemas"]["Visibility"] | null;
         };
+        CreatePublishCredentialRequest: {
+            metadata?: Record<string, never> | null;
+            name: string;
+            registry: components["schemas"]["PublishRegistry"];
+            secret: Record<string, never>;
+        };
         CreateSpecSourceRequest: {
             kind: components["schemas"]["SpecSourceKind"];
             name: string;
@@ -758,9 +758,6 @@ export interface components {
             specPath?: string | null;
             url?: string | null;
             urlAuthHeader?: string | null;
-        };
-        CredentialList: {
-            credentials: components["schemas"]["PublishCredentialResponse"][];
         };
         /** @enum {string} */
         Decision: "APPROVED" | "REJECTED";
@@ -911,6 +908,9 @@ export interface components {
             lastRunAt: string | null;
             lastRunStatus: components["schemas"]["RunStatus"] | null;
             repoFullName: string;
+        };
+        PublishCredentialList: {
+            credentials: components["schemas"]["PublishCredentialResponse"][];
         };
         PublishCredentialResponse: {
             /** Format: date-time */
@@ -1101,7 +1101,7 @@ export interface components {
             dryRun: boolean;
             specSourceId?: string | null;
         };
-        Update: {
+        UpdatePublishCredentialRequest: {
             metadata?: Record<string, never> | null;
             name?: string | null;
             secret?: Record<string, never> | null;
@@ -1416,7 +1416,7 @@ export interface operations {
             };
         };
     };
-    list: {
+    listPublishCredentials: {
         parameters: {
             query?: never;
             header?: never;
@@ -1433,12 +1433,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CredentialList"];
+                    "application/json": components["schemas"]["PublishCredentialList"];
                 };
             };
         };
     };
-    create: {
+    createPublishCredential: {
         parameters: {
             query?: never;
             header?: never;
@@ -1449,7 +1449,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Create"];
+                "application/json": components["schemas"]["CreatePublishCredentialRequest"];
             };
         };
         responses: {
@@ -1464,7 +1464,7 @@ export interface operations {
             };
         };
     };
-    update: {
+    updatePublishCredential: {
         parameters: {
             query?: never;
             header?: never;
@@ -1476,7 +1476,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Update"];
+                "application/json": components["schemas"]["UpdatePublishCredentialRequest"];
             };
         };
         responses: {
@@ -1491,7 +1491,7 @@ export interface operations {
             };
         };
     };
-    delete: {
+    deletePublishCredential: {
         parameters: {
             query?: never;
             header?: never;

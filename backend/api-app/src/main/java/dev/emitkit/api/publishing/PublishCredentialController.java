@@ -40,7 +40,7 @@ public class PublishCredentialController {
 
   @GetMapping
   @Operation(summary = "List the registry credentials of an organization")
-  public PublishCredentialResponse.CredentialList list(@PathVariable("orgId") String orgId) {
+  public PublishCredentialList listPublishCredentials(@PathVariable("orgId") String orgId) {
     orgAccess.require(orgId, Permission.PUBLISH_MANAGE);
     return credentials.list(orgId);
   }
@@ -48,9 +48,9 @@ public class PublishCredentialController {
   @PostMapping
   @ResponseStatus(HttpStatus.CREATED)
   @Operation(summary = "Create a registry credential; its secret is stored encrypted")
-  public PublishCredentialResponse create(
+  public PublishCredentialResponse createPublishCredential(
       @PathVariable("orgId") String orgId,
-      @RequestBody PublishCredentialRequest.Create request,
+      @RequestBody CreatePublishCredentialRequest request,
       @CurrentUser EmitKitUser user) {
     orgAccess.require(orgId, Permission.PUBLISH_MANAGE);
     return credentials.create(orgId, request, user.userId()).credential();
@@ -58,10 +58,10 @@ public class PublishCredentialController {
 
   @PutMapping("/{cid}")
   @Operation(summary = "Update a registry credential; a secret in the body rotates it")
-  public PublishCredentialResponse update(
+  public PublishCredentialResponse updatePublishCredential(
       @PathVariable("orgId") String orgId,
       @PathVariable("cid") String cid,
-      @RequestBody PublishCredentialRequest.Update request) {
+      @RequestBody UpdatePublishCredentialRequest request) {
     orgAccess.require(orgId, Permission.PUBLISH_MANAGE);
     return credentials.update(orgId, cid, request).credential();
   }
@@ -69,7 +69,8 @@ public class PublishCredentialController {
   @DeleteMapping("/{cid}")
   @ResponseStatus(HttpStatus.NO_CONTENT)
   @Operation(summary = "Delete a registry credential that no publish target uses")
-  public void delete(@PathVariable("orgId") String orgId, @PathVariable("cid") String cid) {
+  public void deletePublishCredential(
+      @PathVariable("orgId") String orgId, @PathVariable("cid") String cid) {
     orgAccess.require(orgId, Permission.PUBLISH_MANAGE);
     credentials.delete(orgId, cid);
   }

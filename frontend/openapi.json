@@ -440,31 +440,6 @@
         ],
         "type": "object"
       },
-      "Create": {
-        "properties": {
-          "metadata": {
-            "type": [
-              "object",
-              "null"
-            ]
-          },
-          "name": {
-            "type": "string"
-          },
-          "registry": {
-            "$ref": "#/components/schemas/PublishRegistry"
-          },
-          "secret": {
-            "type": "object"
-          }
-        },
-        "required": [
-          "name",
-          "registry",
-          "secret"
-        ],
-        "type": "object"
-      },
       "CreateProjectRequest": {
         "properties": {
           "defaultBranch": {
@@ -512,6 +487,31 @@
         ],
         "type": "object"
       },
+      "CreatePublishCredentialRequest": {
+        "properties": {
+          "metadata": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "registry": {
+            "$ref": "#/components/schemas/PublishRegistry"
+          },
+          "secret": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "registry",
+          "secret"
+        ],
+        "type": "object"
+      },
       "CreateSpecSourceRequest": {
         "properties": {
           "kind": {
@@ -554,20 +554,6 @@
           "kind",
           "name",
           "slug"
-        ],
-        "type": "object"
-      },
-      "CredentialList": {
-        "properties": {
-          "credentials": {
-            "items": {
-              "$ref": "#/components/schemas/PublishCredentialResponse"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "credentials"
         ],
         "type": "object"
       },
@@ -1200,6 +1186,20 @@
           "lastRunAt",
           "lastRunStatus",
           "repoFullName"
+        ],
+        "type": "object"
+      },
+      "PublishCredentialList": {
+        "properties": {
+          "credentials": {
+            "items": {
+              "$ref": "#/components/schemas/PublishCredentialResponse"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "credentials"
         ],
         "type": "object"
       },
@@ -2019,7 +2019,7 @@
         ],
         "type": "object"
       },
-      "Update": {
+      "UpdatePublishCredentialRequest": {
         "properties": {
           "metadata": {
             "type": [
@@ -2637,7 +2637,7 @@
     },
     "/orgs/{orgId}/publish-credentials": {
       "get": {
-        "operationId": "list",
+        "operationId": "listPublishCredentials",
         "parameters": [
           {
             "in": "path",
@@ -2653,7 +2653,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CredentialList"
+                  "$ref": "#/components/schemas/PublishCredentialList"
                 }
               }
             },
@@ -2666,7 +2666,7 @@
         ]
       },
       "post": {
-        "operationId": "create",
+        "operationId": "createPublishCredential",
         "parameters": [
           {
             "in": "path",
@@ -2681,7 +2681,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Create"
+                "$ref": "#/components/schemas/CreatePublishCredentialRequest"
               }
             }
           },
@@ -2707,7 +2707,7 @@
     },
     "/orgs/{orgId}/publish-credentials/{cid}": {
       "delete": {
-        "operationId": "delete",
+        "operationId": "deletePublishCredential",
         "parameters": [
           {
             "in": "path",
@@ -2737,7 +2737,7 @@
         ]
       },
       "put": {
-        "operationId": "update",
+        "operationId": "updatePublishCredential",
         "parameters": [
           {
             "in": "path",
@@ -2760,7 +2760,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Update"
+                "$ref": "#/components/schemas/UpdatePublishCredentialRequest"
               }
             }
           },
