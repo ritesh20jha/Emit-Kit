@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.emitkit.common.id.Ids;
+import jakarta.persistence.EntityManager;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
@@ -22,6 +23,7 @@ class TOK01ApiTokenSchemaIT extends PostgresIT {
   @Autowired private OrganizationRepository orgs;
   @Autowired private ApiTokenRepository tokens;
   @Autowired private JdbcTemplate jdbc;
+  @Autowired private EntityManager entityManager;
 
   private User user;
   private Organization org;
@@ -78,7 +80,9 @@ class TOK01ApiTokenSchemaIT extends PostgresIT {
                 CREATED,
                 null));
 
-    tokens.flush();
+    // Clear the persistence context so findById reads the row back from the database.
+    entityManager.flush();
+    entityManager.clear();
     assertThat(tokens.findById(saved.getId()))
         .hasValueSatisfying(
             found -> assertThat(found.getScopes()).containsExactly("runs:trigger", "specs:read"));
@@ -103,7 +107,9 @@ class TOK01ApiTokenSchemaIT extends PostgresIT {
 
     saved.revoke(first);
     saved.revoke(Instant.parse("2026-12-12T10:00:00Z"));
-    tokens.flush();
+    // Clear the persistence context so findById reads the row back from the database.
+    entityManager.flush();
+    entityManager.clear();
 
     assertThat(tokens.findById(saved.getId()))
         .hasValueSatisfying(found -> assertThat(found.getRevokedAt()).isEqualTo(first));
