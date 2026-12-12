@@ -48,16 +48,8 @@ class RunAggregator {
     Map<String, Object> params = new HashMap<>();
     params.put("from", Timestamp.from(from));
     params.put("to", Timestamp.from(to));
-    String scope = "";
-    if (projectId != null) {
-      scope = " and r.project_id = :projectId";
-      params.put("projectId", projectId);
-    } else if (orgId != null) {
-      scope = " and r.project_id in (select p.id from projects p where p.org_id = :orgId)";
-      params.put("orgId", orgId);
-    }
+    String window = RUN_WINDOW + scope(orgId, projectId, params);
     String key = byProject ? "r.project_id" : "cast(null as varchar)";
-    String window = RUN_WINDOW + scope;
 
     Map<Key, Map<String, Integer>> statusCounts = new LinkedHashMap<>();
     for (Counted c :
@@ -173,6 +165,40 @@ class RunAggregator {
               r == null ? 0 : r.released());
         })
         .toList();
+  }
+
+  /**
+   * The most frequent failure codes of the FAILED non-dry runs created in {@code [from, to)}, most
+   * frequent first, ties broken by code. Scoped like {@link #aggregate}.
+   */
+  List<TopFailureCode> topFailureCodes(
+      @Nullable String orgId, @Nullable String projectId, Instant from, Instant to, int limit) {
+    Map<String, Object> params = new HashMap<>();
+    params.put("from", Timestamp.from(from));
+    params.put("to", Timestamp.from(to));
+    params.put("limit", limit);
+    String window = RUN_WINDOW + scope(orgId, projectId, params);
+    return query(
+        "select r.failure_code as code, count(*) as n from generation_runs r where"
+            + window
+            + " and r.status = 'FAILED' and r.failure_code is not null"
+            + " group by r.failure_code order by n desc, r.failure_code limit :limit",
+        params,
+        (rs, row) -> new TopFailureCode(rs.getString("code"), rs.getInt("n")));
+  }
+
+  /** The SQL that scopes runs to a project, else to an org, else to every project. */
+  private static String scope(
+      @Nullable String orgId, @Nullable String projectId, Map<String, Object> params) {
+    if (projectId != null) {
+      params.put("projectId", projectId);
+      return " and r.project_id = :projectId";
+    }
+    if (orgId != null) {
+      params.put("orgId", orgId);
+      return " and r.project_id in (select p.id from projects p where p.org_id = :orgId)";
+    }
+    return "";
   }
 
   private <T> List<T> query(String sql, Map<String, Object> params, RowMapper<T> mapper) {

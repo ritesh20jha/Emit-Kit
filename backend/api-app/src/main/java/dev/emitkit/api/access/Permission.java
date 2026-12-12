@@ -15,5 +15,6 @@ public enum Permission {
   RUN_RERUN,
   RUN_APPROVE,
   MEMBER_ROLE_EDIT,
-  AUDIT_VIEW
+  AUDIT_VIEW,
+  ANALYTICS_VIEW
 }

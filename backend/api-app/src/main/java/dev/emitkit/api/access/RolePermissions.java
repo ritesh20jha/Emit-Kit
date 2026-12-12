@@ -1,5 +1,6 @@
 package dev.emitkit.api.access;
 
+import static dev.emitkit.api.access.Permission.ANALYTICS_VIEW;
 import static dev.emitkit.api.access.Permission.ORG_VIEW;
 import static dev.emitkit.api.access.Permission.PROJECT_CREATE;
 import static dev.emitkit.api.access.Permission.PROJECT_VIEW;
@@ -33,8 +34,9 @@ public final class RolePermissions {
             SPEC_EDIT,
             RUN_TRIGGER,
             RUN_CANCEL,
-            RUN_RERUN));
-    TABLE.put(Role.VIEWER, Set.of(ORG_VIEW, PROJECT_VIEW, RUN_VIEW, SPEC_VIEW));
+            RUN_RERUN,
+            ANALYTICS_VIEW));
+    TABLE.put(Role.VIEWER, Set.of(ORG_VIEW, PROJECT_VIEW, RUN_VIEW, SPEC_VIEW, ANALYTICS_VIEW));
   }
 
   private RolePermissions() {}

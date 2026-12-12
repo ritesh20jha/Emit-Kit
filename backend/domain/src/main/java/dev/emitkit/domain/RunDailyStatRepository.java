@@ -11,4 +11,7 @@ public interface RunDailyStatRepository extends JpaRepository<RunDailyStat, RunD
   /** The rows of the given projects whose day falls in {@code [from, to]}, both inclusive. */
   List<RunDailyStat> findByKeyProjectIdInAndKeyDayBetween(
       Collection<String> projectIds, LocalDate from, LocalDate to);
+
+  /** The rows of every project of the org whose day falls in {@code [from, to]}, both inclusive. */
+  List<RunDailyStat> findByOrgIdAndKeyDayBetween(String orgId, LocalDate from, LocalDate to);
 }
