@@ -6,7 +6,6 @@ import dev.emitkit.common.id.Ids;
 import dev.emitkit.domain.Notification;
 import dev.emitkit.domain.NotificationEvent;
 import dev.emitkit.domain.NotificationRepository;
-import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Collection;
@@ -31,6 +30,15 @@ public class NotificationFeedService {
   public static final int MAX_LIMIT = 50;
 
   private static final Pattern ID = Pattern.compile("[0-9A-Za-z]{26}");
+
+  /** Plain digits only: a sign would parse as a negative epoch and is not a cursor we write. */
+  private static final Pattern MILLIS = Pattern.compile("[0-9]{1,15}");
+
+  /**
+   * The end of year 9999, the last instant a cursor may name. Stays inside Postgres timestamptz.
+   */
+  private static final long MAX_CURSOR_MILLIS =
+      Instant.parse("9999-12-31T23:59:59.999Z").toEpochMilli();
 
   private final NotificationRepository notifications;
 
@@ -154,14 +162,14 @@ public class NotificationFeedService {
     }
     String millis = cursor.substring(0, separator);
     String id = cursor.substring(separator + 1);
-    if (!ID.matcher(id).matches()) {
+    if (!MILLIS.matcher(millis).matches() || !ID.matcher(id).matches()) {
       throw invalidCursor();
     }
-    try {
-      return new Cursor(Instant.ofEpochMilli(Long.parseLong(millis)), id);
-    } catch (NumberFormatException | DateTimeException e) {
+    long epochMillis = Long.parseLong(millis);
+    if (epochMillis > MAX_CURSOR_MILLIS) {
       throw invalidCursor();
     }
+    return new Cursor(Instant.ofEpochMilli(epochMillis), id);
   }
 
   private static AppException invalidCursor() {

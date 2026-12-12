@@ -146,6 +146,55 @@ class NTF06StoreIT {
   }
 
   @Test
+  void page_cursorOutOfRange_throwsValidationFailed() {
+    String id = Ids.newUlid();
+    // Long.MAX_VALUE millis, and the first millisecond past year 9999.
+    for (String cursor : List.of("9223372036854775807_" + id, "253402300800000_" + id)) {
+      assertThatThrownBy(() -> feed.page(userA.getId(), cursor, 20))
+          .isInstanceOfSatisfying(
+              AppException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.VALIDATION_FAILED));
+    }
+  }
+
+  @Test
+  void page_signedCursor_throwsValidationFailed() {
+    assertThatThrownBy(() -> feed.page(userA.getId(), "-5_" + Ids.newUlid(), 20))
+        .isInstanceOfSatisfying(
+            AppException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.VALIDATION_FAILED));
+  }
+
+  @Test
+  void page_neverReturnsAnotherUsersRows() {
+    Instant now = Instant.now();
+    String mine = insertRow(userA, orgA, now);
+    String theirs = insertRow(userB, orgB, now);
+
+    List<String> aIds =
+        feed.page(userA.getId(), null, 20).items().stream().map(Notification::getId).toList();
+    List<String> bIds =
+        feed.page(userB.getId(), null, 20).items().stream().map(Notification::getId).toList();
+
+    assertThat(aIds).containsExactly(mine);
+    assertThat(bIds).containsExactly(theirs);
+  }
+
+  @Test
+  void page_exactly40RowsAtLimit20_secondPageHasNullCursor() {
+    Instant base = Instant.now().minus(Duration.ofDays(1)).truncatedTo(ChronoUnit.MILLIS);
+    for (int i = 0; i < 40; i++) {
+      insertRow(userA, orgA, base.plusSeconds(i));
+    }
+
+    NotificationFeedService.Page first = feed.page(userA.getId(), null, 20);
+    NotificationFeedService.Page second = feed.page(userA.getId(), first.nextCursor(), 20);
+
+    assertThat(first.items()).hasSize(20);
+    assertThat(first.nextCursor()).isNotNull();
+    assertThat(second.items()).hasSize(20);
+    assertThat(second.nextCursor()).isNull();
+  }
+
+  @Test
   void markRead_ids_onlyCallersRows_othersUnchanged() {
     Instant now = Instant.now();
     String mineRead = insertRow(userA, orgA, now);
