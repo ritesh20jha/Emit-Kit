@@ -22,6 +22,7 @@ import dev.emitkit.api.projects.ProjectService;
 import dev.emitkit.api.projects.SpecService;
 import dev.emitkit.api.projects.SpecSourceResolver;
 import dev.emitkit.api.projects.SpecSourceService;
+import dev.emitkit.api.publishing.PublishCredentialService;
 import dev.emitkit.api.runs.LogStreamService;
 import dev.emitkit.api.runs.RunFilesService;
 import dev.emitkit.api.runs.RunService;
@@ -94,6 +95,7 @@ class CON01ContractTest {
   @MockitoBean private ProjectService projectService;
   @MockitoBean private SpecSourceService specSourceService;
   @MockitoBean private ScheduleService scheduleService;
+  @MockitoBean private PublishCredentialService publishCredentialService;
   @MockitoBean private HealthService healthService;
   @MockitoBean private SpecService specService;
   @MockitoBean private VcsProvider vcsProvider;

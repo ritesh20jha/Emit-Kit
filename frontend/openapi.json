@@ -592,6 +592,31 @@
         ],
         "type": "object"
       },
+      "CreatePublishCredentialRequest": {
+        "properties": {
+          "metadata": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "registry": {
+            "$ref": "#/components/schemas/PublishRegistry"
+          },
+          "secret": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "registry",
+          "secret"
+        ],
+        "type": "object"
+      },
       "CreateSpecSourceRequest": {
         "properties": {
           "kind": {
@@ -1297,6 +1322,68 @@
           "repoFullName"
         ],
         "type": "object"
+      },
+      "PublishCredentialList": {
+        "properties": {
+          "credentials": {
+            "items": {
+              "$ref": "#/components/schemas/PublishCredentialResponse"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "credentials"
+        ],
+        "type": "object"
+      },
+      "PublishCredentialResponse": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "name": {
+            "type": "string"
+          },
+          "registry": {
+            "$ref": "#/components/schemas/PublishRegistry"
+          },
+          "rotatedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secretSet": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "createdAt",
+          "id",
+          "metadata",
+          "name",
+          "registry",
+          "rotatedAt",
+          "secretSet"
+        ],
+        "type": "object"
+      },
+      "PublishRegistry": {
+        "enum": [
+          "NPM",
+          "PYPI",
+          "MAVEN_CENTRAL"
+        ],
+        "type": "string"
       },
       "QueueView": {
         "properties": {
@@ -2164,6 +2251,29 @@
         ],
         "type": "object"
       },
+      "UpdatePublishCredentialRequest": {
+        "properties": {
+          "metadata": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "secret": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "UpdateRoleRequest": {
         "properties": {
           "role": {
@@ -2879,6 +2989,155 @@
         "summary": "Create a project for an existing or a new repository",
         "tags": [
           "Projects"
+        ]
+      }
+    },
+    "/orgs/{orgId}/publish-credentials": {
+      "get": {
+        "operationId": "listPublishCredentials",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishCredentialList"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "List the registry credentials of an organization",
+        "tags": [
+          "Publishing"
+        ]
+      },
+      "post": {
+        "operationId": "createPublishCredential",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePublishCredentialRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishCredentialResponse"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "Create a registry credential; its secret is stored encrypted",
+        "tags": [
+          "Publishing"
+        ]
+      }
+    },
+    "/orgs/{orgId}/publish-credentials/{cid}": {
+      "delete": {
+        "operationId": "deletePublishCredential",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "cid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "summary": "Delete a registry credential that no publish target uses",
+        "tags": [
+          "Publishing"
+        ]
+      },
+      "put": {
+        "operationId": "updatePublishCredential",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "cid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePublishCredentialRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishCredentialResponse"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Update a registry credential; a secret in the body rotates it",
+        "tags": [
+          "Publishing"
         ]
       }
     },
@@ -4180,6 +4439,10 @@
     {
       "description": "The API spec of a project, its snapshots and diffs.",
       "name": "Project spec"
+    },
+    {
+      "description": "Registry credentials used to publish generated SDKs.",
+      "name": "Publishing"
     },
     {
       "description": "The organization's audit log. Admins only.",

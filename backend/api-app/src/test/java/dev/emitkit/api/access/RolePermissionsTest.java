@@ -28,7 +28,10 @@ class RolePermissionsTest {
     "VIEWER, RUN_TRIGGER, false",
     "ADMIN, AUDIT_VIEW, true",
     "EDITOR, AUDIT_VIEW, false",
-    "VIEWER, AUDIT_VIEW, false"
+    "VIEWER, AUDIT_VIEW, false",
+    "ADMIN, PUBLISH_MANAGE, true",
+    "EDITOR, PUBLISH_MANAGE, false",
+    "VIEWER, PUBLISH_MANAGE, false"
   })
   void matchesSpecTable(Role role, Permission p, boolean allowed) {
     assertThat(RolePermissions.of(role).contains(p)).isEqualTo(allowed);

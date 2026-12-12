@@ -182,7 +182,11 @@ class OPS03JobsIT {
     assertThat(response.statusCode()).isEqualTo(200);
     assertThat(JsonPath.<Map<String, Integer>>read(response.body(), "$"))
         .containsExactlyInAnyOrderEntriesOf(
-            Map.of("access_token_enc", 0, "webhook_secret_enc", 0, "ai_api_key_enc", 0));
+            Map.of(
+                "access_token_enc", 0,
+                "webhook_secret_enc", 0,
+                "ai_api_key_enc", 0,
+                "secret_enc", 0));
   }
 
   @Test
