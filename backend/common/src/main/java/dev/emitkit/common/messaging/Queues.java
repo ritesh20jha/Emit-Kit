@@ -27,6 +27,21 @@ public final class Queues {
   /** Fanout exchange that delivers control commands to every worker. */
   public static final String CONTROL_EXCHANGE = "emitkit.control";
 
+  /** Direct exchange that carries publish jobs. */
+  public static final String PUBLISH_EXCHANGE = "emitkit.publish";
+
+  /** Queue consumed by the publish workers. */
+  public static final String PUBLISH_QUEUE = "publish.jobs";
+
+  /** Routing key that binds {@link #PUBLISH_QUEUE} to {@link #PUBLISH_EXCHANGE}. */
+  public static final String PUBLISH_ROUTING_KEY = "publish";
+
+  /** Delay queue that parks a publish job between attempts. */
+  public static final String PUBLISH_RETRY_QUEUE = "publish.retry";
+
+  /** Dead-letter queue for publish jobs that exhaust their attempts. */
+  public static final String PUBLISH_DLQ = "publish.dlq";
+
   /** Number of attempts a job gets before it is dead-lettered. */
   public static final int MAX_ATTEMPTS = 3;
 

@@ -8,6 +8,15 @@ import org.junit.jupiter.api.Test;
 class QueuesTest {
 
   @Test
+  void publishQueueNames() {
+    assertThat(Queues.PUBLISH_EXCHANGE).isEqualTo("emitkit.publish");
+    assertThat(Queues.PUBLISH_QUEUE).isEqualTo("publish.jobs");
+    assertThat(Queues.PUBLISH_ROUTING_KEY).isEqualTo("publish");
+    assertThat(Queues.PUBLISH_RETRY_QUEUE).isEqualTo("publish.retry");
+    assertThat(Queues.PUBLISH_DLQ).isEqualTo("publish.dlq");
+  }
+
+  @Test
   void retryQueueForMapsEachRetryAttemptToItsDelayQueue() {
     assertThat(Queues.retryQueueFor(1)).isEqualTo("generation.retry.10s");
     assertThat(Queues.retryQueueFor(2)).isEqualTo("generation.retry.60s");

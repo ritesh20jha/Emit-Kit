@@ -16,5 +16,6 @@ public enum Permission {
   RUN_APPROVE,
   MEMBER_ROLE_EDIT,
   AUDIT_VIEW,
+  PUBLISH_MANAGE,
   ANALYTICS_VIEW
 }
