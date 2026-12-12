@@ -160,6 +160,7 @@ class OpenApiSnapshotTest {
             "/orgs/{orgId}/audit",
             "/orgs/{orgId}/publish-credentials",
             "/orgs/{orgId}/publish-credentials/{cid}",
+            "/orgs/{orgId}/analytics",
             "/projects/{id}",
             "/projects/{id}/webhook",
             "/projects/{id}/config",
@@ -183,7 +184,8 @@ class OpenApiSnapshotTest {
             "/runs/{runId}/files/{path}",
             "/runs/{runId}/artifact",
             "/runs/{runId}/lint",
-            "/projects/{id}/versions");
+            "/projects/{id}/versions",
+            "/admin/health");
   }
 
   /** Status codes the contract promises beyond the 200 default. */

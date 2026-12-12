@@ -9,6 +9,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import dev.emitkit.api.access.OrgAccessService;
 import dev.emitkit.api.access.ProjectAccess;
+import dev.emitkit.api.admin.health.HealthService;
+import dev.emitkit.api.analytics.AnalyticsService;
 import dev.emitkit.api.audit.AuditQueryService;
 import dev.emitkit.api.auth.GitHubUserService;
 import dev.emitkit.api.auth.LoginSuccessHandler;
@@ -89,6 +91,7 @@ class CON03ContractTest {
   @MockitoBean private SpecSourceService specSourceService;
   @MockitoBean private ScheduleService scheduleService;
   @MockitoBean private PublishCredentialService publishCredentialService;
+  @MockitoBean private HealthService healthService;
   @MockitoBean private SpecService specService;
   @MockitoBean private VcsProvider vcsProvider;
   @MockitoBean private LintRateLimiter lintRateLimiter;
@@ -105,6 +108,7 @@ class CON03ContractTest {
   @MockitoBean private DeliveryDeduper deliveryDeduper;
   @MockitoBean private WebhookDispatcher webhookDispatcher;
   @MockitoBean private AuditQueryService auditQueryService;
+  @MockitoBean private AnalyticsService analyticsService;
 
   @Test
   @WithMockUser

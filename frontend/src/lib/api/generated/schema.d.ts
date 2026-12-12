@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/admin/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** RabbitMQ queue depths, live workers, sandbox slots and the most constrained GitHub quotas */
+        get: operations["health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/lint": {
         parameters: {
             query?: never;
@@ -98,6 +115,23 @@ export interface paths {
         };
         /** Get one organization */
         get: operations["getOrg"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{orgId}/analytics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Daily run figures for an organization, or for one of its projects, over a UTC date range */
+        get: operations["getAnalytics"];
         put?: never;
         post?: never;
         delete?: never;
@@ -651,6 +685,37 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AnalyticsDay: {
+            /** Format: int32 */
+            breakingCount: number;
+            /** Format: date */
+            day: string;
+            /** Format: int64 */
+            p50Ms: number | null;
+            /** Format: int64 */
+            p95Ms: number | null;
+            /** Format: int32 */
+            runs: number;
+            statusCounts: {
+                [key: string]: number;
+            };
+            stepP95Ms: {
+                [key: string]: number;
+            };
+            /** Format: double */
+            successRate: number | null;
+            /** Format: int32 */
+            versionsReleased: number;
+        };
+        AnalyticsResponse: {
+            days: components["schemas"]["AnalyticsDay"][];
+            /** Format: date */
+            from: string;
+            projectId: string | null;
+            /** Format: date */
+            to: string;
+            topFailureCodes: components["schemas"]["TopFailureCode"][];
+        };
         ApprovalRequest: {
             comment?: string | null;
             decision: components["schemas"]["Decision"];
@@ -770,6 +835,12 @@ export interface components {
             path: string;
             status: components["schemas"]["FileStatus"];
             unifiedDiff: string | null;
+        };
+        HealthResponse: {
+            github: components["schemas"]["QuotaView"][];
+            rabbitmq: components["schemas"]["RabbitmqView"];
+            sandbox: components["schemas"]["SandboxTotals"];
+            workers: components["schemas"]["WorkerView"][];
         };
         LastFetch: {
             /** Format: date-time */
@@ -925,6 +996,13 @@ export interface components {
         };
         /** @enum {string} */
         PublishRegistry: "NPM" | "PYPI" | "MAVEN_CENTRAL";
+        QueueView: {
+            /** Format: int32 */
+            consumers: number;
+            /** Format: int64 */
+            messages: number;
+            name: string;
+        };
         QuotaResponse: {
             /** Format: int32 */
             limit: number;
@@ -932,6 +1010,17 @@ export interface components {
             remaining: number;
             /** Format: date-time */
             resetAt: string;
+        };
+        QuotaView: {
+            /** Format: int32 */
+            remaining: number;
+            /** Format: date-time */
+            resetAt: string;
+            userId: string;
+        };
+        RabbitmqView: {
+            available: boolean;
+            queues: components["schemas"]["QueueView"][];
         };
         RepoOption: {
             defaultBranch: string;
@@ -1004,6 +1093,14 @@ export interface components {
         };
         /** @enum {string} */
         RunTrigger: "MANUAL" | "WEBHOOK" | "RERUN" | "SCHEDULE" | "PR_PREVIEW";
+        SandboxTotals: {
+            /** Format: int32 */
+            total: number;
+            /** Format: int32 */
+            used: number;
+            /** Format: int32 */
+            waiting: number;
+        };
         SaveSpecRequest: {
             content: string;
             generate: boolean;
@@ -1097,6 +1194,11 @@ export interface components {
         };
         /** @enum {string} */
         StepStatus: "PENDING" | "RUNNING" | "DONE" | "SKIPPED" | "FAILED";
+        TopFailureCode: {
+            code: string;
+            /** Format: int32 */
+            count: number;
+        };
         TriggerRunRequest: {
             dryRun: boolean;
             specSourceId?: string | null;
@@ -1137,6 +1239,21 @@ export interface components {
             /** Format: int64 */
             webhookId: number | null;
         };
+        WorkerView: {
+            /** Format: int32 */
+            checksWaitingForSlot: number;
+            /** Format: date-time */
+            heartbeatAt: string;
+            host: string;
+            inFlightRunIds: string[];
+            instanceId: string;
+            /** Format: int32 */
+            sandboxSlotsTotal: number;
+            /** Format: int32 */
+            sandboxSlotsUsed: number;
+            /** Format: date-time */
+            startedAt: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -1146,6 +1263,26 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    health: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
     lint: {
         parameters: {
             query?: never;
@@ -1275,6 +1412,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrgDetail"];
+                };
+            };
+        };
+    };
+    getAnalytics: {
+        parameters: {
+            query: {
+                projectId?: string;
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path: {
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalyticsResponse"];
                 };
             };
         };
