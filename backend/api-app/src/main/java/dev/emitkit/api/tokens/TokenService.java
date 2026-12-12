@@ -9,6 +9,7 @@ import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.domain.ApiToken;
 import dev.emitkit.domain.ApiTokenRepository;
 import java.time.Clock;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -61,6 +62,7 @@ public class TokenService {
             .distinct()
             .toList();
     TokenGenerator.GeneratedToken generated = TokenGenerator.generate();
+    // Postgres keeps microseconds, so the in-memory value is cut to match what GET returns.
     ApiToken token =
         tokens.save(
             new ApiToken(
@@ -71,7 +73,7 @@ public class TokenService {
                 generated.prefix(),
                 scopes,
                 createdBy,
-                clock.instant(),
+                clock.instant().truncatedTo(ChronoUnit.MICROS),
                 request.expiresAt()));
     return new CreateTokenResponse(
         generated.plaintext(),

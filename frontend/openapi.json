@@ -543,7 +543,7 @@
           },
           "name": {
             "maxLength": 80,
-            "minLength": 0,
+            "minLength": 1,
             "type": "string"
           },
           "scopes": {
@@ -2828,7 +2828,7 @@
     },
     "/orgs/{orgId}/tokens": {
       "get": {
-        "operationId": "list",
+        "operationId": "listTokens",
         "parameters": [
           {
             "in": "path",
@@ -2860,7 +2860,7 @@
         ]
       },
       "post": {
-        "operationId": "create",
+        "operationId": "createToken",
         "parameters": [
           {
             "in": "path",
@@ -4189,7 +4189,7 @@
     },
     "/tokens/{tid}": {
       "delete": {
-        "operationId": "revoke",
+        "operationId": "revokeToken",
         "parameters": [
           {
             "in": "path",

@@ -200,10 +200,10 @@ export interface paths {
             cookie?: never;
         };
         /** List the active API tokens of an organization */
-        get: operations["list"];
+        get: operations["listTokens"];
         put?: never;
         /** Create an API token; the plaintext is returned only in this response */
-        post: operations["create"];
+        post: operations["createToken"];
         delete?: never;
         options?: never;
         head?: never;
@@ -657,7 +657,7 @@ export interface paths {
         put?: never;
         post?: never;
         /** Revoke an API token */
-        delete: operations["revoke"];
+        delete: operations["revokeToken"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1502,7 +1502,7 @@ export interface operations {
             };
         };
     };
-    list: {
+    listTokens: {
         parameters: {
             query?: never;
             header?: never;
@@ -1524,7 +1524,7 @@ export interface operations {
             };
         };
     };
-    create: {
+    createToken: {
         parameters: {
             query?: never;
             header?: never;
@@ -2352,7 +2352,7 @@ export interface operations {
             };
         };
     };
-    revoke: {
+    revokeToken: {
         parameters: {
             query?: never;
             header?: never;

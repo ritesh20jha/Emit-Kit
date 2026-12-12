@@ -34,7 +34,7 @@ public class TokensController {
 
   @GetMapping("/api/v1/orgs/{orgId}/tokens")
   @Operation(summary = "List the active API tokens of an organization")
-  public List<TokenResponse> list(@PathVariable("orgId") String orgId) {
+  public List<TokenResponse> listTokens(@PathVariable("orgId") String orgId) {
     orgAccess.require(orgId, Permission.MEMBER_ROLE_EDIT);
     return tokens.list(orgId);
   }
@@ -42,7 +42,7 @@ public class TokensController {
   @PostMapping("/api/v1/orgs/{orgId}/tokens")
   @ResponseStatus(HttpStatus.CREATED)
   @Operation(summary = "Create an API token; the plaintext is returned only in this response")
-  public CreateTokenResponse create(
+  public CreateTokenResponse createToken(
       @PathVariable("orgId") String orgId, @Valid @RequestBody CreateTokenRequest request) {
     Membership admin = orgAccess.require(orgId, Permission.MEMBER_ROLE_EDIT);
     return tokens.create(orgId, admin.userId(), request);
@@ -51,7 +51,7 @@ public class TokensController {
   @DeleteMapping("/api/v1/tokens/{tid}")
   @ResponseStatus(HttpStatus.NO_CONTENT)
   @Operation(summary = "Revoke an API token")
-  public void revoke(@PathVariable("tid") String tid) {
+  public void revokeToken(@PathVariable("tid") String tid) {
     Membership admin = tokens.requireAdminOf(tid);
     tokens.revoke(admin.orgId(), tid);
   }

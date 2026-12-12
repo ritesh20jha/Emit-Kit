@@ -19,6 +19,6 @@ import org.jspecify.annotations.Nullable;
  *     future
  */
 public record CreateTokenRequest(
-    @NotBlank @Size(max = 80) String name,
+    @NotBlank @Size(min = 1, max = 80) String name,
     @NotEmpty List<String> scopes,
     @Future @Schema(types = {"string", "null"}) @Nullable Instant expiresAt) {}

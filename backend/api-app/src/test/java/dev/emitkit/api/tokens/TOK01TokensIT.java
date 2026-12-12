@@ -258,6 +258,24 @@ class TOK01TokensIT {
   }
 
   @Test
+  void createdAt_inCreateResponse_matchesListedCreatedAt() throws Exception {
+    JsonNode created = createdBody(acme, admin, CI_BODY);
+    String createdAt = created.get("createdAt").textValue();
+    // The response carries microseconds at most, the precision Postgres stores.
+    assertThat(Instant.parse(createdAt).getNano() % 1_000).isZero();
+
+    JsonNode list =
+        JSON.readTree(
+            mvc.perform(get(TOKENS, acme.getId()).with(signedInAs(admin)))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString());
+    assertThat(list.get(0).get("id").textValue()).isEqualTo(created.get("id").textValue());
+    assertThat(list.get(0).get("createdAt").textValue()).isEqualTo(createdAt);
+  }
+
+  @Test
   void editorRole_returns403() throws Exception {
     createAs(acme, editor, CI_BODY)
         .andExpect(status().isForbidden())
