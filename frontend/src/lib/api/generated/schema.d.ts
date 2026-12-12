@@ -209,6 +209,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orgs/{orgId}/publish-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the registry credentials of an organization */
+        get: operations["listPublishCredentials"];
+        put?: never;
+        /** Create a registry credential; its secret is stored encrypted */
+        post: operations["createPublishCredential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{orgId}/publish-credentials/{cid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update a registry credential; a secret in the body rotates it */
+        put: operations["updatePublishCredential"];
+        post?: never;
+        /** Delete a registry credential that no publish target uses */
+        delete: operations["deletePublishCredential"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orgs/{orgId}/tokens": {
         parameters: {
             query?: never;
@@ -808,6 +844,12 @@ export interface components {
             specPath: string;
             visibility?: components["schemas"]["Visibility"] | null;
         };
+        CreatePublishCredentialRequest: {
+            metadata?: Record<string, never> | null;
+            name: string;
+            registry: components["schemas"]["PublishRegistry"];
+            secret: Record<string, never>;
+        };
         CreateSpecSourceRequest: {
             kind: components["schemas"]["SpecSourceKind"];
             name: string;
@@ -990,6 +1032,22 @@ export interface components {
             lastRunStatus: components["schemas"]["RunStatus"] | null;
             repoFullName: string;
         };
+        PublishCredentialList: {
+            credentials: components["schemas"]["PublishCredentialResponse"][];
+        };
+        PublishCredentialResponse: {
+            /** Format: date-time */
+            createdAt: string;
+            id: string;
+            metadata: Record<string, never>;
+            name: string;
+            registry: components["schemas"]["PublishRegistry"];
+            /** Format: date-time */
+            rotatedAt: string | null;
+            secretSet: boolean;
+        };
+        /** @enum {string} */
+        PublishRegistry: "NPM" | "PYPI" | "MAVEN_CENTRAL";
         QueueView: {
             /** Format: int32 */
             consumers: number;
@@ -1209,6 +1267,11 @@ export interface components {
         TriggerRunRequest: {
             dryRun: boolean;
             specSourceId?: string | null;
+        };
+        UpdatePublishCredentialRequest: {
+            metadata?: Record<string, never> | null;
+            name?: string | null;
+            secret?: Record<string, never> | null;
         };
         UpdateRoleRequest: {
             role: components["schemas"]["Role"];
@@ -1578,6 +1641,102 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ProjectDetail"];
                 };
+            };
+        };
+    };
+    listPublishCredentials: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishCredentialList"];
+                };
+            };
+        };
+    };
+    createPublishCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePublishCredentialRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishCredentialResponse"];
+                };
+            };
+        };
+    };
+    updatePublishCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: string;
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePublishCredentialRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishCredentialResponse"];
+                };
+            };
+        };
+    };
+    deletePublishCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: string;
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
