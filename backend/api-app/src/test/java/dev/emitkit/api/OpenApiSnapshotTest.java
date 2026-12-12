@@ -181,7 +181,8 @@ class OpenApiSnapshotTest {
             "/runs/{runId}/files/{path}",
             "/runs/{runId}/artifact",
             "/runs/{runId}/lint",
-            "/projects/{id}/versions");
+            "/projects/{id}/versions",
+            "/admin/health");
   }
 
   /** Status codes the contract promises beyond the 200 default. */

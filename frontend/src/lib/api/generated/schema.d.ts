@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/admin/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** RabbitMQ queue depths, live workers, sandbox slots and the most constrained GitHub quotas */
+        get: operations["health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/lint": {
         parameters: {
             query?: never;
@@ -729,6 +746,12 @@ export interface components {
             status: components["schemas"]["FileStatus"];
             unifiedDiff: string | null;
         };
+        HealthResponse: {
+            github: components["schemas"]["QuotaView"][];
+            rabbitmq: components["schemas"]["RabbitmqView"];
+            sandbox: components["schemas"]["SandboxTotals"];
+            workers: components["schemas"]["WorkerView"][];
+        };
         LastFetch: {
             /** Format: date-time */
             at: string;
@@ -867,6 +890,13 @@ export interface components {
             lastRunStatus: components["schemas"]["RunStatus"] | null;
             repoFullName: string;
         };
+        QueueView: {
+            /** Format: int32 */
+            consumers: number;
+            /** Format: int64 */
+            messages: number;
+            name: string;
+        };
         QuotaResponse: {
             /** Format: int32 */
             limit: number;
@@ -874,6 +904,17 @@ export interface components {
             remaining: number;
             /** Format: date-time */
             resetAt: string;
+        };
+        QuotaView: {
+            /** Format: int32 */
+            remaining: number;
+            /** Format: date-time */
+            resetAt: string;
+            userId: string;
+        };
+        RabbitmqView: {
+            available: boolean;
+            queues: components["schemas"]["QueueView"][];
         };
         RepoOption: {
             defaultBranch: string;
@@ -946,6 +987,14 @@ export interface components {
         };
         /** @enum {string} */
         RunTrigger: "MANUAL" | "WEBHOOK" | "RERUN" | "SCHEDULE" | "PR_PREVIEW";
+        SandboxTotals: {
+            /** Format: int32 */
+            total: number;
+            /** Format: int32 */
+            used: number;
+            /** Format: int32 */
+            waiting: number;
+        };
         SaveSpecRequest: {
             content: string;
             generate: boolean;
@@ -1074,6 +1123,21 @@ export interface components {
             /** Format: int64 */
             webhookId: number | null;
         };
+        WorkerView: {
+            /** Format: int32 */
+            checksWaitingForSlot: number;
+            /** Format: date-time */
+            heartbeatAt: string;
+            host: string;
+            inFlightRunIds: string[];
+            instanceId: string;
+            /** Format: int32 */
+            sandboxSlotsTotal: number;
+            /** Format: int32 */
+            sandboxSlotsUsed: number;
+            /** Format: date-time */
+            startedAt: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -1083,6 +1147,26 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    health: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
     lint: {
         parameters: {
             query?: never;
