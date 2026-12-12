@@ -2,6 +2,7 @@ package dev.emitkit.vcs.ratelimit;
 
 import dev.emitkit.vcs.RateLimit;
 import java.time.Instant;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -19,4 +20,14 @@ public interface RateLimitStore {
    * recorded.
    */
   Optional<RateLimit> get(String userId);
+
+  /**
+   * {@code Map<String, RateLimit>} of every stored reading keyed by user id. Redis implementation
+   * uses SCAN {@code ratelimit:*} (count 100), skips every namespaced key, {@code
+   * ratelimit:<namespace>:...} (TOK-02's {@code ratelimit:token:} bucket4j buckets and the lint
+   * limiter's {@code ratelimit:lint:} counters share the {@code ratelimit:} prefix and are not
+   * hashes), and reads each remaining key with {@code get}. Fails open to an empty map on {@code
+   * DataAccessException}, with a WARN log. Not for hot paths.
+   */
+  Map<String, RateLimit> all();
 }

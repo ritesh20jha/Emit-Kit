@@ -708,6 +708,35 @@
         ],
         "type": "object"
       },
+      "HealthResponse": {
+        "properties": {
+          "github": {
+            "items": {
+              "$ref": "#/components/schemas/QuotaView"
+            },
+            "type": "array"
+          },
+          "rabbitmq": {
+            "$ref": "#/components/schemas/RabbitmqView"
+          },
+          "sandbox": {
+            "$ref": "#/components/schemas/SandboxTotals"
+          },
+          "workers": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "github",
+          "rabbitmq",
+          "sandbox",
+          "workers"
+        ],
+        "type": "object"
+      },
       "LastFetch": {
         "properties": {
           "at": {
@@ -1269,6 +1298,27 @@
         ],
         "type": "object"
       },
+      "QueueView": {
+        "properties": {
+          "consumers": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "messages": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "consumers",
+          "messages",
+          "name"
+        ],
+        "type": "object"
+      },
       "QuotaResponse": {
         "properties": {
           "limit": {
@@ -1288,6 +1338,45 @@
           "limit",
           "remaining",
           "resetAt"
+        ],
+        "type": "object"
+      },
+      "QuotaView": {
+        "properties": {
+          "remaining": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "resetAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "remaining",
+          "resetAt",
+          "userId"
+        ],
+        "type": "object"
+      },
+      "RabbitmqView": {
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "queues": {
+            "items": {
+              "$ref": "#/components/schemas/QueueView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "available",
+          "queues"
         ],
         "type": "object"
       },
@@ -1605,6 +1694,28 @@
           "PR_PREVIEW"
         ],
         "type": "string"
+      },
+      "SandboxTotals": {
+        "properties": {
+          "total": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "used": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "waiting": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "used",
+          "waiting"
+        ],
+        "type": "object"
       },
       "SaveSpecRequest": {
         "properties": {
@@ -2179,6 +2290,53 @@
           "webhookId"
         ],
         "type": "object"
+      },
+      "WorkerView": {
+        "properties": {
+          "checksWaitingForSlot": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "heartbeatAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
+          },
+          "inFlightRunIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "instanceId": {
+            "type": "string"
+          },
+          "sandboxSlotsTotal": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "sandboxSlotsUsed": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "checksWaitingForSlot",
+          "heartbeatAt",
+          "host",
+          "inFlightRunIds",
+          "instanceId",
+          "sandboxSlotsTotal",
+          "sandboxSlotsUsed",
+          "startedAt"
+        ],
+        "type": "object"
       }
     }
   },
@@ -2188,6 +2346,27 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/admin/health": {
+      "get": {
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "RabbitMQ queue depths, live workers, sandbox slots and the most constrained GitHub quotas",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
     "/lint": {
       "post": {
         "operationId": "lint",
@@ -4017,6 +4196,10 @@
     {
       "description": "Cron schedules that start a run of a spec source.",
       "name": "Schedules"
+    },
+    {
+      "description": "Platform operator views. Platform admins only.",
+      "name": "Admin"
     },
     {
       "description": "Generation runs: start, read, cancel, rerun and approve them.",

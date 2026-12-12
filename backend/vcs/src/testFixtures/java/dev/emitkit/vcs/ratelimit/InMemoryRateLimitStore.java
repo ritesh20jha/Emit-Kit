@@ -20,4 +20,9 @@ public final class InMemoryRateLimitStore implements RateLimitStore {
   public Optional<RateLimit> get(String userId) {
     return Optional.ofNullable(quotas.get(userId));
   }
+
+  @Override
+  public Map<String, RateLimit> all() {
+    return Map.copyOf(quotas);
+  }
 }
