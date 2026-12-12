@@ -36,9 +36,8 @@ class NotificationFeedTopology {
   static final String LISTENER_FACTORY = "notificationFeedListenerFactory";
 
   /** The event types the feed is built from. Other events have no feed row. */
-  static final String[] BOUND_EVENT_TYPES = {
-    "RunFinished", "ApprovalRequested", "PrOpened", "ReleaseTagged", "PublishFinished"
-  };
+  static final List<String> BOUND_EVENT_TYPES =
+      List.of("RunFinished", "ApprovalRequested", "PrOpened", "ReleaseTagged", "PublishFinished");
 
   @Bean
   Declarables feedTopology() {

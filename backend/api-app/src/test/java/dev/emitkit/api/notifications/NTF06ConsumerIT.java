@@ -265,7 +265,8 @@ class NTF06ConsumerIT {
     String errorLine =
         output.getAll().lines().filter(l -> l.contains(messageId)).findFirst().orElse("");
     assertThat(errorLine).contains("ERROR");
-    assertThat(errorLine).doesNotContain("not json");
+    // The whole captured output, framework logs included, must never quote the body.
+    assertThat(output.getAll()).doesNotContain("not json").doesNotContain("Unrecognized token");
   }
 
   @Test

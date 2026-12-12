@@ -69,7 +69,8 @@ class NotificationFeedConsumer {
     } catch (IllegalArgumentException e) {
       // The body is never logged: it may hold data we do not want in logs.
       LOG.error("feed event rejected, malformed envelope, messageId={}", messageId);
-      throw new AmqpRejectAndDontRequeueException("malformed feed event", e);
+      // No cause: Spring logs the cause chain, and the parser's message quotes the body.
+      throw new AmqpRejectAndDontRequeueException("malformed feed event");
     }
 
     List<String> notified;
