@@ -186,7 +186,8 @@ class OPS03JobsIT {
                 "access_token_enc", 0,
                 "webhook_secret_enc", 0,
                 "ai_api_key_enc", 0,
-                "secret_enc", 0));
+                "secret_enc", 0,
+                "target_enc", 0));
   }
 
   @Test
