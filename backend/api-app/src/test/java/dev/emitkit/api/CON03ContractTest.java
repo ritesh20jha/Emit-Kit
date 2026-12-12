@@ -16,6 +16,7 @@ import dev.emitkit.api.auth.GitHubUserService;
 import dev.emitkit.api.auth.LoginSuccessHandler;
 import dev.emitkit.api.config.SecurityConfig;
 import dev.emitkit.api.error.ProblemDetailsAdvice;
+import dev.emitkit.api.notifications.NotificationChannelService;
 import dev.emitkit.api.orgs.OrgSyncService;
 import dev.emitkit.api.projects.ConfigService;
 import dev.emitkit.api.projects.ProjectService;
@@ -91,6 +92,7 @@ class CON03ContractTest {
   @MockitoBean private SpecSourceService specSourceService;
   @MockitoBean private ScheduleService scheduleService;
   @MockitoBean private PublishCredentialService publishCredentialService;
+  @MockitoBean private NotificationChannelService notificationChannels;
   @MockitoBean private HealthService healthService;
   @MockitoBean private SpecService specService;
   @MockitoBean private VcsProvider vcsProvider;

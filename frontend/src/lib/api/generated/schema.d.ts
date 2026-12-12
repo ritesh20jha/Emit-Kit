@@ -191,6 +191,59 @@ export interface paths {
         patch: operations["updateMemberRole"];
         trace?: never;
     };
+    "/orgs/{orgId}/notification-channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the notification channels of an organization, oldest first */
+        get: operations["listChannels"];
+        put?: never;
+        /** Create a notification channel; its target is stored encrypted */
+        post: operations["createChannel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{orgId}/notification-channels/{cid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a notification channel and its rules */
+        delete: operations["deleteChannel"];
+        options?: never;
+        head?: never;
+        /** Update a notification channel; absent fields are unchanged */
+        patch: operations["updateChannel"];
+        trace?: never;
+    };
+    "/orgs/{orgId}/notification-channels/{cid}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Queue a test notification to the channel, even when it is disabled */
+        post: operations["sendTest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orgs/{orgId}/projects": {
         parameters: {
             query?: never;
@@ -756,6 +809,29 @@ export interface components {
         ChangeKind: "PARAM_ADDED" | "PARAM_REMOVED" | "PARAM_BECAME_REQUIRED" | "PARAM_BECAME_OPTIONAL" | "BODY_BECAME_REQUIRED" | "REQUEST_REQUIRED_PROPERTY_ADDED" | "REQUEST_PROPERTY_ADDED" | "RESPONSE_PROPERTY_REMOVED" | "RESPONSE_PROPERTY_ADDED" | "ENUM_VALUE_REMOVED" | "ENUM_VALUE_ADDED" | "TYPE_CHANGED" | "DESCRIPTION_CHANGED" | "DISCRIMINATOR_CHANGED" | "MAPPING_KEY_REMOVED" | "MAPPING_TARGET_CHANGED" | "MAPPING_KEY_ADDED";
         /** @enum {string} */
         ChangeType: "MAJOR" | "MINOR" | "PATCH";
+        ChannelPatchRequest: {
+            enabled?: boolean | null;
+            name?: string | null;
+            target?: string | null;
+        };
+        ChannelRequest: {
+            enabled?: boolean | null;
+            kind: components["schemas"]["NotificationChannelKind"];
+            name: string;
+            target: string;
+        };
+        ChannelResponse: {
+            /** Format: date-time */
+            createdAt: string;
+            enabled: boolean;
+            id: string;
+            kind: components["schemas"]["NotificationChannelKind"];
+            lastError: string | null;
+            /** Format: date-time */
+            lastErrorAt: string | null;
+            name: string;
+            target: string;
+        };
         ConfigRequest: {
             aiApiKey?: string | null;
             aiModel?: string | null;
@@ -905,6 +981,8 @@ export interface components {
         };
         /** @enum {string} */
         Mode: "EXISTING" | "NEW";
+        /** @enum {string} */
+        NotificationChannelKind: "EMAIL" | "SLACK" | "DISCORD";
         OpChange: {
             changes: components["schemas"]["Change"][];
             op: components["schemas"]["OpRef"];
@@ -1521,6 +1599,127 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemberResponse"];
+                };
+            };
+        };
+    };
+    listChannels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelResponse"][];
+                };
+            };
+        };
+    };
+    createChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChannelRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelResponse"];
+                };
+            };
+        };
+    };
+    deleteChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: string;
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    updateChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: string;
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChannelPatchRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelResponse"];
+                };
+            };
+        };
+    };
+    sendTest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: string;
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
                 };
             };
         };

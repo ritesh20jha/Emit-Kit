@@ -61,24 +61,43 @@ final class NotificationTargets {
     return String.join(",", addresses);
   }
 
+  /**
+   * Stores a webhook as {@code https://host} plus its path and query. The scheme and host are
+   * lowercased; the path is kept as given, because a webhook token is case-sensitive.
+   */
   private static String normaliseWebhook(String raw, String host, String pathPrefix, String label) {
     String trimmed = raw.trim();
     if (!isWebhookUrl(trimmed, host, pathPrefix)) {
       throw invalid(label + " target must be an https URL on " + host + " under " + pathPrefix);
     }
-    return trimmed;
+    URI uri = URI.create(trimmed);
+    String query = uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery();
+    return "https://" + host + uri.getRawPath() + query;
   }
 
+  /**
+   * True for an https URL on the host, under the path prefix, with no userinfo, no explicit port
+   * and no {@code .} or {@code ..} segment (checked after percent-decoding).
+   */
   private static boolean isWebhookUrl(String value, String host, String pathPrefix) {
     try {
       URI uri = new URI(value);
+      String path = uri.getPath();
       return "https".equalsIgnoreCase(uri.getScheme())
           && host.equalsIgnoreCase(uri.getHost())
-          && uri.getPath() != null
-          && uri.getPath().startsWith(pathPrefix);
+          && uri.getUserInfo() == null
+          && uri.getPort() == -1
+          && path != null
+          && path.startsWith(pathPrefix)
+          && !hasDotSegment(path);
     } catch (URISyntaxException e) {
       return false;
     }
+  }
+
+  private static boolean hasDotSegment(String path) {
+    return Arrays.stream(path.split("/"))
+        .anyMatch(segment -> ".".equals(segment) || "..".equals(segment));
   }
 
   private static AppException invalid(String detail) {
