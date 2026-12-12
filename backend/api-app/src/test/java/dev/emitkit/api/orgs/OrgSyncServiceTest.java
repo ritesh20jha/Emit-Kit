@@ -146,6 +146,36 @@ class OrgSyncServiceTest {
         .containsExactly(RoleSource.MANUAL);
   }
 
+  /**
+   * An invite accepted by hand is a MANUAL membership, so sync keeps it when GitHub omits the org.
+   */
+  @Test
+  void invitedMember_keptWhenGitHubOrgIsNotReturned() {
+    membership("acme", Role.EDITOR, RoleSource.MANUAL);
+    vcs.orgs();
+
+    sync.sync(user.getId());
+
+    assertThat(roles(user.getId())).containsEntry("acme", Role.EDITOR);
+    assertThat(orgMembers.findByUserId(user.getId()))
+        .extracting(OrgMember::getRoleSource)
+        .containsExactly(RoleSource.MANUAL);
+  }
+
+  /** An invited VIEWER stays VIEWER and MANUAL even when GitHub reports the user as owner. */
+  @Test
+  void invitedMember_roleNotOverwrittenBySync() {
+    membership("acme", Role.VIEWER, RoleSource.MANUAL);
+    vcs.orgs(org("acme", VcsRole.OWNER));
+
+    sync.sync(user.getId());
+
+    assertThat(roles(user.getId())).containsEntry("acme", Role.VIEWER);
+    assertThat(orgMembers.findByUserId(user.getId()))
+        .extracting(OrgMember::getRoleSource)
+        .containsExactly(RoleSource.MANUAL);
+  }
+
   @Test
   void removedFromGitHubOrg_loseSyncMembership_keepManual() {
     membership("acme", Role.ADMIN, RoleSource.SYNC);
