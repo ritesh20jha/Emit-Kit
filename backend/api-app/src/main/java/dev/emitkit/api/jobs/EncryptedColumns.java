@@ -14,7 +14,8 @@ final class EncryptedColumns {
       List.of(
           new EncryptedColumn("oauth_accounts", "access_token_enc", "id"),
           new EncryptedColumn("projects", "webhook_secret_enc", "id"),
-          new EncryptedColumn("project_configs", "ai_api_key_enc", "id"));
+          new EncryptedColumn("project_configs", "ai_api_key_enc", "id"),
+          new EncryptedColumn("publish_credentials", "secret_enc", "id"));
 
   private EncryptedColumns() {}
 }
