@@ -160,6 +160,7 @@ class OpenApiSnapshotTest {
             "/orgs/{orgId}/audit",
             "/orgs/{orgId}/tokens",
             "/tokens/{tid}",
+            "/orgs/{orgId}/analytics",
             "/projects/{id}",
             "/projects/{id}/webhook",
             "/projects/{id}/config",

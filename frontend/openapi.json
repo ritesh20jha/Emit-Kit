@@ -1,6 +1,111 @@
 {
   "components": {
     "schemas": {
+      "AnalyticsDay": {
+        "properties": {
+          "breakingCount": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "day": {
+            "format": "date",
+            "type": "string"
+          },
+          "p50Ms": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "p95Ms": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "runs": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "statusCounts": {
+            "additionalProperties": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "stepP95Ms": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "successRate": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "versionsReleased": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "breakingCount",
+          "day",
+          "p50Ms",
+          "p95Ms",
+          "runs",
+          "statusCounts",
+          "stepP95Ms",
+          "successRate",
+          "versionsReleased"
+        ],
+        "type": "object"
+      },
+      "AnalyticsResponse": {
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsDay"
+            },
+            "type": "array"
+          },
+          "from": {
+            "format": "date",
+            "type": "string"
+          },
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "format": "date",
+            "type": "string"
+          },
+          "topFailureCodes": {
+            "items": {
+              "$ref": "#/components/schemas/TopFailureCode"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "days",
+          "from",
+          "projectId",
+          "to",
+          "topFailureCodes"
+        ],
+        "type": "object"
+      },
       "ApprovalRequest": {
         "properties": {
           "comment": {
@@ -2148,6 +2253,22 @@
         ],
         "type": "object"
       },
+      "TopFailureCode": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "count": {
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "count"
+        ],
+        "type": "object"
+      },
       "TriggerRunRequest": {
         "properties": {
           "dryRun": {
@@ -2523,6 +2644,63 @@
         "summary": "Get one organization",
         "tags": [
           "Orgs"
+        ]
+      }
+    },
+    "/orgs/{orgId}/analytics": {
+      "get": {
+        "operationId": "getAnalytics",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "projectId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyticsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Daily run figures for an organization, or for one of its projects, over a UTC date range",
+        "tags": [
+          "Analytics"
         ]
       }
     },
@@ -4257,6 +4435,10 @@
     {
       "description": "The signed-in user, their organizations and VCS quota.",
       "name": "Me"
+    },
+    {
+      "description": "Daily generation-run counts, success rates and durations.",
+      "name": "Analytics"
     },
     {
       "description": "The log of a run, read whole or streamed.",
