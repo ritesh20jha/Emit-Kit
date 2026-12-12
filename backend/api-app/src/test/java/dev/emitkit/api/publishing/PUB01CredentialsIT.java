@@ -16,8 +16,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxyUtil;
 import ch.qos.logback.core.read.ListAppender;
 import dev.emitkit.api.GitHubTestCredentials;
 import dev.emitkit.api.PostgresTestConfig;
@@ -378,42 +380,112 @@ class PUB01CredentialsIT {
     assertThat(nameOf(id)).isEqualTo("ci");
   }
 
+  @Test
+  void putMetadataWithoutMavenKeys_400_rowUnchanged() throws Exception {
+    Fixture f = newOrg();
+    String id = createId(f.org(), f.admin(), MAVEN_BODY);
+    String metadataBefore = metadataOf(id);
+    String secretBefore = secretEnc(id);
+
+    // A PUT metadata replaces the whole object, so each key must come back with it.
+    putCredential(f.org(), f.admin(), id, "{\"metadata\":{\"namespace\":\"dev.emitkit\"}}")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+        .andExpect(jsonPath("$.detail").value("metadata.gpgKeyId is required"));
+    putCredential(f.org(), f.admin(), id, "{\"metadata\":{\"gpgKeyId\":\"ABCD1234\"}}")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+        .andExpect(jsonPath("$.detail").value("metadata.namespace is required"));
+    // The rejected request also carried a name, which must not be applied.
+    putCredential(
+            f.org(),
+            f.admin(),
+            id,
+            "{\"name\":\"renamed\",\"metadata\":{\"namespace\":\"dev.emitkit\"}}")
+        .andExpect(status().isBadRequest());
+
+    assertThat(metadataOf(id)).isEqualTo(metadataBefore);
+    assertThat(secretEnc(id)).isEqualTo(secretBefore);
+    assertThat(nameOf(id)).isEqualTo("maven");
+    assertThat(rotatedAt(id)).isNull();
+    assertThat(auditRows(id)).hasSize(1);
+  }
+
+  @Test
+  void putWithNoRecognisedField_400_changesNothing() throws Exception {
+    Fixture f = newOrg();
+    String id = createId(f.org(), f.admin(), NPM_BODY);
+    String secretBefore = secretEnc(id);
+
+    // A misspelt field is ignored by the JSON binder, so the request has nothing to change.
+    MvcResult typo =
+        putCredential(f.org(), f.admin(), id, "{\"secrett\":{\"token\":\"" + ROTATED_TOKEN + "\"}}")
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+            .andExpect(jsonPath("$.detail").value("request must change name, metadata or secret"))
+            .andReturn();
+    putCredential(f.org(), f.admin(), id, "{}")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+    assertThat(typo.getResponse().getContentAsString()).doesNotContain(ROTATED_TOKEN);
+    assertThat(secretEnc(id)).isEqualTo(secretBefore);
+    assertThat(rotatedAt(id)).isNull();
+    assertThat(auditRows(id)).hasSize(1);
+  }
+
   // ---- secrets never leave through a response, an error or a log ----------------------------
 
   @Test
   void secretNeverInResponsesOrErrors() throws Exception {
     Fixture f = newOrg();
     String id = createId(f.org(), f.admin(), NPM_BODY);
-    List<ResultActions> failures =
+    List<MvcResult> failures =
         List.of(
             create(
-                f.org(),
-                f.admin(),
-                "{\"registry\":\"NPM\",\"name\":\"ci2\",\"secret\":{\"token\":\""
-                    + TOKEN
-                    + "\",\"gpgPassphrase\":\""
-                    + PASSPHRASE
-                    + "\"}}"),
+                    f.org(),
+                    f.admin(),
+                    "{\"registry\":\"NPM\",\"name\":\"ci2\",\"secret\":{\"token\":\""
+                        + TOKEN
+                        + "\",\"gpgPassphrase\":\""
+                        + PASSPHRASE
+                        + "\"}}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(
+                    jsonPath("$.detail").value("secret.gpgPassphrase is not allowed for NPM"))
+                .andReturn(),
             create(
-                f.org(),
-                f.admin(),
-                "{\"registry\":\"MAVEN_CENTRAL\",\"name\":\"m2\",\"metadata\":{},"
-                    + "\"secret\":{\"token\":\""
-                    + TOKEN
-                    + "\",\"gpgPrivateKey\":\""
-                    + GPG_KEY
-                    + "\"}}"),
+                    f.org(),
+                    f.admin(),
+                    "{\"registry\":\"MAVEN_CENTRAL\",\"name\":\"m2\","
+                        + "\"metadata\":{\"namespace\":\"dev.emitkit\",\"gpgKeyId\":\"ABCD1234\"},"
+                        + "\"secret\":{\"token\":\""
+                        + TOKEN
+                        + "\",\"gpgPrivateKey\":\""
+                        + GPG_KEY
+                        + "\"}}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.detail").value("secret.gpgPassphrase is required"))
+                .andReturn(),
             putCredential(
-                f.org(),
-                f.admin(),
-                id,
-                "{\"secret\":{\"token\":\"\",\"gpgPrivateKey\":\"" + GPG_KEY + "\"}}"),
-            create(f.org(), f.admin(), NPM_BODY));
-    for (ResultActions failure : failures) {
-      MvcResult result = failure.andReturn();
-      assertThat(result.getResponse().getContentAsString()).doesNotContain(TOKEN);
-      assertThat(result.getResponse().getContentAsString()).doesNotContain(GPG_KEY);
-      assertThat(result.getResponse().getContentAsString()).doesNotContain(PASSPHRASE);
+                    f.org(),
+                    f.admin(),
+                    id,
+                    "{\"secret\":{\"token\":\"\",\"gpgPrivateKey\":\"" + GPG_KEY + "\"}}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(
+                    jsonPath("$.detail").value("secret.gpgPrivateKey is not allowed for NPM"))
+                .andReturn(),
+            create(f.org(), f.admin(), NPM_BODY)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"))
+                .andReturn());
+    for (MvcResult failure : failures) {
+      String body = failure.getResponse().getContentAsString();
+      assertThat(body).doesNotContain(TOKEN).doesNotContain(GPG_KEY).doesNotContain(PASSPHRASE);
     }
     assertThat(secretEnc(id)).doesNotContain(TOKEN);
   }
@@ -421,15 +493,21 @@ class PUB01CredentialsIT {
   @Test
   void secretNeverLogged() throws Exception {
     Fixture f = newOrg();
+    // TRACE makes Spring MVC log every request body in full (LogFormatUtils.traceDebug), so a
+    // toString() that echoes a secret shows up here. The previous level is restored in finally.
     Logger root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
+    Level previous = root.getLevel();
     ListAppender<ILoggingEvent> appender = new ListAppender<>();
     appender.start();
+    root.setLevel(Level.TRACE);
     root.addAppender(appender);
     try {
       String id = createId(f.org(), f.admin(), NPM_BODY);
       putCredential(f.org(), f.admin(), id, "{\"secret\":{\"token\":\"" + ROTATED_TOKEN + "\"}}")
           .andExpect(status().isOk());
       create(f.org(), f.admin(), NPM_BODY).andExpect(status().isConflict());
+      create(f.org(), f.admin(), MAVEN_BODY.replace("\"maven\"", "\"maven2\""))
+          .andExpect(status().isCreated());
       create(
               f.org(),
               f.admin(),
@@ -442,14 +520,21 @@ class PUB01CredentialsIT {
     } finally {
       root.detachAppender(appender);
       appender.stop();
+      root.setLevel(previous);
     }
+    assertThat(appender.list).isNotEmpty();
     for (ILoggingEvent event : appender.list) {
-      assertThat(event.getFormattedMessage()).doesNotContain(TOKEN);
-      assertThat(event.getFormattedMessage()).doesNotContain(ROTATED_TOKEN);
-      assertThat(event.getFormattedMessage()).doesNotContain(GPG_KEY);
-      if (event.getThrowableProxy() != null) {
-        assertThat(String.valueOf(event.getThrowableProxy().getMessage())).doesNotContain(TOKEN);
-      }
+      String text =
+          event.getFormattedMessage()
+              + (event.getThrowableProxy() == null
+                  ? ""
+                  : ThrowableProxyUtil.asString(event.getThrowableProxy()));
+      assertThat(text)
+          .as("event from %s", event.getLoggerName())
+          .doesNotContain(TOKEN)
+          .doesNotContain(ROTATED_TOKEN)
+          .doesNotContain(GPG_KEY)
+          .doesNotContain(PASSPHRASE);
     }
   }
 
@@ -535,6 +620,11 @@ class PUB01CredentialsIT {
   private Object rotatedAt(String id) {
     return jdbc.queryForObject(
         "select rotated_at from publish_credentials where id = ?", Object.class, id);
+  }
+
+  private String metadataOf(String id) {
+    return jdbc.queryForObject(
+        "select metadata::text from publish_credentials where id = ?", String.class, id);
   }
 
   private String nameOf(String id) {

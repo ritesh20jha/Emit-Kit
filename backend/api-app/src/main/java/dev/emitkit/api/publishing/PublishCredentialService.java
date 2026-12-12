@@ -129,6 +129,11 @@ public class PublishCredentialService {
     if (request.registry() != null) {
       throw invalid("registry cannot be changed");
     }
+    if (request.name() == null && !isPresent(request.metadata()) && !isPresent(request.secret())) {
+      // The binder ignores unknown fields, so a misspelt field would otherwise write an empty
+      // audit.
+      throw invalid("request must change name, metadata or secret");
+    }
     Map<String, Object> before = snapshot(credential);
 
     if (request.name() != null) {
