@@ -23,8 +23,9 @@ public interface RateLimitStore {
 
   /**
    * {@code Map<String, RateLimit>} of every stored reading keyed by user id. Redis implementation
-   * uses SCAN {@code ratelimit:*} (count 100), skips every key that starts with {@code
-   * ratelimit:token:} (TOK-02's bucket4j buckets share the {@code ratelimit:} prefix and are not
+   * uses SCAN {@code ratelimit:*} (count 100), skips every namespaced key, {@code
+   * ratelimit:<namespace>:...} (TOK-02's {@code ratelimit:token:} bucket4j buckets and the lint
+   * limiter's {@code ratelimit:lint:} counters share the {@code ratelimit:} prefix and are not
    * hashes), and reads each remaining key with {@code get}. Fails open to an empty map on {@code
    * DataAccessException}, with a WARN log. Not for hot paths.
    */

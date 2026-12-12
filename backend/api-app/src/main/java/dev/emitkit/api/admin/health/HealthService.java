@@ -9,11 +9,15 @@ import dev.emitkit.api.admin.health.QueueStatsReader.QueueStats;
 import dev.emitkit.common.messaging.Queues;
 import dev.emitkit.vcs.RateLimit;
 import dev.emitkit.vcs.ratelimit.RateLimitStore;
+import jakarta.annotation.PreDestroy;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -33,6 +37,22 @@ public class HealthService {
   private final WorkerHeartbeatReader workers;
   private final RateLimitStore rateLimits;
 
+  /**
+   * Two platform threads for the broker reads, owned by this service. The client's channel RPC
+   * cannot be interrupted, so a read against a wedged broker holds its thread until the client
+   * gives up, and {@code orTimeout} does not free it. A bounded pool keeps that to two threads: a
+   * read that finds both busy is rejected at once and reported as unavailable.
+   */
+  private final ExecutorService brokerReads =
+      new ThreadPoolExecutor(
+          2,
+          2,
+          0,
+          TimeUnit.SECONDS,
+          new SynchronousQueue<>(),
+          Thread.ofPlatform().daemon().name("health-amqp-", 1).factory(),
+          new ThreadPoolExecutor.AbortPolicy());
+
   public HealthService(
       QueueStatsReader queues, WorkerHeartbeatReader workers, RateLimitStore rateLimits) {
     this.queues = queues;
@@ -45,16 +65,26 @@ public class HealthService {
     return new HealthResponse(rabbitmq(), live, sandbox(live), github());
   }
 
-  /** The jobs queue, the retry queues in attempt order, then the DLQ. Read within 2 seconds. */
+  /**
+   * The jobs queue, the retry queues in attempt order, then the DLQ. Read within 2 seconds. A
+   * rejected read is thrown synchronously, inside the try, so it lands here too.
+   */
   private RabbitmqView rabbitmq() {
     try {
       List<QueueView> stats =
-          CompletableFuture.supplyAsync(this::readQueues).orTimeout(2, TimeUnit.SECONDS).join();
+          CompletableFuture.supplyAsync(this::readQueues, brokerReads)
+              .orTimeout(2, TimeUnit.SECONDS)
+              .join();
       return new RabbitmqView(true, stats);
     } catch (RuntimeException e) {
       LOG.warn("RabbitMQ queue stats unavailable: {}", rootCause(e).toString());
       return new RabbitmqView(false, List.of());
     }
+  }
+
+  @PreDestroy
+  void stop() {
+    brokerReads.shutdownNow();
   }
 
   private List<QueueView> readQueues() {

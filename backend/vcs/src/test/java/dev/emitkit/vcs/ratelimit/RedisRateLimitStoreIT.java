@@ -168,9 +168,11 @@ class RedisRateLimitStoreIT {
   }
 
   @Test
-  void all_ignoresTokenRateLimitBuckets() {
-    // TOK-02 keeps bucket4j buckets under the same ratelimit: prefix, as plain strings.
+  void all_ignoresNamespacedRateLimitKeys() {
+    // TOK-02 keeps bucket4j buckets under the same prefix, and the lint limiter keeps plain
+    // counters; both are strings, not hashes.
     redis.opsForValue().set("ratelimit:token:01TOK", "bucket-state");
+    redis.opsForValue().set("ratelimit:lint:u1:123", "7");
     store.record(USER, 42, futureReset());
 
     List<LogRecord> logs = capturingLogs(() -> assertThat(store.all()).containsOnlyKeys(USER));

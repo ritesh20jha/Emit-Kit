@@ -31,16 +31,16 @@ import org.springframework.data.redis.core.StringRedisTemplate;
  * empty, {@link #all} returns an empty map, and {@link #record} does nothing; each logs a WARNING
  * and does not throw. A VCS call is never failed by its quota bookkeeping.
  *
- * <p>{@link #all} scans the {@code ratelimit:*} keys and skips {@code ratelimit:token:*}: those are
- * TOK-02's bucket4j buckets, which share the prefix but are not hashes. It is for the health page,
- * not for hot paths.
+ * <p>{@link #all} scans the {@code ratelimit:*} keys and skips every namespaced key, {@code
+ * ratelimit:<namespace>:...}: TOK-02's {@code ratelimit:token:} bucket4j buckets and the lint
+ * limiter's {@code ratelimit:lint:} counters share the prefix but are not hashes. It is for the
+ * health page, not for hot paths.
  */
 public final class RedisRateLimitStore implements RateLimitStore {
 
   private static final System.Logger LOG = System.getLogger(RedisRateLimitStore.class.getName());
   private static final Duration GRACE = Duration.ofSeconds(60);
   private static final String KEY_PREFIX = "ratelimit:";
-  private static final String TOKEN_KEY_PREFIX = "ratelimit:token:";
   private static final String REMAINING = "remaining";
   private static final String RESET_AT = "resetAt";
 
@@ -110,7 +110,8 @@ public final class RedisRateLimitStore implements RateLimitStore {
 
   /**
    * Every stored reading keyed by user id, found by SCAN over {@code ratelimit:*} (count 100).
-   * Token buckets ({@code ratelimit:token:*}) are skipped, and each remaining key is read with
+   * Namespaced keys ({@code ratelimit:<namespace>:...}, such as TOK-02's token buckets and the lint
+   * counters) are skipped, since user ids never contain a colon. Each remaining key is read with
    * {@link #get}, so a key that vanishes mid-scan or is malformed is left out. A Redis failure is
    * logged and reported as an empty map.
    */
@@ -120,11 +121,10 @@ public final class RedisRateLimitStore implements RateLimitStore {
     try (Cursor<String> keys =
         redis.scan(ScanOptions.scanOptions().match(KEY_PREFIX + "*").count(100).build())) {
       while (keys.hasNext()) {
-        String key = keys.next();
-        if (key.startsWith(TOKEN_KEY_PREFIX)) {
+        String userId = keys.next().substring(KEY_PREFIX.length());
+        if (userId.contains(":")) {
           continue;
         }
-        String userId = key.substring(KEY_PREFIX.length());
         get(userId).ifPresent(reading -> readings.put(userId, reading));
       }
     } catch (DataAccessException e) {

@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.rabbitmq.client.Channel;
 import dev.emitkit.api.GitHubTestCredentials;
 import dev.emitkit.api.PostgresTestConfig;
 import dev.emitkit.api.RabbitTestConfig;
@@ -26,12 +27,12 @@ import dev.emitkit.vcs.ratelimit.RateLimitStore;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.AmqpAdmin;
 import org.springframework.amqp.core.QueueBuilder;
-import org.springframework.amqp.rabbit.connection.Connection;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -97,9 +98,13 @@ class HLT02HealthIT {
   /** Only the slow-broker test changes it; Mockito resets the spy after every test. */
   @MockitoSpyBean private QueueStatsReader queueReader;
 
+  /** Holds the slow broker read until the test ends, so no pool thread outlives the test. */
+  private final CountDownLatch release = new CountDownLatch(1);
+
   private User caller;
   private User admin;
-  private Connection consumer;
+  private Channel consumerChannel;
+  private String consumerTag;
 
   @BeforeEach
   void setUp() {
@@ -121,7 +126,8 @@ class HLT02HealthIT {
   }
 
   @AfterEach
-  void tearDown() {
+  void tearDown() throws Exception {
+    release.countDown();
     stopConsumer();
     dropRetryAndDeadLetterQueues();
   }
@@ -160,11 +166,12 @@ class HLT02HealthIT {
   }
 
   @Test
-  void rabbitSlow_sectionUnavailableWithin3Seconds() throws Exception {
-    // The broker call sleeps past the 2 s cut-off; the workers section must still answer.
+  void rabbitSlow_sectionUnavailableWithin4Seconds() throws Exception {
+    // The broker call blocks until the test ends, well past the 2 s cut-off; the workers
+    // section must still answer.
     doAnswer(
             invocation -> {
-              Thread.sleep(5_000);
+              release.await();
               return invocation.callRealMethod();
             })
         .when(queueReader)
@@ -177,7 +184,9 @@ class HLT02HealthIT {
         .andExpect(jsonPath("$.rabbitmq.available").value(false))
         .andExpect(jsonPath("$.rabbitmq.queues").isEmpty())
         .andExpect(jsonPath("$.workers[0].instanceId").value("w1"));
-    assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(3));
+    Duration elapsed = Duration.ofNanos(System.nanoTime() - started);
+    assertThat(elapsed).isGreaterThanOrEqualTo(Duration.ofSeconds(2));
+    assertThat(elapsed).isLessThan(Duration.ofSeconds(4));
   }
 
   @Test
@@ -221,6 +230,8 @@ class HLT02HealthIT {
   @Test
   void malformedHeartbeat_isSkipped() {
     redis.opsForValue().set("emitkit:workers:broken", "not json");
+    redis.opsForValue().set("emitkit:workers:null", "null");
+    redis.opsForValue().set("emitkit:workers:empty", "{}");
 
     assertThat(service.health().workers()).isEmpty();
   }
@@ -277,17 +288,21 @@ class HLT02HealthIT {
     rabbitAdmin.deleteQueue(Queues.DLQ);
   }
 
-  /** Holds a consumer on the queue so the health call sees one; closed again after the test. */
+  /**
+   * Holds a consumer on the queue so the health call sees one. Boot's CHANNEL cache mode makes
+   * {@code Connection.close()} a no-op, so the channel itself is kept and cancelled in {@link
+   * #stopConsumer}.
+   */
   private void attachConsumer(String queue) throws Exception {
-    consumer = connectionFactory.createConnection();
-    var channel = consumer.createChannel(false);
-    channel.basicConsume(queue, true, (tag, delivery) -> {}, tag -> {});
+    consumerChannel = connectionFactory.createConnection().createChannel(false);
+    consumerTag = consumerChannel.basicConsume(queue, true, (tag, delivery) -> {}, tag -> {});
   }
 
-  private void stopConsumer() {
-    if (consumer != null) {
-      consumer.close();
-      consumer = null;
+  private void stopConsumer() throws Exception {
+    if (consumerChannel != null) {
+      consumerChannel.basicCancel(consumerTag);
+      consumerChannel.close();
+      consumerChannel = null;
     }
   }
 

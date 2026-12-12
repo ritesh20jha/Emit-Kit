@@ -49,7 +49,12 @@ public class WorkerHeartbeatReader {
         continue;
       }
       try {
-        workers.add(json.readValue(value, WorkerView.class));
+        WorkerView worker = json.readValue(value, WorkerView.class);
+        if (worker == null || worker.instanceId() == null) {
+          LOG.debug("skipping worker heartbeat without an instance id at {}", key);
+          continue;
+        }
+        workers.add(worker);
       } catch (JacksonException e) {
         LOG.debug("skipping malformed worker heartbeat at {}", key, e);
       }
