@@ -74,7 +74,6 @@ class AnalyticsRollupJobIT {
   private static final LocalDate DAY_21 = LocalDate.of(2026, 11, 21);
   private static final LocalDate DAY_22 = LocalDate.of(2026, 11, 22);
   private static final LocalDate DAY_23 = LocalDate.of(2026, 11, 23);
-  private static final LocalDate DAY_26 = LocalDate.of(2026, 11, 26);
   private static final LocalDate DAY_27 = LocalDate.of(2026, 11, 27);
   private static final LocalDate DAY_28 = LocalDate.of(2026, 11, 28);
 
@@ -132,14 +131,16 @@ class AnalyticsRollupJobIT {
   }
 
   @Test
-  void nightlyRollsUpYesterdayAndDayBefore() {
-    insertRun(Instant.parse("2026-11-26T12:00:00Z"));
-    insertRun(Instant.parse("2026-11-27T12:00:00Z"));
-    insertRun(Instant.parse("2026-11-28T00:05:00Z"));
+  void nightlyRollsUpTheLastSevenDays() {
+    insertRun(DAY_20.atTime(12, 0).toInstant(ZoneOffset.UTC));
+    insertRun(DAY_21.atTime(12, 0).toInstant(ZoneOffset.UTC));
+    insertRun(DAY_27.atTime(12, 0).toInstant(ZoneOffset.UTC));
+    insertRun(DAY_28.atTime(0, 5).toInstant(ZoneOffset.UTC));
 
     job.run();
 
-    assertThat(stats.findById(key(DAY_26))).isPresent();
+    assertThat(stats.findById(key(DAY_20))).isEmpty();
+    assertThat(stats.findById(key(DAY_21))).isPresent();
     assertThat(stats.findById(key(DAY_27)).orElseThrow().getStatusCounts())
         .isEqualTo(Map.of("SUCCESS", 1));
     assertThat(stats.findById(key(DAY_28))).isEmpty();

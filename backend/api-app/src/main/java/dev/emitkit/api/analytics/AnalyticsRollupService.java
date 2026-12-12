@@ -59,7 +59,8 @@ public class AnalyticsRollupService {
 
   /**
    * Rolls up the UTC days {@code from} to {@code to}, both inclusive, for every project. Returns
-   * the number of rows written. Nothing is written when {@code from} is after {@code to}.
+   * the number of rows written. Nothing is written when {@code from} is after {@code to}. The
+   * stored rows of those days are deleted first, so a day that no longer has runs loses its row.
    */
   @Transactional
   public int rollupRange(LocalDate from, LocalDate to) {
@@ -67,6 +68,10 @@ public class AnalyticsRollupService {
     Instant toAt = to.plusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC);
     Instant computedAt = Instant.now(clock);
     List<DailyAggregate> rows = aggregator.aggregate(null, null, fromAt, toAt, true);
+    jdbc.sql("delete from run_daily_stats where day between :from and :to")
+        .param("from", from)
+        .param("to", to)
+        .update();
     for (DailyAggregate row : rows) {
       upsert(row, computedAt);
     }

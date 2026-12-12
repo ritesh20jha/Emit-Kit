@@ -114,7 +114,7 @@ export interface paths {
             cookie?: never;
         };
         /** Daily run figures for an organization, or for one of its projects, over a UTC date range */
-        get: operations["report"];
+        get: operations["getAnalytics"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1269,7 +1269,7 @@ export interface operations {
             };
         };
     };
-    report: {
+    getAnalytics: {
         parameters: {
             query: {
                 projectId?: string;

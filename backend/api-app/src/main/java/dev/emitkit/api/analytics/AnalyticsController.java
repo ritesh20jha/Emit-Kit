@@ -31,7 +31,7 @@ public class AnalyticsController {
   @Operation(
       summary =
           "Daily run figures for an organization, or for one of its projects, over a UTC date range")
-  public AnalyticsResponse report(
+  public AnalyticsResponse getAnalytics(
       @PathVariable("orgId") String orgId,
       @RequestParam(name = "projectId", required = false) @Nullable String projectId,
       @RequestParam(name = "from", required = true) LocalDate from,

@@ -98,7 +98,9 @@ class AnalyticsControllerIT {
   private static final String PATH = "/api/v1/orgs/{orgId}/analytics";
   private static final Instant NOW = Instant.parse("2026-11-28T10:00:00Z");
   private static final LocalDate DAY_25 = LocalDate.of(2026, 11, 25);
+  private static final LocalDate DAY_26 = LocalDate.of(2026, 11, 26);
   private static final LocalDate DAY_27 = LocalDate.of(2026, 11, 27);
+  private static final Instant NOON_25 = Instant.parse("2026-11-25T12:00:00Z");
   private static final Instant NOON_26 = Instant.parse("2026-11-26T12:00:00Z");
   private static final Instant NOON_27 = Instant.parse("2026-11-27T12:00:00Z");
   private static final Instant NOON_28 = Instant.parse("2026-11-28T12:00:00Z");
@@ -266,6 +268,33 @@ class AnalyticsControllerIT {
     assertThat(stored.get("stepP95Ms").get("FETCH_SPEC").asLong()).isEqualTo(1_200L);
     assertThat(stored.get("breakingCount").asInt()).isEqualTo(1);
     assertThat(stored.get("versionsReleased").asInt()).isEqualTo(2);
+  }
+
+  @Test
+  void orgWide_storedDaysSumProjects_andPercentilesAreLive() throws Exception {
+    Organization org = newOrg();
+    User admin = newMember(org, ADMIN);
+    Project p = newProject(org, admin);
+    Project q = newProject(org, admin);
+    insertStat(org, p, DAY_25, "{\"SUCCESS\": 2, \"FAILED\": 1}", 42_000L, 130_000L, "{}", 1, 2);
+    insertStat(org, q, DAY_25, "{\"SUCCESS\": 1}", null, null, "{}", 0, 1);
+    insertStat(org, p, DAY_26, "{\"SUCCESS\": 4}");
+    // Raw runs on the 25th must not add to its counts; they only set the live percentiles.
+    for (int i = 0; i < 3; i++) {
+      run(p, "SUCCESS", NOON_25, 10L);
+    }
+    run(q, "SUCCESS", NOON_25, 30L);
+
+    JsonNode body = ok(org, admin, "from", "2026-11-25", "to", "2026-11-26");
+
+    assertThat(runs(body)).containsExactly(4, 4);
+    JsonNode day25 = day(body, 0);
+    assertThat(day25.get("statusCounts").get("SUCCESS").asInt()).isEqualTo(3);
+    assertThat(day25.get("statusCounts").get("FAILED").asInt()).isEqualTo(1);
+    assertThat(day25.get("breakingCount").asInt()).isEqualTo(1);
+    assertThat(day25.get("versionsReleased").asInt()).isEqualTo(3);
+    assertThat(day25.get("p50Ms").asLong()).isEqualTo(10_000L);
+    assertThat(day25.get("p95Ms").asLong()).isEqualTo(27_000L);
   }
 
   @Test

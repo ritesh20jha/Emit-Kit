@@ -11,9 +11,10 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * Nightly analytics rollup (ANL-02). Rolls up yesterday and the day before, in UTC. A run created
- * late yesterday can still finish after 00:15, so the day before is recomputed; the upsert makes
- * that harmless.
+ * Nightly analytics rollup (ANL-02). Re-rolls the last 7 complete UTC days. Runs can finish, or be
+ * approved (AWAITING_APPROVAL never expires), days after they were created, so each night rewrites
+ * the whole window; a missed night heals on the next one. Runs that finish more than 7 days after
+ * creation need a backfill.
  */
 @Component
 public class AnalyticsRollupJob {
@@ -32,15 +33,9 @@ public class AnalyticsRollupJob {
   @SchedulerLock(name = "analytics-rollup", lockAtMostFor = "PT30M")
   public void run() {
     LocalDate today = LocalDate.now(clock.withZone(ZoneOffset.UTC));
-    LocalDate yesterday = today.minusDays(1);
-    LocalDate dayBefore = today.minusDays(2);
-    int yesterdayRows = rollup.rollupDay(yesterday);
-    int dayBeforeRows = rollup.rollupDay(dayBefore);
-    LOG.info(
-        "analytics rollup wrote {} rows for {} and {} rows for {}",
-        yesterdayRows,
-        yesterday,
-        dayBeforeRows,
-        dayBefore);
+    LocalDate from = today.minusDays(7);
+    LocalDate to = today.minusDays(1);
+    int rows = rollup.rollupRange(from, to);
+    LOG.info("analytics rollup wrote {} rows for {} to {}", rows, from, to);
   }
 }

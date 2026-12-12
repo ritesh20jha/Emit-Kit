@@ -15,9 +15,10 @@ import org.springframework.stereotype.Component;
  * days from it to {@code emitkit.analytics.backfill.to}, both inclusive, then the app keeps
  * running. Remove both properties after the run, or the backfill repeats on every start.
  *
- * <p>The backfill recomputes each day from the run rows that exist now. A day whose runs were
- * deleted with a spec source (SRC-02) therefore gets lower counts, and the upsert overwrites the
- * stored ones. Retention never deletes run rows, so this is an operator note, not a guard.
+ * <p>The backfill recomputes the days exactly from the run rows that exist now. A day whose runs
+ * were deleted with a spec source (SRC-02) drops to what remains, or to no row at all, because the
+ * stored rows of those days are replaced. Retention never deletes run rows, so this is an operator
+ * note, not a guard.
  */
 @Component
 @ConditionalOnProperty(prefix = "emitkit.analytics.backfill", name = "from")

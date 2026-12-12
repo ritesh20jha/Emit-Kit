@@ -236,6 +236,15 @@ class RunAggregatorIT {
     assertThat(statFor(p.getId(), DAY_28).getStatusCounts()).isEqualTo(Map.of("SUCCESS", 1));
   }
 
+  @Test
+  void rollupRecomputesExactly_staleRowForDayWithNoRunsIsDropped() {
+    insertStat(p.getId(), DAY_27, "{\"SUCCESS\": 5}");
+
+    rollup.rollupDay(DAY_27);
+
+    assertThat(stats.findById(key(p.getId(), DAY_27))).isEmpty();
+  }
+
   private RunDailyStat statFor(String projectId, LocalDate day) {
     return stats.findById(key(projectId, day)).orElseThrow();
   }
@@ -292,6 +301,18 @@ class RunAggregatorIT {
         .param("status", status)
         .param("started", Timestamp.from(startedAt))
         .param("finished", finishedAt == null ? null : Timestamp.from(finishedAt))
+        .update();
+  }
+
+  /** A stored rollup row with no runs behind it, as a previous rollup might have left it. */
+  private void insertStat(String projectId, LocalDate day, String statusCounts) {
+    jdbc.sql(
+            "insert into run_daily_stats (org_id, project_id, day, status_counts, computed_at)"
+                + " values (:org, :project, :day, cast(:counts as jsonb), now())")
+        .param("org", org.getId())
+        .param("project", projectId)
+        .param("day", day)
+        .param("counts", statusCounts)
         .update();
   }
 

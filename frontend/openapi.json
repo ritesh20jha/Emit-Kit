@@ -2348,7 +2348,7 @@
     },
     "/orgs/{orgId}/analytics": {
       "get": {
-        "operationId": "report",
+        "operationId": "getAnalytics",
         "parameters": [
           {
             "in": "path",
