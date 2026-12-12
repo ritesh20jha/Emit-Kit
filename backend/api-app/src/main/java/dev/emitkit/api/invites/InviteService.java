@@ -22,15 +22,17 @@ import dev.emitkit.domain.RoleSource;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.LockModeType;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -46,6 +48,9 @@ public class InviteService {
 
   /** The one 404 detail for an unknown invite, a flag-off org, and a caller outside the org. */
   static final String INVITE_NOT_FOUND = "invite not found";
+
+  /** The 409 detail when the caller is already a member of the org. */
+  private static final String ALREADY_MEMBER = "you are already a member of this organization";
 
   private final OrgAccessService orgAccess;
   private final FeatureFlags flags;
@@ -113,11 +118,20 @@ public class InviteService {
     Instant now = clock.instant();
     String email = request.email().toLowerCase(Locale.ROOT);
 
-    List<OrgInvite> pendingForEmail = invites.findByOrgIdAndEmailAndAcceptedAtIsNull(orgId, email);
-    if (pendingForEmail.stream().anyMatch(invite -> !invite.isExpired(now))) {
-      throw new AppException(ErrorCode.CONFLICT, "an invite for this email is already pending");
+    // Each candidate is re-checked under its own lock, so a resend that renewed it in the meantime
+    // is not deleted. A row that vanished or was accepted meanwhile is no longer pending: skip it.
+    List<OrgInvite> expired = new ArrayList<>();
+    for (OrgInvite candidate : invites.findByOrgIdAndEmailAndAcceptedAtIsNull(orgId, email)) {
+      Optional<OrgInvite> locked = lockFresh(candidate.getId());
+      if (locked.isEmpty() || locked.get().isAccepted()) {
+        continue;
+      }
+      if (!locked.get().isExpired(now)) {
+        throw new AppException(ErrorCode.CONFLICT, "an invite for this email is already pending");
+      }
+      expired.add(locked.get());
     }
-    invites.deleteAll(pendingForEmail);
+    invites.deleteAll(expired);
 
     String inviteId = Ids.newUlid();
     String rawToken = InviteToken.generate();
@@ -177,10 +191,9 @@ public class InviteService {
     if (!flags.isEnabled(FeatureFlag.INVITES, invite.getOrgId())) {
       throw inviteNotFound();
     }
-    // The token lookup above put this entity in the persistence context. A lock taken afterwards
-    // would hand back that cached copy, so a second concurrent accept would still see the invite
-    // as pending. Refreshing under the lock reads the state committed by the first accept.
-    entityManager.refresh(invite, LockModeType.PESSIMISTIC_WRITE);
+    // Lock first, then read the state: a row deleted since the token lookup is a 404, and the state
+    // checks below see whatever the first concurrent accept committed.
+    lockFresh(invite.getId()).orElseThrow(() -> inviteNotFound());
 
     Instant now = clock.instant();
     if (invite.isAccepted()) {
@@ -191,19 +204,27 @@ public class InviteService {
     }
     OrgMemberId memberId = new OrgMemberId(invite.getOrgId(), userId);
     if (orgMembers.existsById(memberId)) {
-      throw new AppException(ErrorCode.CONFLICT, "you are already a member of this organization");
+      throw new AppException(ErrorCode.CONFLICT, ALREADY_MEMBER);
     }
-    orgMembers.save(new OrgMember(invite.getOrgId(), userId, invite.getRole(), RoleSource.MANUAL));
+    try {
+      orgMembers.saveAndFlush(
+          new OrgMember(invite.getOrgId(), userId, invite.getRole(), RoleSource.MANUAL));
+    } catch (DataIntegrityViolationException e) {
+      // A membership inserted after existsById (a concurrent accept or sync) wins the race.
+      throw new AppException(ErrorCode.CONFLICT, ALREADY_MEMBER);
+    }
     invite.accept(userId, now);
     return new AcceptInviteResponse(invite.getOrgId(), invite.getRole());
   }
 
   /**
-   * Loads an invite under its row lock for an admin action. An unknown invite, a flag-off org and a
-   * caller outside the org all give the same 404. A member without MEMBER_ROLE_EDIT gets 403.
+   * Loads an invite for an admin action. An unknown invite, a flag-off org and a caller outside the
+   * org all give the same 404, and the checks run before the row lock is taken. A member without
+   * MEMBER_ROLE_EDIT gets 403. The state is read under the lock, so the caller sees the committed
+   * state and a row deleted meanwhile is a 404.
    */
   private OrgInvite loadForAdmin(String inviteId) {
-    OrgInvite invite = invites.findByIdForUpdate(inviteId).orElseThrow(() -> inviteNotFound());
+    OrgInvite invite = invites.findById(inviteId).orElseThrow(() -> inviteNotFound());
     if (!flags.isEnabled(FeatureFlag.INVITES, invite.getOrgId())) {
       throw inviteNotFound();
     }
@@ -215,7 +236,19 @@ public class InviteService {
       }
       throw e;
     }
-    return invite;
+    return lockFresh(inviteId).orElseThrow(() -> inviteNotFound());
+  }
+
+  /**
+   * Takes the row lock on an invite and reloads its state under that lock. The lock query alone
+   * returns the copy already in the persistence context, which may predate a commit by a concurrent
+   * accept, resend, cancel or create, so the refresh is what makes the state fresh. Empty when the
+   * row no longer exists.
+   */
+  private Optional<OrgInvite> lockFresh(String inviteId) {
+    Optional<OrgInvite> locked = invites.findByIdForUpdate(inviteId);
+    locked.ifPresent(entityManager::refresh);
+    return locked;
   }
 
   private InviteCreated invited(OrgInvite invite, Instant now) {

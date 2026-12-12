@@ -127,6 +127,7 @@ class INV01InvitesIT {
 
   @AfterEach
   void cleanUp() {
+    flags.resetAll();
     for (String orgId : orgIds) {
       jdbc.sql("delete from org_invites where org_id = :org").param("org", orgId).update();
       jdbc.sql("delete from outbox_events where org_id = :org").param("org", orgId).update();

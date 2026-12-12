@@ -120,12 +120,35 @@ class INV01SchemaIT extends PostgresIT {
   @Test
   void pendingForEmail_returnsOnlyPendingForThatOrgAndEmail() {
     OrgInvite pending = invites.saveAndFlush(invite("a@example.com", "hash-p", "enc", T1));
-    OrgInvite other = invites.saveAndFlush(invite("other@example.com", "hash-o", "enc", T1));
+    OrgInvite accepted = invites.saveAndFlush(invite("a@example.com", "hash-a", "enc", T2));
+    accepted.accept(userId, T2);
+    invites.saveAndFlush(accepted);
+    String otherOrgId =
+        orgs.saveAndFlush(
+                new Organization(
+                    null, "github", Ids.newUlid(), "inv-" + Ids.newUlid(), "Other", false, null))
+            .getId();
+    try {
+      // Same email, pending, but in another org: the finder must not return it.
+      invites.saveAndFlush(
+          new OrgInvite(
+              Ids.newUlid(),
+              otherOrgId,
+              "a@example.com",
+              Role.EDITOR,
+              "hash-other-org",
+              "enc",
+              userId,
+              T3,
+              LATER));
 
-    assertThat(invites.findByOrgIdAndEmailAndAcceptedAtIsNull(orgId, "a@example.com"))
-        .extracting(OrgInvite::getId)
-        .containsExactly(pending.getId());
-    assertThat(other.getEmail()).isEqualTo("other@example.com");
+      assertThat(invites.findByOrgIdAndEmailAndAcceptedAtIsNull(orgId, "a@example.com"))
+          .extracting(OrgInvite::getId)
+          .containsExactly(pending.getId());
+    } finally {
+      deleteInvites();
+      jdbc.update("DELETE FROM organizations WHERE id = ?", otherOrgId);
+    }
   }
 
   @Test

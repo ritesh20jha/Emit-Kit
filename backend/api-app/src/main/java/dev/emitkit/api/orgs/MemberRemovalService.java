@@ -11,7 +11,6 @@ import dev.emitkit.domain.OrgMemberRepository;
 import dev.emitkit.domain.Organization;
 import dev.emitkit.domain.OrganizationRepository;
 import dev.emitkit.domain.Role;
-import dev.emitkit.domain.RoleSource;
 import dev.emitkit.vcs.VcsProvider;
 import dev.emitkit.vcs.ratelimit.RateLimitPolicy;
 import java.util.Objects;
@@ -47,21 +46,17 @@ public class MemberRemovalService {
   }
 
   /**
-   * Whether the next GitHub sync will restore {@code targetUserId}'s membership. A manual member is
-   * never restored, so the answer is false without asking GitHub. A sync member is restored when
-   * GitHub still lists the organization for them. If the GitHub lookup fails, the answer is true,
-   * because the member may still be on GitHub. Runs without a transaction, so no database
-   * connection is held across the network call.
+   * Whether the next GitHub sync will restore {@code targetUserId}'s membership. Sync re-adds any
+   * user who is still in the GitHub organization and has no membership row, whatever their old role
+   * source was, so the answer is whether GitHub still lists the organization for them. If the
+   * GitHub lookup fails, the answer is true, because the member may still be on GitHub. Runs
+   * without a transaction, so no database connection is held across the network call.
    */
   public boolean willReturnOnSync(String orgId, String targetUserId) {
     orgAccess.require(orgId, Permission.MEMBER_ROLE_EDIT);
-    OrgMember target =
-        orgMembers
-            .findById(new OrgMemberId(orgId, targetUserId))
-            .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "member not found"));
-    if (target.getRoleSource() != RoleSource.SYNC) {
-      return false;
-    }
+    orgMembers
+        .findById(new OrgMemberId(orgId, targetUserId))
+        .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "member not found"));
     Organization org =
         organizations
             .findById(orgId)

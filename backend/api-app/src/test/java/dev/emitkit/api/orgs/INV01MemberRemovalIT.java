@@ -124,6 +124,7 @@ class INV01MemberRemovalIT {
 
   @AfterEach
   void cleanUp() {
+    flags.resetAll();
     for (String orgId : orgIds) {
       jdbc.sql("delete from org_invites where org_id = :org").param("org", orgId).update();
       jdbc.sql("delete from outbox_events where org_id = :org").param("org", orgId).update();
@@ -191,19 +192,35 @@ class INV01MemberRemovalIT {
   }
 
   @Test
-  void removeManualMember_returnsWillReturnOnSyncFalse_andSkipsGitHub() throws Exception {
+  void removeManualMember_notInGitHubOrg_returnsWillReturnOnSyncFalse() throws Exception {
     Organization org = newOrg();
     User admin = addMember(org, ADMIN, RoleSource.SYNC);
     User target = addMember(org, VIEWER, RoleSource.MANUAL);
-    // GitHub lists the org, but a manual member is never restored by sync.
-    vcs.orgs(new VcsOrg(org.getVcsOrgId(), "acme", "Acme", false, VcsRole.MEMBER));
+    // Sync re-adds any user still in the GitHub org, so a manual member gone from it stays gone.
+    vcs.orgs(new VcsOrg("gh-some-other-org", "other", "Other", false, VcsRole.MEMBER));
 
     remove(org, target.getId(), admin)
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.willReturnOnSync").value(false));
 
     assertThat(memberExists(org, target)).isFalse();
-    assertThat(vcs.calls("listOrgs")).isEmpty();
+    assertThat(vcs.calls("listOrgs")).isNotEmpty();
+  }
+
+  @Test
+  void removeManualMember_stillInGitHubOrg_returnsWillReturnOnSyncTrue() throws Exception {
+    Organization org = newOrg();
+    User admin = addMember(org, ADMIN, RoleSource.SYNC);
+    User target = addMember(org, VIEWER, RoleSource.MANUAL);
+    // Sync re-adds any user still in the GitHub org, whatever their old role source was.
+    vcs.orgs(new VcsOrg(org.getVcsOrgId(), "acme", "Acme", false, VcsRole.MEMBER));
+
+    remove(org, target.getId(), admin)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.willReturnOnSync").value(true));
+
+    assertThat(memberExists(org, target)).isFalse();
+    assertThat(vcs.calls("listOrgs")).isNotEmpty();
   }
 
   // ---- last admin, flag, roles, not found ----------------------------------------------------
