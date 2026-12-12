@@ -335,6 +335,20 @@ class TOK01TokensIT {
     mvc.perform(get(TOKENS, beta.getId()).with(signedInAs(outsider))).andExpect(status().isOk());
   }
 
+  @Test
+  void openApi_documentsTokenEndpoints() throws Exception {
+    mvc.perform(get("/v3/api-docs"))
+        .andExpect(status().isOk())
+        // Paths are relative to the single server, which is /api/v1 (see OpenApiConfig).
+        .andExpect(jsonPath("$.servers[0].url").value("/api/v1"))
+        .andExpect(jsonPath("$.paths['/orgs/{orgId}/tokens'].get").isNotEmpty())
+        .andExpect(jsonPath("$.paths['/orgs/{orgId}/tokens'].post").isNotEmpty())
+        .andExpect(jsonPath("$.paths['/tokens/{tid}'].delete").isNotEmpty())
+        .andExpect(jsonPath("$.components.schemas.CreateTokenRequest").isNotEmpty())
+        .andExpect(jsonPath("$.components.schemas.TokenResponse").isNotEmpty())
+        .andExpect(jsonPath("$.components.schemas.CreateTokenResponse").isNotEmpty());
+  }
+
   private ResultActions createAs(Organization org, User user, String body) throws Exception {
     return mvc.perform(
         post(TOKENS, org.getId())

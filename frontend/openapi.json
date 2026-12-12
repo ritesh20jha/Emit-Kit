@@ -532,6 +532,77 @@
         ],
         "type": "object"
       },
+      "CreateTokenRequest": {
+        "properties": {
+          "expiresAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 0,
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "scopes"
+        ],
+        "type": "object"
+      },
+      "CreateTokenResponse": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "createdAt",
+          "expiresAt",
+          "id",
+          "name",
+          "prefix",
+          "scopes",
+          "token"
+        ],
+        "type": "object"
+      },
       "Decision": {
         "enum": [
           "APPROVED",
@@ -2026,6 +2097,57 @@
         ],
         "type": "string"
       },
+      "TokenResponse": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "createdAt",
+          "createdBy",
+          "expiresAt",
+          "id",
+          "lastUsedAt",
+          "name",
+          "prefix",
+          "scopes"
+        ],
+        "type": "object"
+      },
       "TriggerRunRequest": {
         "properties": {
           "dryRun": {
@@ -2701,6 +2823,79 @@
         "summary": "Create a project for an existing or a new repository",
         "tags": [
           "Projects"
+        ]
+      }
+    },
+    "/orgs/{orgId}/tokens": {
+      "get": {
+        "operationId": "list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TokenResponse"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "List the active API tokens of an organization",
+        "tags": [
+          "API tokens"
+        ]
+      },
+      "post": {
+        "operationId": "create",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateTokenResponse"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "Create an API token; the plaintext is returned only in this response",
+        "tags": [
+          "API tokens"
         ]
       }
     },
@@ -3991,6 +4186,30 @@
           "Spec sources"
         ]
       }
+    },
+    "/tokens/{tid}": {
+      "delete": {
+        "operationId": "revoke",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "summary": "Revoke an API token",
+        "tags": [
+          "API tokens"
+        ]
+      }
     }
   },
   "servers": [
@@ -4018,6 +4237,10 @@
     {
       "description": "Cron schedules that start a run of a spec source.",
       "name": "Schedules"
+    },
+    {
+      "description": "Org-scoped API tokens, shown in plaintext once.",
+      "name": "API tokens"
     },
     {
       "description": "Platform operator views. Platform admins only.",
