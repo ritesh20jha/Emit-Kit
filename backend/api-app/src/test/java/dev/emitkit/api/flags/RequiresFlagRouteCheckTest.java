@@ -34,10 +34,10 @@ class RequiresFlagRouteCheckTest {
 
   @Test
   void unknownVariable_reported() {
-    assertThat(RequiresFlagRouteCheck.problems(flag(false), Set.of("/api/v1/tokens/{tid}")))
+    assertThat(RequiresFlagRouteCheck.problems(flag(false), Set.of("/api/v1/widgets/{wid}")))
         .singleElement()
         .asString()
-        .contains("/api/v1/tokens/{tid}");
+        .contains("/api/v1/widgets/{wid}");
   }
 
   @Test

@@ -50,7 +50,10 @@ class FlagOrgResolver {
               new OrgQuery(
                   "SELECT p.org_id FROM spec_sources s JOIN projects p ON p.id = s.project_id"
                       + " WHERE s.id = ?",
-                  "spec source not found")));
+                  "spec source not found")),
+          Map.entry(
+              "tid",
+              new OrgQuery("SELECT org_id FROM api_tokens WHERE id = ?", "token not found")));
 
   /**
    * What the interceptor needs for a route: the owning org, empty when the row does not exist, and
