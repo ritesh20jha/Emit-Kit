@@ -158,6 +158,7 @@ class OpenApiSnapshotTest {
             "/orgs/{orgId}/vcs-repos",
             "/orgs/{orgId}/vcs-repos/{owner}/{repo}/spec-check",
             "/orgs/{orgId}/audit",
+            "/orgs/{orgId}/analytics",
             "/projects/{id}",
             "/projects/{id}/webhook",
             "/projects/{id}/config",
