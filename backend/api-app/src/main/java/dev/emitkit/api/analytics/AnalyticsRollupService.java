@@ -51,15 +51,18 @@ public class AnalyticsRollupService {
     this.clock = clock;
   }
 
-  /** Rolls up one UTC day, for every project. */
+  /** Rolls up one UTC day, for every project. Returns the number of rows written. */
   @Transactional
-  public void rollupDay(LocalDate day) {
-    rollupRange(day, day);
+  public int rollupDay(LocalDate day) {
+    return rollupRange(day, day);
   }
 
-  /** Rolls up the UTC days {@code from} to {@code to}, both inclusive, for every project. */
+  /**
+   * Rolls up the UTC days {@code from} to {@code to}, both inclusive, for every project. Returns
+   * the number of rows written. Nothing is written when {@code from} is after {@code to}.
+   */
   @Transactional
-  public void rollupRange(LocalDate from, LocalDate to) {
+  public int rollupRange(LocalDate from, LocalDate to) {
     Instant fromAt = from.atStartOfDay().toInstant(ZoneOffset.UTC);
     Instant toAt = to.plusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC);
     Instant computedAt = Instant.now(clock);
@@ -67,6 +70,7 @@ public class AnalyticsRollupService {
     for (DailyAggregate row : rows) {
       upsert(row, computedAt);
     }
+    return rows.size();
   }
 
   private void upsert(DailyAggregate row, Instant computedAt) {
