@@ -175,6 +175,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orgs/{orgId}/publish-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the registry credentials of an organization */
+        get: operations["list"];
+        put?: never;
+        /** Create a registry credential; its secret is stored encrypted */
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{orgId}/publish-credentials/{cid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update a registry credential; a secret in the body rotates it */
+        put: operations["update"];
+        post?: never;
+        /** Delete a registry credential that no publish target uses */
+        delete: operations["delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orgs/{orgId}/vcs-repos": {
         parameters: {
             query?: never;
@@ -699,6 +735,12 @@ export interface components {
             version: number;
             versionStrategy: components["schemas"]["VersionStrategy"];
         };
+        Create: {
+            metadata?: Record<string, never> | null;
+            name: string;
+            registry: components["schemas"]["PublishRegistry"];
+            secret: Record<string, never>;
+        };
         CreateProjectRequest: {
             defaultBranch: string;
             mode: components["schemas"]["Mode"];
@@ -716,6 +758,9 @@ export interface components {
             specPath?: string | null;
             url?: string | null;
             urlAuthHeader?: string | null;
+        };
+        CredentialList: {
+            credentials: components["schemas"]["PublishCredentialResponse"][];
         };
         /** @enum {string} */
         Decision: "APPROVED" | "REJECTED";
@@ -867,6 +912,19 @@ export interface components {
             lastRunStatus: components["schemas"]["RunStatus"] | null;
             repoFullName: string;
         };
+        PublishCredentialResponse: {
+            /** Format: date-time */
+            createdAt: string;
+            id: string;
+            metadata: Record<string, never>;
+            name: string;
+            registry: components["schemas"]["PublishRegistry"];
+            /** Format: date-time */
+            rotatedAt: string | null;
+            secretSet: boolean;
+        };
+        /** @enum {string} */
+        PublishRegistry: "NPM" | "PYPI" | "MAVEN_CENTRAL";
         QuotaResponse: {
             /** Format: int32 */
             limit: number;
@@ -1042,6 +1100,11 @@ export interface components {
         TriggerRunRequest: {
             dryRun: boolean;
             specSourceId?: string | null;
+        };
+        Update: {
+            metadata?: Record<string, never> | null;
+            name?: string | null;
+            secret?: Record<string, never> | null;
         };
         UpdateRoleRequest: {
             role: components["schemas"]["Role"];
@@ -1350,6 +1413,102 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ProjectDetail"];
                 };
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialList"];
+                };
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Create"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishCredentialResponse"];
+                };
+            };
+        };
+    };
+    update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: string;
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Update"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishCredentialResponse"];
+                };
+            };
+        };
+    };
+    delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: string;
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
