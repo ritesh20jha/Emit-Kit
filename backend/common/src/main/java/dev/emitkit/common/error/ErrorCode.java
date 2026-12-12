@@ -32,6 +32,8 @@ public enum ErrorCode {
   NOT_FOUND(404),
   VALIDATION_FAILED(400),
   CONFLICT(409),
+  /** An invite that has expired or was already accepted. */
+  GONE(410),
   RATE_LIMITED(429),
   NOT_IMPLEMENTED(501),
   INTERNAL(500);

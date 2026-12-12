@@ -183,6 +183,10 @@ class OpenApiSnapshotTest {
             "/runs/{runId}/artifact",
             "/runs/{runId}/lint",
             "/projects/{id}/versions",
+            "/orgs/{orgId}/invites",
+            "/invites/{iid}",
+            "/invites/{iid}/resend",
+            "/invites/{token}/accept",
             "/admin/health");
   }
 
