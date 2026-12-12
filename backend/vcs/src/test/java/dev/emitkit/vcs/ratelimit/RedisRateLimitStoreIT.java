@@ -11,8 +11,14 @@ import java.net.ServerSocket;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,6 +37,7 @@ class RedisRateLimitStoreIT {
 
   private static final String USER = "octocat";
   private static final String KEY = "ratelimit:" + USER;
+  private static final Logger LOGGER = Logger.getLogger(RedisRateLimitStore.class.getName());
 
   @Container
   static GenericContainer<?> redisContainer =
@@ -149,6 +156,78 @@ class RedisRateLimitStoreIT {
     } finally {
       down.destroy();
     }
+  }
+
+  @Test
+  void all_returnsEveryStoredReadingByUser() {
+    store.record("octocat", 4100, Instant.now().plusSeconds(600));
+    store.record("hubot", 12, Instant.now().plusSeconds(600));
+
+    assertThat(store.all()).containsOnlyKeys("octocat", "hubot");
+    assertThat(store.all().get("hubot").remaining()).isEqualTo(12);
+  }
+
+  @Test
+  void all_ignoresTokenRateLimitBuckets() {
+    // TOK-02 keeps bucket4j buckets under the same ratelimit: prefix, as plain strings.
+    redis.opsForValue().set("ratelimit:token:01TOK", "bucket-state");
+    store.record(USER, 42, futureReset());
+
+    List<LogRecord> logs = capturingLogs(() -> assertThat(store.all()).containsOnlyKeys(USER));
+
+    assertThat(warnings(logs)).isEmpty();
+  }
+
+  @Test
+  void all_emptyWhenNothingStored() {
+    assertThat(store.all()).isEmpty();
+  }
+
+  @Test
+  void all_redisUnreachable_failsOpenToEmptyWithWarning() throws IOException {
+    LettuceConnectionFactory down = new LettuceConnectionFactory("127.0.0.1", closedPort());
+    down.afterPropertiesSet();
+    try {
+      RedisRateLimitStore offline = new RedisRateLimitStore(new StringRedisTemplate(down));
+
+      List<LogRecord> logs = capturingLogs(() -> assertThat(offline.all()).isEmpty());
+
+      assertThat(warnings(logs)).hasSize(1);
+    } finally {
+      down.destroy();
+    }
+  }
+
+  /** Runs {@code action} with this class's log records captured and kept off the console. */
+  private static List<LogRecord> capturingLogs(Runnable action) {
+    List<LogRecord> records = new ArrayList<>();
+    Handler handler =
+        new Handler() {
+          @Override
+          public void publish(LogRecord record) {
+            records.add(record);
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        };
+    boolean useParents = LOGGER.getUseParentHandlers();
+    LOGGER.addHandler(handler);
+    LOGGER.setUseParentHandlers(false);
+    try {
+      action.run();
+    } finally {
+      LOGGER.removeHandler(handler);
+      LOGGER.setUseParentHandlers(useParents);
+    }
+    return records;
+  }
+
+  private static List<LogRecord> warnings(List<LogRecord> logs) {
+    return logs.stream().filter(record -> record.getLevel() == Level.WARNING).toList();
   }
 
   /** A port that was free a moment ago, so nothing listens on it. */

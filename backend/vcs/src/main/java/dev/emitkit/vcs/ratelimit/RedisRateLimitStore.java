@@ -4,11 +4,14 @@ import dev.emitkit.vcs.RateLimit;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.springframework.dao.DataAccessException;
+import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.RedisOperations;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.SessionCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
@@ -25,13 +28,19 @@ import org.springframework.data.redis.core.StringRedisTemplate;
  * <p>The quota is advisory, so this store fails open. {@link #get} returns empty for a missing key
  * and for a hash with a missing or malformed field. When Redis fails (an outage, a timeout, or a
  * key of the wrong type, reported as a {@link DataAccessException}), {@link #get} also returns
- * empty and {@link #record} does nothing; each logs a WARNING and does not throw. A VCS call is
- * never failed by its quota bookkeeping.
+ * empty, {@link #all} returns an empty map, and {@link #record} does nothing; each logs a WARNING
+ * and does not throw. A VCS call is never failed by its quota bookkeeping.
+ *
+ * <p>{@link #all} scans the {@code ratelimit:*} keys and skips {@code ratelimit:token:*}: those are
+ * TOK-02's bucket4j buckets, which share the prefix but are not hashes. It is for the health page,
+ * not for hot paths.
  */
 public final class RedisRateLimitStore implements RateLimitStore {
 
   private static final System.Logger LOG = System.getLogger(RedisRateLimitStore.class.getName());
   private static final Duration GRACE = Duration.ofSeconds(60);
+  private static final String KEY_PREFIX = "ratelimit:";
+  private static final String TOKEN_KEY_PREFIX = "ratelimit:token:";
   private static final String REMAINING = "remaining";
   private static final String RESET_AT = "resetAt";
 
@@ -99,7 +108,33 @@ public final class RedisRateLimitStore implements RateLimitStore {
     }
   }
 
+  /**
+   * Every stored reading keyed by user id, found by SCAN over {@code ratelimit:*} (count 100).
+   * Token buckets ({@code ratelimit:token:*}) are skipped, and each remaining key is read with
+   * {@link #get}, so a key that vanishes mid-scan or is malformed is left out. A Redis failure is
+   * logged and reported as an empty map.
+   */
+  @Override
+  public Map<String, RateLimit> all() {
+    Map<String, RateLimit> readings = new LinkedHashMap<>();
+    try (Cursor<String> keys =
+        redis.scan(ScanOptions.scanOptions().match(KEY_PREFIX + "*").count(100).build())) {
+      while (keys.hasNext()) {
+        String key = keys.next();
+        if (key.startsWith(TOKEN_KEY_PREFIX)) {
+          continue;
+        }
+        String userId = key.substring(KEY_PREFIX.length());
+        get(userId).ifPresent(reading -> readings.put(userId, reading));
+      }
+    } catch (DataAccessException e) {
+      LOG.log(System.Logger.Level.WARNING, "Rate-limit readings not listed; Redis failed", e);
+      return Map.of();
+    }
+    return readings;
+  }
+
   private static String key(String userId) {
-    return "ratelimit:" + userId;
+    return KEY_PREFIX + userId;
   }
 }
