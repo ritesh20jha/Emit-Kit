@@ -30,6 +30,7 @@ import dev.emitkit.api.runs.VersionService;
 import dev.emitkit.api.schedules.ScheduleService;
 import dev.emitkit.api.spec.LintRateLimiter;
 import dev.emitkit.api.spec.SpecHistoryService;
+import dev.emitkit.api.tokens.TokenService;
 import dev.emitkit.api.webhooks.DeliveryDeduper;
 import dev.emitkit.api.webhooks.WebhookDispatcher;
 import dev.emitkit.common.secret.SecretCipher;
@@ -108,6 +109,7 @@ class CON03ContractTest {
   @MockitoBean private DeliveryDeduper deliveryDeduper;
   @MockitoBean private WebhookDispatcher webhookDispatcher;
   @MockitoBean private AuditQueryService auditQueryService;
+  @MockitoBean private TokenService tokenService;
   @MockitoBean private AnalyticsService analyticsService;
 
   @Test

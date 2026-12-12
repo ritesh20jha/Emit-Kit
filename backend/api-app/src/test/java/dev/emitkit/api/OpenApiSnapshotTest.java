@@ -158,6 +158,8 @@ class OpenApiSnapshotTest {
             "/orgs/{orgId}/vcs-repos",
             "/orgs/{orgId}/vcs-repos/{owner}/{repo}/spec-check",
             "/orgs/{orgId}/audit",
+            "/orgs/{orgId}/tokens",
+            "/tokens/{tid}",
             "/orgs/{orgId}/publish-credentials",
             "/orgs/{orgId}/publish-credentials/{cid}",
             "/orgs/{orgId}/analytics",
