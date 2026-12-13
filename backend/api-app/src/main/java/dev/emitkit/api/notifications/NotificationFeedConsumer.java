@@ -16,6 +16,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -23,9 +24,14 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * Turns domain events from {@code emitkit.events} into feed rows, one per recipient, and tells each
  * recipient that gained a row over Redis. A message that cannot be handled is rejected without
- * requeue, so it lands on the dead-letter queue instead of looping.
+ * requeue, so it lands on the dead-letter queue instead of looping. Tests set {@code
+ * emitkit.feed.consumer.enabled=false} so no bean connects to a broker unless a test opts in.
  */
 @Component
+@ConditionalOnProperty(
+    name = "emitkit.feed.consumer.enabled",
+    havingValue = "true",
+    matchIfMissing = true)
 class NotificationFeedConsumer {
 
   private static final Logger LOG = LoggerFactory.getLogger(NotificationFeedConsumer.class);
@@ -60,8 +66,7 @@ class NotificationFeedConsumer {
       queues = NotificationFeedTopology.QUEUE,
       containerFactory = NotificationFeedTopology.LISTENER_FACTORY,
       concurrency = "1",
-      ackMode = "AUTO",
-      autoStartup = "${emitkit.feed.consumer.auto-startup:true}")
+      ackMode = "AUTO")
   void onEvent(Message message) {
     String messageId = message.getMessageProperties().getMessageId();
     DomainEvent event;

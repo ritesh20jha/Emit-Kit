@@ -66,7 +66,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 @SpringBootTest(
     properties = {
       "emitkit.vault.cipher=local",
-      "emitkit.feed.consumer.auto-startup=true",
+      "emitkit.feed.consumer.enabled=true",
       GitHubTestCredentials.CLIENT_ID,
       GitHubTestCredentials.CLIENT_SECRET
     })

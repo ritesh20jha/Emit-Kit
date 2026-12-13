@@ -52,8 +52,8 @@ tasks.withType<Test>().configureEach {
 // The convention plugin disables bootJar until a main class exists; api-app has one now.
 tasks.named("bootJar") { enabled = true }
 
-// The feed consumer (NTF-06) must not start in test contexts without a test broker: they would connect
-// to localhost:5672, the dev broker. NTF06ConsumerIT turns it back on.
+// The feed consumer bean (NTF-06) is not created in test contexts, so none of them connects to the dev
+// broker on localhost:5672. NTF06ConsumerIT turns it back on with an inline property.
 tasks.withType<Test>().configureEach {
-    systemProperty("emitkit.feed.consumer.auto-startup", "false")
+    systemProperty("emitkit.feed.consumer.enabled", "false")
 }
