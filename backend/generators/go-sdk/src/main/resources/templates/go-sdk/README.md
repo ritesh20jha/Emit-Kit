@@ -1,0 +1,36 @@
+# go-sdk templates
+
+Template contract version: 1
+
+The Go SDK generator emits a Go module under `sdk/go/`: `go.mod`, the client with its functional
+options and credential options, the `APIError` type, a user-owned `custom/` package stub, and the
+SDK's README. Paths in the table are relative to `sdk/go/`. Every generated file except the custom
+stub is overwritten on each generation run.
+
+## Templates
+
+| Template | Output |
+|---|---|
+| `go.mod` | `go.mod` |
+| `client.go` | `client.go` |
+| `errors.go` | `errors.go` |
+| `custom-doc.go` | `custom/doc.go` |
+| `README.md` | `README.md` |
+
+## Context variables
+
+| Variable | Type | Description |
+|---|---|---|
+| `packageName` | string | Go package name: the last element of the module path, lower-case letters and digits only, with `sdk` added when it is empty, starts with a digit or is a Go keyword |
+| `modulePath` | string | the configured Go module path, such as `github.com/acme/pets-sdk`, as written in `go.mod` and the install command |
+| `clientName` | string | client type name, PascalCase of the API title ending in `Client`; used for the type, its constructor and the option types |
+| `title` | string | API title on one line, as plain text |
+| `version` | string | package version from the run, as plain text |
+| `defaultBaseUrl` | string | default base URL as plain text, empty when none |
+| `defaultBaseUrlLiteral` | string | default base URL as a Go string literal, `""` when none |
+| `hasDefaultBaseUrl` | boolean | whether a default base URL exists |
+| `securityOptions` | list | `client.go` and `README.md`: one item per credential option, sorted by scheme name; inside it `scheme`, `option`, `signature` and `text` apply |
+| `scheme` | string | `securityOptions` section: the security scheme name from the spec |
+| `option` | string | `securityOptions` section: the option function name, such as `WithBearerAuth` |
+| `signature` | string | `securityOptions` section: the parameter list of the option function, such as `token string` |
+| `text` | string | `securityOptions` section of `client.go`: the Go source of the option function, with its doc comment |

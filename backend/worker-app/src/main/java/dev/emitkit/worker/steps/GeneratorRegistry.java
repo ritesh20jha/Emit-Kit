@@ -6,6 +6,7 @@ import dev.emitkit.gen.cli.CliGenerator;
 import dev.emitkit.gen.core.Generator;
 import dev.emitkit.gen.core.GeneratorId;
 import dev.emitkit.gen.docs.DocsGenerator;
+import dev.emitkit.gen.gosdk.GoSdkGenerator;
 import dev.emitkit.gen.javasdk.JavaSdkGenerator;
 import dev.emitkit.gen.mcp.McpGenerator;
 import dev.emitkit.gen.pythonsdk.PythonSdkGenerator;
@@ -27,6 +28,7 @@ public final class GeneratorRegistry {
             new TypeScriptSdkGenerator(),
             new PythonSdkGenerator(),
             new JavaSdkGenerator(),
+            new GoSdkGenerator(),
             new CliGenerator(),
             new McpGenerator(),
             new DocsGenerator(),

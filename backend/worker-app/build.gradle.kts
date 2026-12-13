@@ -13,6 +13,7 @@ dependencies {
     implementation(project(":generators:typescript-sdk"))
     implementation(project(":generators:python-sdk"))
     implementation(project(":generators:java-sdk"))
+    implementation(project(":generators:go-sdk"))
     implementation(project(":generators:cli"))
     implementation(project(":generators:mcp"))
     implementation(project(":generators:docs"))
