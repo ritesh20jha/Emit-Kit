@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Panel } from "@/features/projects";
+import { useFeature } from "@/lib/features";
 import type { ConfigResponse } from "./api";
 import {
   BREAKING_LABELS,
@@ -12,7 +13,8 @@ import {
 } from "./schema";
 
 /** The settings as text, for a member who may view them but not change them. Shows the same rows the form does. */
-export function ReadOnlyConfig({ config }: { config: ConfigResponse }) {
+export function ReadOnlyConfig({ config, orgId }: { config: ConfigResponse; orgId: string }) {
+  const testsOn = useFeature("SDK_TESTS", orgId);
   const languages = (config.sdkLanguages ?? []).filter(isSdkLanguage);
   const sdk = config.outputs.includes("SDK");
   return (
@@ -41,6 +43,28 @@ export function ReadOnlyConfig({ config }: { config: ConfigResponse }) {
             <Row label="Maven artifact ID" mono>{config.mavenArtifactId ?? "Not set"}</Row>
           </>
         )}
+        {languages.includes("go") && (
+          <Row label="Go module path" mono>
+            {config.goModulePath ?? "Not set"}
+          </Row>
+        )}
+        {languages.includes("csharp") && (
+          <Row label="NuGet package ID" mono>
+            {config.nugetPackageId ?? "Not set"}
+          </Row>
+        )}
+        {languages.includes("kotlin") && (
+          <>
+            <Row label="Kotlin group ID" mono>{config.kotlinGroupId ?? "Not set"}</Row>
+            <Row label="Kotlin artifact ID" mono>{config.kotlinArtifactId ?? "Not set"}</Row>
+          </>
+        )}
+        {config.outputs.includes("DOCS_SITE") && (
+          <Row label="Docs base path" mono>
+            {config.docsSiteBasePath || "Site root"}
+          </Row>
+        )}
+        {sdk && testsOn && <Row label="Generate SDK tests">{config.generateTests ? "Yes" : "No"}</Row>}
         <Row label="Versioning">{VERSION_LABELS[config.versionStrategy]}</Row>
         <Row label="Breaking-change policy">{BREAKING_LABELS[config.breakingGate]}</Row>
         <Row label="Lint policy">{LINT_LABELS[config.lintFailOn]}</Row>
