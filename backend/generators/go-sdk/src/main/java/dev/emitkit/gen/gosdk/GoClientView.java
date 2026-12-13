@@ -31,6 +31,7 @@ record GoClientView(
   private static final Set<String> PREDECLARED =
       Set.of(
           "any",
+          "append",
           "bool",
           "byte",
           "cap",

@@ -22,6 +22,7 @@ class GoClientViewTest {
     "example.com/main, mainsdk",
     "example.com/type, typesdk",
     "example.com/string, stringsdk",
+    "example.com/append, appendsdk",
     "example.com/2fa, sdk2fa",
     "example.com/---, sdk",
     "v2, v2"
