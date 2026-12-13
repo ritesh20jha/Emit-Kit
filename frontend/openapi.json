@@ -5520,12 +5520,12 @@
       "name": "Analytics"
     },
     {
-      "description": "Channels that notifications are delivered to.",
-      "name": "Notifications"
-    },
-    {
       "description": "Invitations to join an organization, sent by email.",
       "name": "Invites"
+    },
+    {
+      "description": "Channels that notifications are delivered to.",
+      "name": "Notifications"
     },
     {
       "description": "The log of a run, read whole or streamed.",

@@ -1,5 +1,6 @@
 package dev.emitkit.spec.naming;
 
+import static dev.emitkit.spec.naming.Language.GO;
 import static dev.emitkit.spec.naming.Language.JAVA;
 import static dev.emitkit.spec.naming.Language.PYTHON;
 import static dev.emitkit.spec.naming.Language.TYPESCRIPT;
@@ -175,5 +176,34 @@ class NameStrategyTest {
     assertThat(ts.member("arguments")).isEqualTo("arguments_");
     assertThat(ts.member("eval")).isEqualTo("eval_");
     assertThat(NameStrategy.forLanguage(JAVA).member("yield")).isEqualTo("yield_");
+  }
+
+  @Test
+  void goMembersAndTypesAreExported() {
+    var go = NameStrategy.forLanguage(GO);
+    assertThat(go.member("pet_id")).isEqualTo("PetId");
+    assertThat(go.type("list-pets")).isEqualTo("ListPets");
+    assertThat(go.member("class")).isEqualTo("Class");
+    assertThat(go.member("2fa")).isEqualTo("X2fa");
+    assertThat(go.type("2fa")).isEqualTo("X2fa");
+  }
+
+  @Test
+  void goFilesAreSnakeCase() {
+    var go = NameStrategy.forLanguage(GO);
+    assertThat(go.file("Pet Store")).isEqualTo("pet_store");
+    assertThat(go.file("HTTPServer")).isEqualTo("http_server");
+  }
+
+  @Test
+  void existingLanguagesAreUnchangedByGo() {
+    assertThat(NameStrategy.forLanguage(JAVA).file("pet store")).isEqualTo("PetStore");
+    assertThat(NameStrategy.forLanguage(TYPESCRIPT).member("2fa")).isEqualTo("_2fa");
+  }
+
+  @ParameterizedTest
+  @CsvSource({"type, true", "func, true", "Type, false", "string, false"})
+  void goReservedWords(String name, boolean reserved) {
+    assertThat(NameStrategy.forLanguage(GO).isReserved(name)).isEqualTo(reserved);
   }
 }
