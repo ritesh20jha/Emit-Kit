@@ -16,6 +16,9 @@ import dev.emitkit.api.auth.GitHubUserService;
 import dev.emitkit.api.auth.LoginSuccessHandler;
 import dev.emitkit.api.config.SecurityConfig;
 import dev.emitkit.api.error.ProblemDetailsAdvice;
+import dev.emitkit.api.notifications.FeedAccess;
+import dev.emitkit.api.notifications.FeedStreamService;
+import dev.emitkit.api.notifications.NotificationFeedService;
 import dev.emitkit.api.invites.InviteService;
 import dev.emitkit.api.orgs.MemberRemovalService;
 import dev.emitkit.api.orgs.OrgSyncService;
@@ -121,6 +124,9 @@ class CON02ContractTest {
   @MockitoBean private AuditQueryService auditQueryService;
   @MockitoBean private TokenService tokenService;
   @MockitoBean private AnalyticsService analyticsService;
+  @MockitoBean private NotificationFeedService notificationFeedService;
+  @MockitoBean private FeedAccess feedAccess;
+  @MockitoBean private FeedStreamService feedStreamService;
 
   @Test
   @WithMockUser

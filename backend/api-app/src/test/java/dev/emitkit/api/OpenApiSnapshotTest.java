@@ -148,6 +148,9 @@ class OpenApiSnapshotTest {
     assertThat(paths)
         .containsExactlyInAnyOrder(
             "/me",
+            "/me/notifications",
+            "/me/notifications/read",
+            "/me/notifications/stream",
             "/me/vcs-quota",
             "/me/sync-orgs",
             "/orgs",

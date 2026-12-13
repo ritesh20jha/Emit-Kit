@@ -106,6 +106,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in user's notifications, newest first
+         * @description Pages with an opaque cursor. Pass nextCursor back as cursor for the next page; nextCursor is null on the last page. unreadCount counts the caller's unread rows across every organization. limit defaults to 20 and is clamped to 50.
+         */
+        get: operations["listNotifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/notifications/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark notifications read, by id or all of them
+         * @description Send exactly one of ids (at most 100 row ids) or all set to true. Ids that are not the caller's are ignored. Returns the caller's unread count after the change.
+         */
+        post: operations["markNotificationsRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/notifications/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream the signed-in user's feed state as server-sent events
+         * @description One `feed` event on connect, then one per change to the caller's feed. Each event's id is its seq, which rises across reconnects. The stream closes after 30 minutes, and the client should reconnect.
+         */
+        get: operations["streamFeed"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me/sync-orgs": {
         parameters: {
             query?: never;
@@ -959,6 +1019,13 @@ export interface components {
         Decision: "APPROVED" | "REJECTED";
         /** @enum {string} */
         FeatureFlag: "MULTI_SPEC" | "SPEC_URL" | "API_TOKENS" | "INVITES" | "AUDIT_LOG" | "NOTIFICATIONS" | "IN_APP_FEED" | "SCHEDULES" | "PR_PREVIEWS" | "SDK_GO" | "SDK_CSHARP" | "SDK_KOTLIN" | "OUTPUT_POSTMAN" | "OUTPUT_MOCK" | "OUTPUT_REACT_QUERY" | "OUTPUT_DOCS_SITE" | "SDK_TESTS" | "TEMPLATE_OVERRIDES" | "DIRECT_PUBLISH" | "ANALYTICS" | "OPS_HEALTH";
+        FeedFrame: {
+            latest: components["schemas"]["NotificationItem"] | null;
+            /** Format: int64 */
+            seq: number;
+            /** Format: int64 */
+            unreadCount: number;
+        };
         /** @enum {string} */
         FileStatus: "ADDED" | "MODIFIED" | "UNCHANGED" | "SKIPPED";
         FileView: {
@@ -1028,6 +1095,14 @@ export interface components {
             size: number;
             status: components["schemas"]["FileStatus"];
         };
+        MarkReadRequest: {
+            all?: boolean | null;
+            ids?: string[] | null;
+        };
+        MarkReadResponse: {
+            /** Format: int64 */
+            unreadCount: number;
+        };
         MeResponse: {
             avatarUrl: string;
             features: components["schemas"]["FeatureFlag"][];
@@ -1047,6 +1122,25 @@ export interface components {
         };
         /** @enum {string} */
         Mode: "EXISTING" | "NEW";
+        /** @enum {string} */
+        NotificationEvent: "RUN_FAILED" | "RUN_SUCCEEDED" | "PR_OPENED" | "RELEASE_TAGGED" | "APPROVAL_REQUIRED" | "PUBLISH_FAILED" | "PUBLISH_SUCCEEDED";
+        NotificationItem: {
+            body: string;
+            /** Format: date-time */
+            createdAt: string;
+            event: components["schemas"]["NotificationEvent"];
+            id: string;
+            link: string;
+            /** Format: date-time */
+            readAt: string | null;
+            title: string;
+        };
+        NotificationPage: {
+            items: components["schemas"]["NotificationItem"][];
+            nextCursor: string | null;
+            /** Format: int64 */
+            unreadCount: number;
+        };
         OpChange: {
             changes: components["schemas"]["Change"][];
             op: components["schemas"]["OpRef"];
@@ -1547,6 +1641,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MeResponse"];
+                };
+            };
+        };
+    };
+    listNotifications: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPage"];
+                };
+            };
+        };
+    };
+    markNotificationsRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkReadRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkReadResponse"];
+                };
+            };
+        };
+    };
+    streamFeed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The feed state as server-sent events. Each feed event's data is a FeedFrame JSON object. A heartbeat comment arrives while the feed is idle. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["FeedFrame"];
                 };
             };
         };

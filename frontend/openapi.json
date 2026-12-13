@@ -799,6 +799,34 @@
         ],
         "type": "string"
       },
+      "FeedFrame": {
+        "properties": {
+          "latest": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotificationItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "unreadCount": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "latest",
+          "seq",
+          "unreadCount"
+        ],
+        "type": "object"
+      },
       "FileStatus": {
         "enum": [
           "ADDED",
@@ -1058,6 +1086,38 @@
         ],
         "type": "object"
       },
+      "MarkReadRequest": {
+        "properties": {
+          "all": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "MarkReadResponse": {
+        "properties": {
+          "unreadCount": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unreadCount"
+        ],
+        "type": "object"
+      },
       "MeResponse": {
         "properties": {
           "avatarUrl": {
@@ -1142,6 +1202,84 @@
           "NEW"
         ],
         "type": "string"
+      },
+      "NotificationEvent": {
+        "enum": [
+          "RUN_FAILED",
+          "RUN_SUCCEEDED",
+          "PR_OPENED",
+          "RELEASE_TAGGED",
+          "APPROVAL_REQUIRED",
+          "PUBLISH_FAILED",
+          "PUBLISH_SUCCEEDED"
+        ],
+        "type": "string"
+      },
+      "NotificationItem": {
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "event": {
+            "$ref": "#/components/schemas/NotificationEvent"
+          },
+          "id": {
+            "type": "string"
+          },
+          "link": {
+            "type": "string"
+          },
+          "readAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "body",
+          "createdAt",
+          "event",
+          "id",
+          "link",
+          "readAt",
+          "title"
+        ],
+        "type": "object"
+      },
+      "NotificationPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NotificationItem"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unreadCount": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor",
+          "unreadCount"
+        ],
+        "type": "object"
       },
       "OpChange": {
         "properties": {
@@ -2828,6 +2966,101 @@
         "summary": "Get the signed-in user and their organizations",
         "tags": [
           "Me"
+        ]
+      }
+    },
+    "/me/notifications": {
+      "get": {
+        "description": "Pages with an opaque cursor. Pass nextCursor back as cursor for the next page; nextCursor is null on the last page. unreadCount counts the caller's unread rows across every organization. limit defaults to 20 and is clamped to 50.",
+        "operationId": "listNotifications",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationPage"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "List the signed-in user's notifications, newest first",
+        "tags": [
+          "Notification feed"
+        ]
+      }
+    },
+    "/me/notifications/read": {
+      "post": {
+        "description": "Send exactly one of ids (at most 100 row ids) or all set to true. Ids that are not the caller's are ignored. Returns the caller's unread count after the change.",
+        "operationId": "markNotificationsRead",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkReadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarkReadResponse"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Mark notifications read, by id or all of them",
+        "tags": [
+          "Notification feed"
+        ]
+      }
+    },
+    "/me/notifications/stream": {
+      "get": {
+        "description": "One `feed` event on connect, then one per change to the caller's feed. Each event's id is its seq, which rises across reconnects. The stream closes after 30 minutes, and the client should reconnect.",
+        "operationId": "streamFeed",
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedFrame"
+                }
+              }
+            },
+            "description": "The feed state as server-sent events. Each feed event's data is a FeedFrame JSON object. A heartbeat comment arrives while the feed is idle."
+          }
+        },
+        "summary": "Stream the signed-in user's feed state as server-sent events",
+        "tags": [
+          "Notification feed"
         ]
       }
     },
@@ -4967,6 +5200,10 @@
     {
       "description": "Generation runs: start, read, cancel, rerun and approve them.",
       "name": "Runs"
+    },
+    {
+      "description": "The signed-in user's in-app notification feed.",
+      "name": "Notification feed"
     },
     {
       "description": "Lint a spec without saving it.",

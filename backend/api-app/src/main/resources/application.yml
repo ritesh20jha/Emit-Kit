@@ -65,6 +65,10 @@ emitkit:
     bucket: ${EMITKIT_STORAGE_BUCKET:emitkit-artifacts}
     access-key: ${EMITKIT_STORAGE_ACCESS_KEY:emitkit}
     secret-key: ${EMITKIT_STORAGE_SECRET_KEY:emitkit-secret}
+  # The in-app feed stream: a heartbeat comment every 15s while idle, and the stream closes at 30m.
+  feed:
+    heartbeat: 15s
+    timeout: 30m
 springdoc:
   default-produces-media-type: application/json
 management:
