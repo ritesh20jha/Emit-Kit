@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Panel } from "@/features/projects";
+import { useFeature } from "@/lib/features";
 import type { ConfigResponse } from "./api";
 import {
   BREAKING_LABELS,
@@ -10,11 +11,10 @@ import {
   PROVIDER_LABELS,
   VERSION_LABELS,
 } from "./schema";
-import { useConfigFlags } from "./useConfigFlags";
 
 /** The settings as text, for a member who may view them but not change them. Shows the same rows the form does. */
 export function ReadOnlyConfig({ config, orgId }: { config: ConfigResponse; orgId: string }) {
-  const flags = useConfigFlags(orgId);
+  const testsOn = useFeature("SDK_TESTS", orgId);
   const languages = (config.sdkLanguages ?? []).filter(isSdkLanguage);
   const sdk = config.outputs.includes("SDK");
   return (
@@ -64,7 +64,7 @@ export function ReadOnlyConfig({ config, orgId }: { config: ConfigResponse; orgI
             {config.docsSiteBasePath || "Site root"}
           </Row>
         )}
-        {sdk && flags.has("SDK_TESTS") && <Row label="Generate SDK tests">{config.generateTests ? "Yes" : "No"}</Row>}
+        {sdk && testsOn && <Row label="Generate SDK tests">{config.generateTests ? "Yes" : "No"}</Row>}
         <Row label="Versioning">{VERSION_LABELS[config.versionStrategy]}</Row>
         <Row label="Breaking-change policy">{BREAKING_LABELS[config.breakingGate]}</Row>
         <Row label="Lint policy">{LINT_LABELS[config.lintFailOn]}</Row>

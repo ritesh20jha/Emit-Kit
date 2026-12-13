@@ -36,6 +36,12 @@ describe("v2 output and language rules", () => {
     expect(failures(r)).toContainEqual({ path: "outputs", message: "React Query hooks need the TypeScript SDK." });
   });
 
+  it("accepts React Query with the TypeScript SDK", () => {
+    const r = configSchema.safeParse({ ...base, outputs: ["SDK", "REACT_QUERY"], sdkLanguages: ["typescript"] });
+    expect(failures(r).map((f) => f.message)).not.toContain("React Query hooks need the TypeScript SDK.");
+    expect(r.success).toBe(true);
+  });
+
   it("requires both Kotlin coordinates", () => {
     const r = configSchema.safeParse({
       ...base,

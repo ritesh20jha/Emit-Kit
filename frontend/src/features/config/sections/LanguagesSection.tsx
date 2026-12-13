@@ -12,6 +12,8 @@ export function LanguagesSection({ flags }: { flags: ReadonlySet<FeatureFlag> })
       <Controller
         control={control}
         name="sdkLanguages"
+        // A language change can clear the React Query error, which sits on outputs.
+        rules={{ deps: ["outputs"] }}
         render={({ field, fieldState }) => (
           <CheckGroup
             legend="SDK languages"

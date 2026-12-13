@@ -392,3 +392,64 @@ test("unchecking the SDK output hides the generate-tests toggle", async () => {
   await user.click(sdk);
   expect(screen.queryByRole("checkbox", { name: "Generate SDK tests" })).not.toBeInTheDocument();
 });
+
+test("with every v2 flag off the save body is the v1 body plus the six new fields", async () => {
+  const user = userEvent.setup();
+  const bodies = recordSaves();
+  renderRoute("/projects/p1/config");
+  await editOutputDir(user);
+  expect(await saveBody(user, bodies)).toEqual({
+    outputs: ["SDK", "DOCS"],
+    sdkLanguages: ["typescript"],
+    outputDir: "gen/",
+    npmScope: "acme",
+    pypiName: null,
+    mavenGroupId: null,
+    mavenArtifactId: null,
+    goModulePath: null,
+    nugetPackageId: null,
+    kotlinGroupId: null,
+    kotlinArtifactId: null,
+    docsSiteBasePath: null,
+    generateTests: true,
+    versionStrategy: "EMITKIT_MANAGED",
+    breakingGate: "REQUIRE_APPROVAL",
+    lintFailOn: "ERROR",
+    aiProvider: "gemini",
+    aiModel: "gemini-2.5-flash",
+    aiApiKey: null,
+  });
+});
+
+test("ticking TypeScript clears the React Query error without a save", async () => {
+  enableFlags("OUTPUT_REACT_QUERY");
+  server.use(
+    http.get("/api/v1/projects/:id/config", () =>
+      HttpResponse.json({ ...config, outputs: ["SDK", "REACT_QUERY"], sdkLanguages: ["python"], pypiName: "pets" }),
+    ),
+  );
+  const user = userEvent.setup();
+  const bodies = recordSaves();
+  renderRoute("/projects/p1/config");
+  await editOutputDir(user);
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("React Query hooks need the TypeScript SDK.")).toBeInTheDocument();
+  await user.click(screen.getByRole("checkbox", { name: "TypeScript" }));
+  await waitFor(() =>
+    expect(screen.queryByText("React Query hooks need the TypeScript SDK.")).not.toBeInTheDocument(),
+  );
+  expect(bodies).toHaveLength(0);
+});
+
+test("unticking a selected output whose flag is off saves without it", async () => {
+  server.use(
+    http.get("/api/v1/projects/:id/config", () => HttpResponse.json({ ...config, outputs: ["SDK", "DOCS", "POSTMAN"] })),
+  );
+  const user = userEvent.setup();
+  const bodies = recordSaves();
+  renderRoute("/projects/p1/config");
+  const postman = await screen.findByRole("checkbox", { name: "Postman collection" });
+  expect(postman).toBeChecked();
+  await user.click(postman);
+  expect(await saveBody(user, bodies)).toMatchObject({ outputs: ["SDK", "DOCS"] });
+});
