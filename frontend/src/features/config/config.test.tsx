@@ -348,15 +348,28 @@ test("read-only view omits Generate SDK tests while SDK_TESTS is off", async () 
   expect(screen.queryByText("Generate SDK tests")).not.toBeInTheDocument();
 });
 
-test("read-only view shows Generate SDK tests while SDK_TESTS is on", async () => {
-  // renderRoute's EDITOR setup replaces the /me handler and drops the flags, so this test sets both at once.
+/**
+ * A viewer (EDITOR in org1) whose /me lists the given flags. renderRoute's EDITOR setup replaces the /me handler
+ * and drops the flags, so this sets both at once.
+ */
+function viewerWithFlags(...flags: FeatureFlag[]) {
   const orgs = [{ orgId: "org1", name: "Acme", slug: "acme", isPersonal: false, role: "EDITOR" as const }];
-  server.use(
-    http.get("/api/v1/me", () => HttpResponse.json({ ...defaultMe, orgs, features: ["SDK_TESTS"] })),
-  );
+  server.use(http.get("/api/v1/me", () => HttpResponse.json({ ...defaultMe, orgs, features: flags })));
+}
+
+test("read-only view shows Generate SDK tests while SDK_TESTS is on", async () => {
+  viewerWithFlags("SDK_TESTS");
   renderRoute("/projects/p1/config");
   expect(await screen.findByText("Generate SDK tests")).toBeInTheDocument();
   expect(screen.getByText("Yes")).toBeInTheDocument();
+});
+
+test("read-only view omits Generate SDK tests while the SDK output is off", async () => {
+  viewerWithFlags("SDK_TESTS");
+  server.use(http.get("/api/v1/projects/:id/config", () => HttpResponse.json({ ...config, outputs: ["CLI"] })));
+  renderRoute("/projects/p1/config");
+  await screen.findByText("You have view access. Ask an org admin to change these settings.");
+  expect(screen.queryByText("Generate SDK tests")).not.toBeInTheDocument();
 });
 
 test("a saved language whose flag is off stays visible and checked", async () => {
@@ -367,4 +380,15 @@ test("a saved language whose flag is off stays visible and checked", async () =>
   );
   renderRoute("/projects/p1/config");
   expect(await screen.findByRole("checkbox", { name: "Go" })).toBeChecked();
+  expect(screen.getByLabelText("Go module path")).toBeVisible();
+});
+
+test("unchecking the SDK output hides the generate-tests toggle", async () => {
+  enableFlags("SDK_TESTS");
+  const user = userEvent.setup();
+  renderRoute("/projects/p1/config");
+  const sdk = await screen.findByRole("checkbox", { name: "SDK" });
+  expect(await screen.findByRole("checkbox", { name: "Generate SDK tests" })).toBeInTheDocument();
+  await user.click(sdk);
+  expect(screen.queryByRole("checkbox", { name: "Generate SDK tests" })).not.toBeInTheDocument();
 });
