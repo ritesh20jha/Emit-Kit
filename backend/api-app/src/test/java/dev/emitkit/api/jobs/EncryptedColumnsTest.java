@@ -12,4 +12,10 @@ class EncryptedColumnsTest {
     assertThat(EncryptedColumns.ALL)
         .contains(new EncryptedColumn("publish_credentials", "secret_enc", "id"));
   }
+
+  @Test
+  void notificationChannelTarget_isRegisteredForRewrap() {
+    assertThat(EncryptedColumns.ALL)
+        .contains(new EncryptedColumn("notification_channels", "target_enc", "id"));
+  }
 }

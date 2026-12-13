@@ -311,6 +311,106 @@
         ],
         "type": "string"
       },
+      "ChannelPatchRequest": {
+        "properties": {
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 0,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "ChannelRequest": {
+        "properties": {
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NotificationChannelKind"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 0,
+            "type": "string"
+          },
+          "target": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "target"
+        ],
+        "type": "object"
+      },
+      "ChannelResponse": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NotificationChannelKind"
+          },
+          "lastError": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastErrorAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "createdAt",
+          "enabled",
+          "id",
+          "kind",
+          "lastError",
+          "lastErrorAt",
+          "name",
+          "target"
+        ],
+        "type": "object"
+      },
       "ConfigRequest": {
         "properties": {
           "aiApiKey": {
@@ -1200,6 +1300,14 @@
         "enum": [
           "EXISTING",
           "NEW"
+        ],
+        "type": "string"
+      },
+      "NotificationChannelKind": {
+        "enum": [
+          "EMAIL",
+          "SLACK",
+          "DISCORD"
         ],
         "type": "string"
       },
@@ -3520,6 +3628,200 @@
         ]
       }
     },
+    "/orgs/{orgId}/notification-channels": {
+      "get": {
+        "operationId": "listChannels",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ChannelResponse"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "List the notification channels of an organization, oldest first",
+        "tags": [
+          "Notifications"
+        ]
+      },
+      "post": {
+        "operationId": "createChannel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChannelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelResponse"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "Create a notification channel; its target is stored encrypted",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/orgs/{orgId}/notification-channels/{cid}": {
+      "delete": {
+        "operationId": "deleteChannel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "cid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "summary": "Delete a notification channel and its rules",
+        "tags": [
+          "Notifications"
+        ]
+      },
+      "patch": {
+        "operationId": "updateChannel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "cid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChannelPatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelResponse"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Update a notification channel; absent fields are unchanged",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/orgs/{orgId}/notification-channels/{cid}/test": {
+      "post": {
+        "operationId": "sendTest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "cid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Accepted"
+          }
+        },
+        "summary": "Queue a test notification to the channel, even when it is disabled",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
     "/orgs/{orgId}/projects": {
       "get": {
         "operationId": "listProjects",
@@ -5216,6 +5518,10 @@
     {
       "description": "Daily generation-run counts, success rates and durations.",
       "name": "Analytics"
+    },
+    {
+      "description": "Channels that notifications are delivered to.",
+      "name": "Notifications"
     },
     {
       "description": "Invitations to join an organization, sent by email.",
