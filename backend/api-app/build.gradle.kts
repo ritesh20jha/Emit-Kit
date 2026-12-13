@@ -43,7 +43,17 @@ dependencies {
 // -Dopenapi.update=true (scripts/export-openapi.sh) makes OpenApiSnapshotTest rewrite the committed spec.
 tasks.withType<Test>().configureEach {
     providers.systemProperty("openapi.update").orNull?.let { systemProperty("openapi.update", it) }
+    // Most ITs declare a nested @TestConfiguration, so each gets its own cached context, and each
+    // context owns its own PostgreSQL, Redis and RabbitMQ containers. At Spring's default of 32
+    // cached contexts the 512 MB test heap runs out; 16 evicts (and closes) the oldest ones instead.
+    systemProperty("spring.test.context.cache.maxSize", "16")
 }
 
 // The convention plugin disables bootJar until a main class exists; api-app has one now.
 tasks.named("bootJar") { enabled = true }
+
+// The feed consumer bean (NTF-06) is not created in test contexts, so none of them connects to the dev
+// broker on localhost:5672. NTF06ConsumerIT turns it back on with an inline property.
+tasks.withType<Test>().configureEach {
+    systemProperty("emitkit.feed.consumer.enabled", "false")
+}

@@ -17,6 +17,8 @@ final class EncryptedColumns {
           new EncryptedColumn("project_configs", "ai_api_key_enc", "id"),
           new EncryptedColumn("publish_credentials", "secret_enc", "id"),
           new EncryptedColumn("notification_channels", "target_enc", "id"));
+          new EncryptedColumn("org_invites", "token_enc", "id"),
+          new EncryptedColumn("publish_credentials", "secret_enc", "id"));
 
   private EncryptedColumns() {}
 }
