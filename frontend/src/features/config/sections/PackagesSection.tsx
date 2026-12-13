@@ -26,6 +26,26 @@ export function PackagesSection({ languages }: { languages: readonly SdkLanguage
           </FormField>
         </>
       )}
+      {languages.includes("go") && (
+        <FormField name="goModulePath" label="Go module path" description="For example github.com/acme/pets-sdk.">
+          <Input className="font-mono" />
+        </FormField>
+      )}
+      {languages.includes("csharp") && (
+        <FormField name="nugetPackageId" label="NuGet package ID">
+          <Input className="font-mono" />
+        </FormField>
+      )}
+      {languages.includes("kotlin") && (
+        <>
+          <FormField name="kotlinGroupId" label="Kotlin group ID">
+            <Input className="font-mono" />
+          </FormField>
+          <FormField name="kotlinArtifactId" label="Kotlin artifact ID">
+            <Input className="font-mono" />
+          </FormField>
+        </>
+      )}
     </Panel>
   );
 }

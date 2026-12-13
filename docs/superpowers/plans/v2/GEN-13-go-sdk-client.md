@@ -38,7 +38,13 @@
   | `custom/doc.go` | CUSTOM_STUB | `package custom` with a doc comment saying the folder is user-owned |
   | `README.md` | GENERATED | install (`go get {goModulePath}`), a client example, the option list |
 
-- **Package name:** the last element of `goModulePath`, lowercased, with every character outside `[a-z0-9]` removed; if the result is empty or starts with a digit, `sdk` is prefixed; if it is a Go keyword (`NameStrategy.forLanguage(Language.GO).isReserved`), `sdk` is appended (`example.com/type` → `typesdk`). `github.com/acme/pets-sdk` → `petssdk`. Every generated `.go` file outside `custom/` uses it.
+- **Package name:** derived from `goModulePath` in this order:
+  a. Split the path on `/`. If the last element matches `v[0-9]+` and an earlier element exists, use the earlier element (`github.com/acme/pets-sdk/v2` → `pets-sdk`).
+  b. Strip a trailing `.vN` from the chosen element (gopkg.in style: `gopkg.in/yaml.v3` → `yaml`).
+  c. Lower-case it and remove every character outside `[a-z0-9]`.
+  d. If the result is empty or starts with a digit, prefix `sdk` (`example.com/2fa` → `sdk2fa`).
+  e. If it is a Go keyword (`NameStrategy.forLanguage(Language.GO).isReserved`), `main`, or a Go predeclared identifier, append `sdk` (`example.com/type` → `typesdk`, `example.com/main` → `mainsdk`, `example.com/string` → `stringsdk`).
+  `github.com/acme/pets-sdk` → `petssdk`. Every generated `.go` file outside `custom/` uses it.
 - **Client name** `{Client}`: `NameStrategy.forLanguage(Language.GO).type(info.title)`, with `Client` appended unless the name already ends with it. `Petstore` → `PetstoreClient`, `Multi Tag` → `MultiTagClient`.
 - **`client.go`** (imports exactly the packages the rendered file uses; an unused import is a compile error under `go vet`):
   ```go
@@ -73,13 +79,13 @@
   }
   func (c *{Client}) do(ctx context.Context, r request, out any) error
   ```
-- **Default base URL:** the first server URL when it is absolute `http(s)` and has no `{` template variable (petstore, bookshelf); otherwise `""`. `do` with an empty base URL returns `errors.New("{package}: base URL is required; use WithBaseURL")` without sending anything.
-- **Security options** (`GoSecurity` builds them), one per scheme in the document, sorted by scheme name, named `With` + `NameStrategy.type(schemeName)` (a clash with a fixed option name gets `Auth` appended):
+- **Default base URL:** the first server URL when it is absolute `http(s)` and has no `{` template variable (bookshelf; petstore has no servers); otherwise `""`. `do` with an empty base URL returns `errors.New("{package}: base URL is required; use WithBaseURL")` without sending anything.
+- **Security options** (`GoSecurity` builds them), one per scheme in the document that the SDK can send, sorted by scheme name. A scheme it cannot send (an `http` scheme other than bearer or basic, or an `apiKey` with no name or an `in` other than header, query or cookie) gets no option, and no credential is sent for it. Each option is named `With` + `NameStrategy.type(schemeName)`. Names are compared case-insensitively with the fixed options (`WithBaseURL`, `WithHTTPClient`, `WithHeader`, `WithRequestEditor`) and with the options already chosen. On a clash the name gets `Auth`, then `Auth2`, `Auth3` and so on. Schemes are processed in sorted order, so the result is stable:
   - `http` `bearer`, `oauth2`, `openIdConnect` → `(token string)`, sets `Authorization: Bearer <token>` (the v1 Java rule).
   - `http` `basic` → `(username, password string)`, `req.SetBasicAuth`.
-  - `apiKey` → `(value string)` in the scheme's `in`: header `Set`, query `Add` to `req.URL.RawQuery` via `url.Values`, cookie `req.AddCookie`.
+  - `apiKey` → `(value string)` in the scheme's `in`: header `Set`, query `Set` (the credential overrides a user-supplied parameter of the same name) on `req.URL.RawQuery` via `url.Values`, cookie `req.AddCookie`.
   - Each option stores its function in `credentials[schemeName]`. It does not touch requests directly.
-- **`do` behaviour:** builds the URL as `baseURL + r.path` plus `r.query.Encode()` when non-empty; marshals `r.body` to JSON when non-nil and sets `Content-Type: application/json`; sets `Accept: application/json`; copies `c.header` then `r.header`; adds `r.cookies`. **Security:** takes the first alternative in `r.security` whose schemes all have a credential (an empty alternative is satisfied at once and sends nothing) and applies only those; when none is satisfied it sends no credential. Then runs every `editor` in order and stops on the first error. A non-2xx status returns `*APIError` with the body read in full (capped at 1 MiB). A 2xx response decodes into `out` when `out` is non-nil and the body is non-empty. The response body is always closed.
+- **`do` behaviour:** builds the URL as `baseURL + r.path` plus `r.query.Encode()` when non-empty; marshals `r.body` to JSON when non-nil and sets `Content-Type: application/json`; sets `Accept: application/json`. Headers apply in this order, and each step replaces the values of the keys it sets (per key, case-insensitive: `Del` then `Add` of the source values, so multi-value headers still work): the defaults, then `c.header`, then `r.header`. Credentials and editors come after. `r.cookies` are added with `AddCookie`. **Security:** takes the first alternative in `r.security` whose schemes all have a credential (an empty alternative is satisfied at once and sends nothing) and applies only those; when none is satisfied it sends no credential. Then runs every `editor` in order and stops on the first error. A non-2xx status returns `*APIError` with the body read in full (capped at 1 MiB). A 2xx response decodes into `out` when `out` is non-nil and the body is non-empty. The response body is always closed.
 - **`errors.go`:**
   ```go
   type APIError struct {
@@ -95,7 +101,7 @@
   - `file` is snake_case (`SnakeCase.join(words, "_")`) and nothing more: GEN-14 names its files `models.go` and `{file(tag)}_service.go`, so the `_test` and GOOS/GOARCH file-name suffix rules can never match a generated file.
   - `ReservedWords.of(GO)` is the 25 Go keywords (`break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var`). GEN-14 uses it for lower-case parameter names.
 - **Errors:** a null or blank `goModulePath` throws `IllegalStateException("goModulePath is required for go")`. CFG-01 rejects that config at save, so this only guards direct callers. The generator is pure; it does no I/O.
-- **Worker:** only the registry. `SyntaxCheckStep.languagesOf` (`sdk/go/` → `go`) and the toolchain image bump belong to GEN-19, which ships them together; adding the mapping here would send `go` to the v1 image, which rejects it (exit 64). Until GEN-19 merges the Go files are not syntax-checked, which is harmless because `SDK_GO` is off.
+- **Worker:** only the registry. GEN-19 (merged) maps `sdk/go/` to `go` in `SyntaxCheckStep`, so the Go output is gofmt- and `go vet`-checked when `SDK_GO` is on.
 
 ## Tasks
 

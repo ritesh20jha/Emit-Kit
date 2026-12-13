@@ -43,11 +43,11 @@
 - **`{tag}_service.go`** (file name `NameStrategy.file(tag) + "_service.go"`; an untagged operation belongs to the tag `default`, so it shares `default_service.go` with a tag that is literally named `default`):
   - `type {Tag}Service struct { client *{Client} }`; the client struct gets one exported field per tag, `{TagPascal} *{Tag}Service`, set in `New{Client}` before the options run.
   - Method per operation, sorted by operation id: `func (s *{Tag}Service) {Op}(ctx context.Context, {pathParams}, {requiredQueryAndHeaderParams}, body {BodyType}, opts *{Op}Options) ({Resp}, error)`.
-    - Parameter names are the lower-camel form of `member(name)` (first letter lower-cased). A name that is a Go keyword (`isReserved` on the lower-camel form) or one of the names the method body uses (`ctx`, `body`, `opts`, `s`, `err`, `out`, `r`, `resp`, and the imported packages `context`, `fmt`, `url`, `http`, `json`, `time`) gets `_` appended (`type` → `type_`, `url` → `url_`).
+    - Parameter names are the lower-camel form of `member(name)` (first letter lower-cased). A name that is a Go keyword (`isReserved` on the lower-camel form) or one of the names the method body uses (`ctx`, `body`, `opts`, `s`, `err`, `out`, `r`, `resp`, `request`, `q`, `h`, `c`, and the imported packages `context`, `fmt`, `url`, `http`, `json`, `time`) gets `_` appended (`type` → `type_`, `url` → `url_`).
     - Path params are positional, in path order. Required query and header params follow. A required body is positional; an optional body is `body *{BodyType}`.
     - Optional query, header and cookie params go in `type {Op}Options struct` (exported pointer fields, same value-type exception as models); `opts` may be nil, and the type is not generated when the operation has no optional parameters (the method then has no `opts` argument).
     - Operations with no 2xx response schema return `error` only; otherwise `({ResponseType}, error)` using the first 2xx response that has a schema. Date and date-time parameters are `string`.
-    - The request is `request{method: "GET", path: "/pets/" + url.PathEscape(fmt.Sprint(petId)), query: q, header: h, cookies: c, security: {securityLiteral}, body: body}`; `q` is `url.Values` filled with `q.Set(wire, fmt.Sprint(v))` (`q.Add` per element for arrays). `securityLiteral` is built in `GoServiceRenderer` (`[][]string{{"bearerAuth"}}`), never in the template, because `{{` is a Mustache tag. Imports (`context` always; `fmt`, `net/url`, `net/http`, `encoding/json`) are chosen per file from what its methods use.
+    - The request is `request{method: "GET", path: "/pets/" + url.PathEscape(fmt.Sprint(petId)), query: q, header: h, cookies: c, security: {securityLiteral}, body: body}`; `q` is `url.Values` filled with `q.Set(wire, fmt.Sprint(v))` (`q.Add` per element for arrays). `securityLiteral` is built in `GoServiceRenderer` (`[][]string{{"bearerAuth"}}`), never in the template, because `{{` is a Mustache tag. Imports (`context` always; `fmt`, `net/url`, `net/http`, `encoding/json`) are chosen per file from what its methods use. `header` replaces the client-wide value of each key it sets (GEN-13 `do` precedence: defaults, then `WithHeader` values, then `r.header`); it does not append to them.
 - Go keywords are never a type or method name because those are PascalCase; the keyword rule above covers parameters, the only lower-case identifiers.
 
 ## Tasks
@@ -177,7 +177,7 @@
 
   Run: `cd backend && ./gradlew :generators:go-sdk:test`
 
-- [ ] **Step 3: Implement** `GoServiceRenderer` and `service.go.mustache`: one file per tag, the `{Op}Options` struct only when the operation has optional parameters, the method body calls `s.client.do(ctx, "{METHOD}", path, query, header, body, &out)` with `query` built from `url.Values` and `header` from `http.Header`. Add the `{TagPascal}` fields to `Client` in `client.go` through `GoClientView`.
+- [ ] **Step 3: Implement** `GoServiceRenderer` and `service.go.mustache`: one file per tag, the `{Op}Options` struct only when the operation has optional parameters, the method body calls `s.client.do(ctx, request{method: "{METHOD}", path: path, query: query, header: header, cookies: c, security: {securityLiteral}, body: body}, &out)` (GEN-13's `do` signature) with `query` built from `url.Values` and `header` from `http.Header`. Add the `{TagPascal}` fields to `Client` in `client.go` through `GoClientView`.
 
 - [ ] **Step 4: Run it — expect PASS**
 

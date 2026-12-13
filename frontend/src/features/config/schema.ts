@@ -1,18 +1,17 @@
 import { z } from "zod";
 import type { components } from "@/lib/api/generated/schema";
+import type { FeatureFlag } from "@/lib/features";
 
 type ConfigResponse = components["schemas"]["ConfigResponse"];
 type ConfigRequest = components["schemas"]["ConfigRequest"];
 
 type OutputKind = components["schemas"]["OutputKind"];
 
-/** The outputs the form offers. The flagged kinds below are not offered until their flags are on. */
-export const OUTPUT_KINDS = ["SDK", "CLI", "MCP", "DOCS"] as const;
 /**
- * Every output kind the server knows. A flagged kind the server already holds stays in the form value
- * so a save does not drop it; the form shows only OUTPUT_KINDS.
+ * Every output kind the form knows, in the order it lists them. A flagged kind is shown only while its flag is
+ * on (OUTPUT_FLAGS). The schema accepts every kind, so a saved flagged kind is never rejected.
  */
-const ALL_OUTPUT_KINDS = [
+export const OUTPUT_KINDS = [
   "SDK",
   "CLI",
   "MCP",
@@ -22,7 +21,7 @@ const ALL_OUTPUT_KINDS = [
   "REACT_QUERY",
   "DOCS_SITE",
 ] as const satisfies readonly OutputKind[];
-export const SDK_LANGUAGES = ["typescript", "python", "java"] as const;
+export const SDK_LANGUAGES = ["typescript", "python", "java", "go", "csharp", "kotlin"] as const;
 export const VERSION_STRATEGIES = ["EMITKIT_MANAGED", "SPEC_VERSION"] as const;
 export const BREAKING_GATES = ["ALLOW", "REQUIRE_APPROVAL", "BLOCK"] as const;
 export const LINT_FAIL_ONS = ["NEVER", "ERROR", "WARNING"] as const;
@@ -45,6 +44,21 @@ export const LANGUAGE_LABELS: Record<SdkLanguage, string> = {
   typescript: "TypeScript",
   python: "Python",
   java: "Java",
+  go: "Go",
+  csharp: "C#",
+  kotlin: "Kotlin",
+};
+/** The flag each flagged output and language needs. A value with no entry has no flag. */
+export const OUTPUT_FLAGS: Partial<Record<OutputKind, FeatureFlag>> = {
+  POSTMAN: "OUTPUT_POSTMAN",
+  MOCK: "OUTPUT_MOCK",
+  REACT_QUERY: "OUTPUT_REACT_QUERY",
+  DOCS_SITE: "OUTPUT_DOCS_SITE",
+};
+export const LANGUAGE_FLAGS: Partial<Record<SdkLanguage, FeatureFlag>> = {
+  go: "SDK_GO",
+  csharp: "SDK_CSHARP",
+  kotlin: "SDK_KOTLIN",
 };
 export const VERSION_LABELS: Record<(typeof VERSION_STRATEGIES)[number], string> = {
   EMITKIT_MANAGED: "EmitKit managed",
@@ -70,6 +84,16 @@ export function choices<T extends string>(values: readonly T[], labels: Record<s
 const TEXT_MAX = 255;
 /** The npm scope rule the server applies (ConfigValidator). */
 const NPM_SCOPE = /^[a-z0-9-~][a-z0-9-._~]*$/;
+/** The package-field formats CFG-01 applies (the server's regexes). */
+const GO_MODULE_PATH = /^[A-Za-z0-9.\-_~]+(\/[A-Za-z0-9.\-_~]+)*$/;
+const NUGET_ID = /^[A-Za-z0-9_]+(\.[A-Za-z0-9_-]+)*$/;
+const KOTLIN_GROUP_ID = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/;
+const KOTLIN_ARTIFACT_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+
+/** A Go module path: the regex, and no `.` or `..` segment, which the server rejects too. */
+function isGoModulePath(value: string): boolean {
+  return GO_MODULE_PATH.test(value) && value.split("/").every((segment) => segment !== "." && segment !== "..");
+}
 
 /**
  * The first rule the output directory breaks, or null. Mirrors ConfigValidator on the server, so the same
@@ -97,7 +121,7 @@ const text = z.string().trim().max(TEXT_MAX, `Use at most ${TEXT_MAX} characters
  */
 export const configSchema = z
   .object({
-    outputs: z.array(z.enum(ALL_OUTPUT_KINDS)).min(1, "Choose at least one output."),
+    outputs: z.array(z.enum(OUTPUT_KINDS)).min(1, "Choose at least one output."),
     sdkLanguages: z.array(z.enum(SDK_LANGUAGES)),
     outputDir: text.superRefine((value, ctx) => {
       const problem = outputDirProblem(value);
@@ -107,6 +131,12 @@ export const configSchema = z
     pypiName: text,
     mavenGroupId: text,
     mavenArtifactId: text,
+    goModulePath: text,
+    nugetPackageId: text,
+    kotlinGroupId: text,
+    kotlinArtifactId: text,
+    docsSiteBasePath: text,
+    generateTests: z.boolean(),
     versionStrategy: z.enum(VERSION_STRATEGIES),
     breakingGate: z.enum(BREAKING_GATES),
     lintFailOn: z.enum(LINT_FAIL_ONS),
@@ -136,6 +166,60 @@ export const configSchema = z
     if (languages.includes("java") && value.mavenArtifactId === "") {
       ctx.addIssue({ code: "custom", path: ["mavenArtifactId"], message: "Enter the Maven artifact ID for Java." });
     }
+    if (languages.includes("go") && value.goModulePath === "") {
+      ctx.addIssue({ code: "custom", path: ["goModulePath"], message: "Enter the Go module path for Go." });
+    }
+    if (languages.includes("go") && value.goModulePath !== "" && !isGoModulePath(value.goModulePath)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["goModulePath"],
+        message: "goModulePath must be a module path such as github.com/acme/pets-sdk.",
+      });
+    }
+    if (languages.includes("csharp") && value.nugetPackageId === "") {
+      ctx.addIssue({ code: "custom", path: ["nugetPackageId"], message: "Enter the NuGet package ID for C#." });
+    }
+    if (languages.includes("csharp") && value.nugetPackageId !== "" && !NUGET_ID.test(value.nugetPackageId)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["nugetPackageId"],
+        message: "nugetPackageId must be a NuGet ID such as Acme.Pets.",
+      });
+    }
+    if (languages.includes("kotlin") && value.kotlinGroupId === "") {
+      ctx.addIssue({ code: "custom", path: ["kotlinGroupId"], message: "Enter the Maven group ID for Kotlin." });
+    }
+    if (languages.includes("kotlin") && value.kotlinGroupId !== "" && !KOTLIN_GROUP_ID.test(value.kotlinGroupId)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["kotlinGroupId"],
+        message: "kotlinGroupId must be a package name such as com.acme.",
+      });
+    }
+    if (languages.includes("kotlin") && value.kotlinArtifactId === "") {
+      ctx.addIssue({ code: "custom", path: ["kotlinArtifactId"], message: "Enter the artifact ID for Kotlin." });
+    }
+    if (
+      languages.includes("kotlin") &&
+      value.kotlinArtifactId !== "" &&
+      !KOTLIN_ARTIFACT_ID.test(value.kotlinArtifactId)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["kotlinArtifactId"],
+        message: "kotlinArtifactId must contain only letters, digits, '.', '-' or '_'.",
+      });
+    }
+    if (value.outputs.includes("REACT_QUERY") && !languages.includes("typescript")) {
+      ctx.addIssue({ code: "custom", path: ["outputs"], message: "React Query hooks need the TypeScript SDK." });
+    }
+    if (
+      value.outputs.includes("DOCS_SITE") &&
+      value.docsSiteBasePath !== "" &&
+      !value.docsSiteBasePath.startsWith("/")
+    ) {
+      ctx.addIssue({ code: "custom", path: ["docsSiteBasePath"], message: "Start the base path with a slash." });
+    }
   });
 
 export type ConfigValues = z.infer<typeof configSchema>;
@@ -162,6 +246,12 @@ export function toValues(config: ConfigResponse): ConfigValues {
     pypiName: config.pypiName ?? "",
     mavenGroupId: config.mavenGroupId ?? "",
     mavenArtifactId: config.mavenArtifactId ?? "",
+    goModulePath: config.goModulePath ?? "",
+    nugetPackageId: config.nugetPackageId ?? "",
+    kotlinGroupId: config.kotlinGroupId ?? "",
+    kotlinArtifactId: config.kotlinArtifactId ?? "",
+    docsSiteBasePath: config.docsSiteBasePath ?? "",
+    generateTests: config.generateTests,
     versionStrategy: config.versionStrategy,
     breakingGate: config.breakingGate,
     lintFailOn: config.lintFailOn,
@@ -173,7 +263,10 @@ export function toValues(config: ConfigResponse): ConfigValues {
 
 const orNull = (value: string) => (value === "" ? null : value);
 
-/** The request for these values. Languages are sent only with the SDK output, and blank optional text as null. */
+/**
+ * The request for these values. Languages are sent only with the SDK output, the docs base path only with the
+ * Docs site output, and blank optional text as null.
+ */
 export function toRequest(values: ConfigValues): ConfigRequest {
   return {
     outputs: values.outputs,
@@ -183,6 +276,12 @@ export function toRequest(values: ConfigValues): ConfigRequest {
     pypiName: orNull(values.pypiName),
     mavenGroupId: orNull(values.mavenGroupId),
     mavenArtifactId: orNull(values.mavenArtifactId),
+    goModulePath: orNull(values.goModulePath),
+    nugetPackageId: orNull(values.nugetPackageId),
+    kotlinGroupId: orNull(values.kotlinGroupId),
+    kotlinArtifactId: orNull(values.kotlinArtifactId),
+    docsSiteBasePath: values.outputs.includes("DOCS_SITE") ? orNull(values.docsSiteBasePath) : null,
+    generateTests: values.generateTests,
     versionStrategy: values.versionStrategy,
     breakingGate: values.breakingGate,
     lintFailOn: values.lintFailOn,

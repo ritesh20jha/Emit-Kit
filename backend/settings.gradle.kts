@@ -23,6 +23,7 @@ include(
     "generators:typescript-sdk",
     "generators:java-sdk",
     "generators:csharp-sdk",
+    "generators:go-sdk",
     "generators:python-sdk",
     "generators:mcp",
     "generators:docs",

@@ -244,6 +244,33 @@ final class ReservedWords {
           "void",
           "volatile",
           "while");
+  private static final Set<String> GO_WORDS =
+      Set.of(
+          "break",
+          "case",
+          "chan",
+          "const",
+          "continue",
+          "default",
+          "defer",
+          "else",
+          "fallthrough",
+          "for",
+          "func",
+          "go",
+          "goto",
+          "if",
+          "import",
+          "interface",
+          "map",
+          "package",
+          "range",
+          "return",
+          "select",
+          "struct",
+          "switch",
+          "type",
+          "var");
 
   private ReservedWords() {}
 
@@ -253,6 +280,7 @@ final class ReservedWords {
       case PYTHON -> PYTHON_WORDS;
       case JAVA -> JAVA_WORDS;
       case CSHARP -> CSHARP_WORDS;
+      case GO -> GO_WORDS;
     };
   }
 }

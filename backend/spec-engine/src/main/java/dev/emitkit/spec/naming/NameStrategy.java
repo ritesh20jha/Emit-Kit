@@ -14,6 +14,10 @@ public interface NameStrategy {
   String member(String raw);
 
   /** File stem: kebab (TypeScript), snake (Python), Pascal (Java, C#). */
+  /** Method or field: camel (TypeScript, Java), snake (Python) or Pascal (Go), reserved-safe. */
+  String member(String raw);
+
+  /** File stem: kebab (TypeScript), snake (Python, Go), Pascal (Java). */
   String file(String raw);
 
   boolean isReserved(String name);
@@ -32,6 +36,7 @@ public interface NameStrategy {
         return escape(
             switch (language) {
               case PYTHON -> SnakeCase.join(parts, "_");
+              case GO -> PascalCase.join(parts);
               case TYPESCRIPT, JAVA -> CamelCase.join(parts);
               case CSHARP -> PascalCase.join(parts);
             });
@@ -43,6 +48,7 @@ public interface NameStrategy {
           case TYPESCRIPT -> digitSafe(SnakeCase.join(words(raw), "-"));
           case PYTHON -> escape(SnakeCase.join(words(raw), "_"));
           case JAVA, CSHARP -> type(raw);
+          case GO -> SnakeCase.join(words(raw), "_");
         };
       }
 
@@ -57,6 +63,12 @@ public interface NameStrategy {
           return safe;
         }
         return language == Language.CSHARP ? "@" + safe : safe + "_";
+        String safe =
+            switch (language) {
+              case GO -> exportSafe(name);
+              case TYPESCRIPT, PYTHON, JAVA -> digitSafe(name);
+            };
+        return isReserved(safe) ? safe + "_" : safe;
       }
     };
   }
@@ -78,5 +90,10 @@ public interface NameStrategy {
 
   private static String digitSafe(String name) {
     return !name.isEmpty() && Character.isDigit(name.charAt(0)) ? "_" + name : name;
+  }
+
+  /** Go exports only upper-case identifiers, so anything else gets an {@code X} prefix. */
+  private static String exportSafe(String name) {
+    return name.isEmpty() || !Character.isUpperCase(name.charAt(0)) ? "X" + name : name;
   }
 }
