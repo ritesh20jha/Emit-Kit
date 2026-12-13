@@ -10,6 +10,10 @@ public interface NameStrategy {
   /** PascalCase type name, reserved-safe. */
   String type(String raw);
 
+  /** Method or field: camel (TypeScript, Java), snake (Python) or Pascal (C#), reserved-safe. */
+  String member(String raw);
+
+  /** File stem: kebab (TypeScript), snake (Python), Pascal (Java, C#). */
   /** Method or field: camel (TypeScript, Java), snake (Python) or Pascal (Go), reserved-safe. */
   String member(String raw);
 
@@ -34,6 +38,7 @@ public interface NameStrategy {
               case PYTHON -> SnakeCase.join(parts, "_");
               case GO -> PascalCase.join(parts);
               case TYPESCRIPT, JAVA -> CamelCase.join(parts);
+              case CSHARP -> PascalCase.join(parts);
             });
       }
 
@@ -42,7 +47,7 @@ public interface NameStrategy {
         return switch (language) {
           case TYPESCRIPT -> digitSafe(SnakeCase.join(words(raw), "-"));
           case PYTHON -> escape(SnakeCase.join(words(raw), "_"));
-          case JAVA -> type(raw);
+          case JAVA, CSHARP -> type(raw);
           case GO -> SnakeCase.join(words(raw), "_");
         };
       }
@@ -53,6 +58,11 @@ public interface NameStrategy {
       }
 
       private String escape(String name) {
+        String safe = digitSafe(name);
+        if (!isReserved(safe)) {
+          return safe;
+        }
+        return language == Language.CSHARP ? "@" + safe : safe + "_";
         String safe =
             switch (language) {
               case GO -> exportSafe(name);

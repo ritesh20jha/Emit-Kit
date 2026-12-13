@@ -4,5 +4,6 @@ public enum Language {
   TYPESCRIPT,
   PYTHON,
   JAVA,
+  CSHARP,
   GO
 }

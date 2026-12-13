@@ -5,6 +5,7 @@ import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.gen.cli.CliGenerator;
 import dev.emitkit.gen.core.Generator;
 import dev.emitkit.gen.core.GeneratorId;
+import dev.emitkit.gen.csharpsdk.CSharpSdkGenerator;
 import dev.emitkit.gen.docs.DocsGenerator;
 import dev.emitkit.gen.gosdk.GoSdkGenerator;
 import dev.emitkit.gen.javasdk.JavaSdkGenerator;
@@ -32,7 +33,8 @@ public final class GeneratorRegistry {
             new CliGenerator(),
             new McpGenerator(),
             new DocsGenerator(),
-            new WorkflowsGenerator()));
+            new WorkflowsGenerator(),
+            new CSharpSdkGenerator()));
   }
 
   public GeneratorRegistry(List<Generator> generators) {

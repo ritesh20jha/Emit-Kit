@@ -18,6 +18,7 @@ class GeneratorSpiTest {
           GeneratorId.TS_SDK, "typescript-sdk",
           GeneratorId.PY_SDK, "python-sdk",
           GeneratorId.JAVA_SDK, "java-sdk",
+          GeneratorId.CSHARP_SDK, "csharp-sdk",
           GeneratorId.GO_SDK, "go-sdk",
           GeneratorId.CLI, "cli",
           GeneratorId.MCP, "mcp",
