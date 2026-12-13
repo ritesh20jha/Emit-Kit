@@ -60,7 +60,8 @@ class NotificationFeedConsumer {
       queues = NotificationFeedTopology.QUEUE,
       containerFactory = NotificationFeedTopology.LISTENER_FACTORY,
       concurrency = "1",
-      ackMode = "AUTO")
+      ackMode = "AUTO",
+      autoStartup = "${emitkit.feed.consumer.auto-startup:true}")
   void onEvent(Message message) {
     String messageId = message.getMessageProperties().getMessageId();
     DomainEvent event;

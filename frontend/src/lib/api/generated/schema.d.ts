@@ -66,7 +66,7 @@ export interface paths {
          * List the signed-in user's notifications, newest first
          * @description Pages with an opaque cursor. Pass nextCursor back as cursor for the next page; nextCursor is null on the last page. unreadCount counts the caller's unread rows across every organization. limit defaults to 20 and is clamped to 50.
          */
-        get: operations["list"];
+        get: operations["listNotifications"];
         put?: never;
         post?: never;
         delete?: never;
@@ -88,7 +88,7 @@ export interface paths {
          * Mark notifications read, by id or all of them
          * @description Send exactly one of ids (at most 100 row ids) or all set to true. Ids that are not the caller's are ignored. Returns the caller's unread count after the change.
          */
-        post: operations["markRead"];
+        post: operations["markNotificationsRead"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1423,7 +1423,7 @@ export interface operations {
             };
         };
     };
-    list: {
+    listNotifications: {
         parameters: {
             query?: {
                 cursor?: string;
@@ -1446,7 +1446,7 @@ export interface operations {
             };
         };
     };
-    markRead: {
+    markNotificationsRead: {
         parameters: {
             query?: never;
             header?: never;
@@ -1479,7 +1479,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The feed state as server-sent events. Each feed event's data is a FeedFrame JSON object. A `: heartbeat` comment arrives while the feed is idle. */
+            /** @description The feed state as server-sent events. Each feed event's data is a FeedFrame JSON object. A heartbeat comment arrives while the feed is idle. */
             200: {
                 headers: {
                     [name: string]: unknown;

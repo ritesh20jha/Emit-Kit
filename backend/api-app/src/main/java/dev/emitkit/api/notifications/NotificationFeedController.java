@@ -35,7 +35,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
  */
 @RestController
 @RequestMapping("/api/v1/me/notifications")
-@Tag(name = "Notifications", description = "The signed-in user's in-app notification feed.")
+@Tag(name = "Notification feed", description = "The signed-in user's in-app notification feed.")
 public class NotificationFeedController {
 
   private static final Logger LOG = LoggerFactory.getLogger(NotificationFeedController.class);
@@ -66,7 +66,7 @@ public class NotificationFeedController {
           "Pages with an opaque cursor. Pass nextCursor back as cursor for the next page;"
               + " nextCursor is null on the last page. unreadCount counts the caller's unread"
               + " rows across every organization. limit defaults to 20 and is clamped to 50.")
-  public NotificationPage list(
+  public NotificationPage listNotifications(
       @RequestParam(name = "cursor", required = false) @Nullable String cursor,
       @RequestParam(name = "limit", required = false) @Nullable Integer limit,
       @CurrentUser EmitKitUser user) {
@@ -83,7 +83,7 @@ public class NotificationFeedController {
       description =
           "Send exactly one of ids (at most 100 row ids) or all set to true. Ids that are not"
               + " the caller's are ignored. Returns the caller's unread count after the change.")
-  public MarkReadResponse markRead(
+  public MarkReadResponse markNotificationsRead(
       @RequestBody MarkReadRequest request, @CurrentUser EmitKitUser user) {
     access.require(user.userId());
     validate(request);
@@ -99,7 +99,7 @@ public class NotificationFeedController {
       responseCode = "200",
       description =
           "The feed state as server-sent events. Each feed event's data is a FeedFrame JSON"
-              + " object. A `: heartbeat` comment arrives while the feed is idle.",
+              + " object. A heartbeat comment arrives while the feed is idle.",
       content =
           @Content(
               mediaType = MediaType.TEXT_EVENT_STREAM_VALUE,

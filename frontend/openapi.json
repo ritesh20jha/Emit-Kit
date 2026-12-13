@@ -2683,7 +2683,7 @@
     "/me/notifications": {
       "get": {
         "description": "Pages with an opaque cursor. Pass nextCursor back as cursor for the next page; nextCursor is null on the last page. unreadCount counts the caller's unread rows across every organization. limit defaults to 20 and is clamped to 50.",
-        "operationId": "list",
+        "operationId": "listNotifications",
         "parameters": [
           {
             "in": "query",
@@ -2717,14 +2717,14 @@
         },
         "summary": "List the signed-in user's notifications, newest first",
         "tags": [
-          "Notifications"
+          "Notification feed"
         ]
       }
     },
     "/me/notifications/read": {
       "post": {
         "description": "Send exactly one of ids (at most 100 row ids) or all set to true. Ids that are not the caller's are ignored. Returns the caller's unread count after the change.",
-        "operationId": "markRead",
+        "operationId": "markNotificationsRead",
         "requestBody": {
           "content": {
             "application/json": {
@@ -2749,7 +2749,7 @@
         },
         "summary": "Mark notifications read, by id or all of them",
         "tags": [
-          "Notifications"
+          "Notification feed"
         ]
       }
     },
@@ -2766,12 +2766,12 @@
                 }
               }
             },
-            "description": "The feed state as server-sent events. Each feed event's data is a FeedFrame JSON object. A `: heartbeat` comment arrives while the feed is idle."
+            "description": "The feed state as server-sent events. Each feed event's data is a FeedFrame JSON object. A heartbeat comment arrives while the feed is idle."
           }
         },
         "summary": "Stream the signed-in user's feed state as server-sent events",
         "tags": [
-          "Notifications"
+          "Notification feed"
         ]
       }
     },
@@ -4678,10 +4678,6 @@
       "name": "Publishing"
     },
     {
-      "description": "The signed-in user's in-app notification feed.",
-      "name": "Notifications"
-    },
-    {
       "description": "The organization's audit log. Admins only.",
       "name": "Audit"
     },
@@ -4704,6 +4700,10 @@
     {
       "description": "Generation runs: start, read, cancel, rerun and approve them.",
       "name": "Runs"
+    },
+    {
+      "description": "The signed-in user's in-app notification feed.",
+      "name": "Notification feed"
     },
     {
       "description": "Lint a spec without saving it.",
