@@ -14,10 +14,7 @@ dotnet add package Acme.PetsSdk
 ```csharp
 using Acme.PetsSdk;
 
-using var client = new BookshelfApiClient(new ClientOptions
-{
-    BaseUrl = new Uri("https://api.example.com/v1"),
-});
+using var client = new BookshelfApiClient(new ClientOptions());
 ```
 
 The default base URL is `https://api.bookshelf.example.com/v1`. Set `BaseUrl` to use another one.
@@ -32,9 +29,12 @@ The default base URL is `https://api.bookshelf.example.com/v1`. Set `BaseUrl` to
 - `ApiKeys`: the API key values, keyed by security scheme name.
 - `Headers`: headers sent on every request.
 
+`ToString` shows `***` for `BearerToken`, `BasicUsername` and `BasicPassword`, and only the names of
+`ApiKeys` and `Headers`, so logging a `ClientOptions` does not print its secrets.
+
 The credentials that the SDK sends:
 
-- `ApiKeys[apiKeyAuth]`: the credential for the `apiKeyAuth` scheme.
+- `ApiKeys["apiKeyAuth"]`: the credential for the `apiKeyAuth` scheme.
 - `BearerToken`: the credential for the `bearerAuth` scheme.
 - `BearerToken`: the credential for the `oauth2` scheme.
 

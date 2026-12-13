@@ -34,9 +34,9 @@ record CSharpClientView(
 
   /**
    * A credential the SDK can send. {@code scheme} is the spec's scheme name, {@code schemeLiteral}
-   * the same as a C# literal, {@code setting} the {@code ClientOptions} member that holds the
-   * credential, {@code condition} the C# expression that is true when the option is set and {@code
-   * apply} the C# statement that sends it.
+   * the same as a C# literal, {@code setting} the Markdown code span that names the {@code
+   * ClientOptions} member that holds the credential, {@code condition} the C# expression that is
+   * true when the option is set and {@code apply} the C# statement that sends it.
    */
   record Credential(
       String scheme, String schemeLiteral, String setting, String condition, String apply) {}
@@ -115,7 +115,7 @@ record CSharpClientView(
           new Credential(
               plain,
               literal,
-              "BearerToken",
+              "`BearerToken`",
               "_options.BearerToken is not null",
               "SetHeader(request, \"Authorization\", \"Bearer \" + _options.BearerToken!);"));
     }
@@ -124,7 +124,7 @@ record CSharpClientView(
           new Credential(
               plain,
               literal,
-              "BasicUsername and BasicPassword",
+              "`BasicUsername` and `BasicPassword`",
               "_options.BasicUsername is not null && _options.BasicPassword is not null",
               "SetHeader(request, \"Authorization\", \"Basic \" + BasicToken("
                   + "_options.BasicUsername!, _options.BasicPassword!));"));
@@ -133,7 +133,7 @@ record CSharpClientView(
       String param = CSharpNames.literal(scheme.paramName());
       String key = "_options.ApiKeys[" + literal + "]";
       String condition = "_options.ApiKeys.ContainsKey(" + literal + ")";
-      String setting = "ApiKeys[" + plain + "]";
+      String setting = "`ApiKeys[\"" + plain + "\"]`";
       return switch (scheme.in() == null ? "" : scheme.in()) {
         case "header" ->
             Optional.of(

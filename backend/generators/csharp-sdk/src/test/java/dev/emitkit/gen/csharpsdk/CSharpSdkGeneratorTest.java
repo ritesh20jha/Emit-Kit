@@ -186,6 +186,47 @@ class CSharpSdkGeneratorTest {
   }
 
   @Test
+  void clientOptionsRedactsCredentialsInToString() {
+    assertThat(content("petstore", ROOT + "ClientOptions.cs"))
+        .contains(
+            "private bool PrintMembers(StringBuilder builder)",
+            "Redact(BearerToken)",
+            "Redact(BasicUsername)",
+            "Redact(BasicPassword)")
+        .doesNotContain("Append(BearerToken)", "Append(BasicPassword)");
+  }
+
+  @Test
+  void titleThatNamesTheBclHttpClientQualifiesItsUse() {
+    ApiModel base = FixtureSpecs.load("petstore");
+    ApiModel titled =
+        new ApiModel(
+            new Info("HTTP", "1.0.0", null, null),
+            base.servers(),
+            base.securitySchemes(),
+            base.tags(),
+            base.operations(),
+            base.schemas());
+    List<GeneratedFile> files = generator.generate(titled, ctx());
+    assertThat(content(files, ROOT + "HttpClient.cs"))
+        .contains(
+            "public sealed class HttpClient : IDisposable",
+            "private readonly global::System.Net.Http.HttpClient _httpClient;",
+            "global::System.Net.Http.HttpClient? httpClient = null",
+            "new global::System.Net.Http.HttpClient()");
+  }
+
+  @Test
+  void readmeUsageUsesTheDefaultBaseUrlWhenThereIsOne() {
+    assertThat(content("bookshelf", ROOT + "README.md"))
+        .contains("using var client = new BookshelfApiClient(new ClientOptions());")
+        .doesNotContain("api.example.com");
+    assertThat(content("auth-schemes", ROOT + "README.md"))
+        .contains(
+            "BaseUrl = new Uri(\"https://api.example.com/v1\"), // replace with your API's base URL");
+  }
+
+  @Test
   void securityLiteralListsEachAlternativeAsAStringArray() {
     assertThat(CSharpClientView.securityLiteral(List.of())).isEqualTo("Array.Empty<string[]>()");
     assertThat(CSharpClientView.securityLiteral(List.of(List.of(), List.of("a", "b\"c"))))

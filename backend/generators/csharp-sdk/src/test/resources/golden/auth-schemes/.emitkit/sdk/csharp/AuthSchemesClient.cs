@@ -17,15 +17,15 @@ public sealed class AuthSchemesClient : IDisposable
     };
 
     private readonly ClientOptions _options;
-    private readonly HttpClient _httpClient;
+    private readonly global::System.Net.Http.HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
 
     // The client sends its requests with httpClient. A null httpClient is created here and disposed with the client.
-    public AuthSchemesClient(ClientOptions options, HttpClient? httpClient = null)
+    public AuthSchemesClient(ClientOptions options, global::System.Net.Http.HttpClient? httpClient = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         _options = options;
-        _httpClient = httpClient ?? new HttpClient();
+        _httpClient = httpClient ?? new global::System.Net.Http.HttpClient();
         _ownsHttpClient = httpClient is null;
     }
 

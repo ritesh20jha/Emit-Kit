@@ -14,10 +14,15 @@ dotnet add package {{packageId}}
 ```csharp
 using {{namespace}};
 
+{{#hasDefaultBaseUrl}}
+using var client = new {{clientName}}(new ClientOptions());
+{{/hasDefaultBaseUrl}}
+{{^hasDefaultBaseUrl}}
 using var client = new {{clientName}}(new ClientOptions
 {
-    BaseUrl = new Uri("https://api.example.com/v1"),
+    BaseUrl = new Uri("https://api.example.com/v1"), // replace with your API's base URL
 });
+{{/hasDefaultBaseUrl}}
 ```
 
 {{#hasDefaultBaseUrl}}
@@ -37,10 +42,13 @@ There is no default base URL, so set `BaseUrl`.
 - `ApiKeys`: the API key values, keyed by security scheme name.
 - `Headers`: headers sent on every request.
 
+`ToString` shows `***` for `BearerToken`, `BasicUsername` and `BasicPassword`, and only the names of
+`ApiKeys` and `Headers`, so logging a `ClientOptions` does not print its secrets.
+
 The credentials that the SDK sends:
 
 {{#credentials}}
-- `{{setting}}`: the credential for the `{{scheme}}` scheme.
+- {{setting}}: the credential for the `{{scheme}}` scheme.
 {{/credentials}}
 
 ## Errors

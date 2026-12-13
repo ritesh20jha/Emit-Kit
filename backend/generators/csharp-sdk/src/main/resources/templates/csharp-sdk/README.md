@@ -34,6 +34,6 @@ generated file except the custom stub is overwritten on each generation run.
 | `credentials` | list | one item per security scheme the SDK can send, sorted by scheme name; inside it `scheme`, `schemeLiteral`, `setting`, `condition` and `apply` apply |
 | `scheme` | string | `credentials` section: the security scheme name from the spec, as plain text |
 | `schemeLiteral` | string | `credentials` section: the scheme name as a C# string literal |
-| `setting` | string | `credentials` section: the `ClientOptions` member or `ApiKeys` entry that holds the credential, as plain text |
+| `setting` | string | `credentials` section: a Markdown code span that names the `ClientOptions` member or `ApiKeys` entry that holds the credential; the README writes it as is |
 | `condition` | string | `credentials` section of `client.cs`: C# source of the expression that is true when the credential is set |
 | `apply` | string | `credentials` section of `client.cs`: C# source of the statement that sends the credential |

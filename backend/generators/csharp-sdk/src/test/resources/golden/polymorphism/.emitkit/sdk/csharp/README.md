@@ -16,7 +16,7 @@ using Acme.PetsSdk;
 
 using var client = new PolymorphismClient(new ClientOptions
 {
-    BaseUrl = new Uri("https://api.example.com/v1"),
+    BaseUrl = new Uri("https://api.example.com/v1"), // replace with your API's base URL
 });
 ```
 
@@ -31,6 +31,9 @@ There is no default base URL, so set `BaseUrl`.
 - `BasicUsername` and `BasicPassword`: the credentials for the HTTP basic scheme.
 - `ApiKeys`: the API key values, keyed by security scheme name.
 - `Headers`: headers sent on every request.
+
+`ToString` shows `***` for `BearerToken`, `BasicUsername` and `BasicPassword`, and only the names of
+`ApiKeys` and `Headers`, so logging a `ClientOptions` does not print its secrets.
 
 The credentials that the SDK sends:
 

@@ -70,7 +70,7 @@ class CSharpClientViewTest {
 
     for (String scheme : List.of("bearer", "mixedBearer", "oauth", "oidc")) {
       CSharpClientView.Credential c = credential(credentials, scheme);
-      assertThat(c.setting()).isEqualTo("BearerToken");
+      assertThat(c.setting()).isEqualTo("`BearerToken`");
       assertThat(c.condition()).isEqualTo("_options.BearerToken is not null");
       assertThat(c.apply())
           .isEqualTo("SetHeader(request, \"Authorization\", \"Bearer \" + _options.BearerToken!);");
@@ -80,7 +80,7 @@ class CSharpClientViewTest {
   @Test
   void basicSendsTheBase64TokenOnlyWhenBothPartsAreSet() {
     var c = credential(CSharpClientView.credentials(schemes(http("basic", "basic"))), "basic");
-    assertThat(c.setting()).isEqualTo("BasicUsername and BasicPassword");
+    assertThat(c.setting()).isEqualTo("`BasicUsername` and `BasicPassword`");
     assertThat(c.condition())
         .isEqualTo("_options.BasicUsername is not null && _options.BasicPassword is not null");
     assertThat(c.apply())
@@ -99,7 +99,7 @@ class CSharpClientViewTest {
                 apiKey("cookie", "cookie", "session")));
 
     CSharpClientView.Credential header = credential(credentials, "headerKey");
-    assertThat(header.setting()).isEqualTo("ApiKeys[headerKey]");
+    assertThat(header.setting()).isEqualTo("`ApiKeys[\"headerKey\"]`");
     assertThat(header.condition()).isEqualTo("_options.ApiKeys.ContainsKey(\"headerKey\")");
     assertThat(header.apply())
         .isEqualTo("SetHeader(request, \"X-Key\", _options.ApiKeys[\"headerKey\"]);");
@@ -120,7 +120,7 @@ class CSharpClientViewTest {
         credential(CSharpClientView.credentials(schemes(apiKey("a\u2028b", "header", "X"))), "a b");
     assertThat(c.scheme()).isEqualTo("a b");
     assertThat(c.schemeLiteral()).isEqualTo("\"a\\u2028b\"");
-    assertThat(c.setting()).isEqualTo("ApiKeys[a b]");
+    assertThat(c.setting()).isEqualTo("`ApiKeys[\"a b\"]`");
   }
 
   @Test

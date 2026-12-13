@@ -16,7 +16,7 @@ using Acme.PetsSdk;
 
 using var client = new AuthSchemesClient(new ClientOptions
 {
-    BaseUrl = new Uri("https://api.example.com/v1"),
+    BaseUrl = new Uri("https://api.example.com/v1"), // replace with your API's base URL
 });
 ```
 
@@ -32,13 +32,16 @@ There is no default base URL, so set `BaseUrl`.
 - `ApiKeys`: the API key values, keyed by security scheme name.
 - `Headers`: headers sent on every request.
 
+`ToString` shows `***` for `BearerToken`, `BasicUsername` and `BasicPassword`, and only the names of
+`ApiKeys` and `Headers`, so logging a `ClientOptions` does not print its secrets.
+
 The credentials that the SDK sends:
 
-- `BasicUsername and BasicPassword`: the credential for the `basicAuth` scheme.
+- `BasicUsername` and `BasicPassword`: the credential for the `basicAuth` scheme.
 - `BearerToken`: the credential for the `bearerAuth` scheme.
-- `ApiKeys[headerKey]`: the credential for the `headerKey` scheme.
+- `ApiKeys["headerKey"]`: the credential for the `headerKey` scheme.
 - `BearerToken`: the credential for the `oauth` scheme.
-- `ApiKeys[queryKey]`: the credential for the `queryKey` scheme.
+- `ApiKeys["queryKey"]`: the credential for the `queryKey` scheme.
 
 ## Errors
 
