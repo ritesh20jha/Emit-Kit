@@ -55,6 +55,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in user's notifications, newest first
+         * @description Pages with an opaque cursor. Pass nextCursor back as cursor for the next page; nextCursor is null on the last page. unreadCount counts the caller's unread rows across every organization. limit defaults to 20 and is clamped to 50.
+         */
+        get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/notifications/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark notifications read, by id or all of them
+         * @description Send exactly one of ids (at most 100 row ids) or all set to true. Ids that are not the caller's are ignored. Returns the caller's unread count after the change.
+         */
+        post: operations["markRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me/sync-orgs": {
         parameters: {
             query?: never;
@@ -886,6 +926,14 @@ export interface components {
             size: number;
             status: components["schemas"]["FileStatus"];
         };
+        MarkReadRequest: {
+            all?: boolean | null;
+            ids?: string[] | null;
+        };
+        MarkReadResponse: {
+            /** Format: int64 */
+            unreadCount: number;
+        };
         MeResponse: {
             avatarUrl: string;
             features: components["schemas"]["FeatureFlag"][];
@@ -905,6 +953,25 @@ export interface components {
         };
         /** @enum {string} */
         Mode: "EXISTING" | "NEW";
+        /** @enum {string} */
+        NotificationEvent: "RUN_FAILED" | "RUN_SUCCEEDED" | "PR_OPENED" | "RELEASE_TAGGED" | "APPROVAL_REQUIRED" | "PUBLISH_FAILED" | "PUBLISH_SUCCEEDED";
+        NotificationItem: {
+            body: string;
+            /** Format: date-time */
+            createdAt: string;
+            event: components["schemas"]["NotificationEvent"];
+            id: string;
+            link: string;
+            /** Format: date-time */
+            readAt: string | null;
+            title: string;
+        };
+        NotificationPage: {
+            items: components["schemas"]["NotificationItem"][];
+            nextCursor: string | null;
+            /** Format: int64 */
+            unreadCount: number;
+        };
         OpChange: {
             changes: components["schemas"]["Change"][];
             op: components["schemas"]["OpRef"];
@@ -1325,6 +1392,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MeResponse"];
+                };
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPage"];
+                };
+            };
+        };
+    };
+    markRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkReadRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkReadResponse"];
                 };
             };
         };
