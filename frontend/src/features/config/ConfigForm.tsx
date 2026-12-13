@@ -12,10 +12,12 @@ import { ReadOnlyConfig } from "./ReadOnlyConfig";
 import { type ConfigValues, configSchema, isConfigField, toRequest, toValues } from "./schema";
 import { AiSection } from "./sections/AiSection";
 import { BreakingPolicySection } from "./sections/BreakingPolicySection";
+import { DocsSiteSection } from "./sections/DocsSiteSection";
 import { LanguagesSection } from "./sections/LanguagesSection";
 import { LintPolicySection } from "./sections/LintPolicySection";
 import { OutputsSection } from "./sections/OutputsSection";
 import { PackagesSection } from "./sections/PackagesSection";
+import { TestsSection } from "./sections/TestsSection";
 import { VersioningSection } from "./sections/VersioningSection";
 import { useConfigFlags } from "./useConfigFlags";
 
@@ -38,7 +40,7 @@ function ConfigBody({ project, welcome }: { project: ProjectDetail; welcome: boo
         canEdit ? (
           <ConfigEditor projectId={project.id} orgId={project.orgId} config={data} welcome={welcome} />
         ) : (
-          <ReadOnlyConfig config={data} />
+          <ReadOnlyConfig config={data} orgId={project.orgId} />
         )
       }
     </QueryBody>
@@ -102,6 +104,8 @@ function ConfigEditor({
         <OutputsSection flags={flags} />
         {hasSdk && <LanguagesSection flags={flags} />}
         {hasSdk && languages.length > 0 && <PackagesSection languages={languages} />}
+        {outputs.includes("DOCS_SITE") && <DocsSiteSection />}
+        {hasSdk && flags.has("SDK_TESTS") && <TestsSection />}
         <VersioningSection />
         <BreakingPolicySection />
         <LintPolicySection />

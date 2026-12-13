@@ -261,3 +261,110 @@ test("with every flag off the form offers exactly the v1 options", async () => {
   expect(screen.getAllByRole("checkbox").map((c) => c.getAttribute("aria-label") ?? c.parentElement?.textContent))
     .toEqual(["SDK", "CLI", "MCP server", "Docs", "TypeScript", "Python", "Java"]);
 });
+
+test("shows the Go field only for Go, and the NuGet field not at all", async () => {
+  enableFlags("SDK_GO", "SDK_CSHARP", "SDK_KOTLIN");
+  const user = userEvent.setup();
+  renderRoute("/projects/p1/config");
+  await user.click(await screen.findByRole("checkbox", { name: "Go" }));
+  expect(screen.getByLabelText("Go module path")).toBeInTheDocument();
+  expect(screen.queryByLabelText("NuGet package ID")).not.toBeInTheDocument();
+});
+
+test("saving Go without a module path shows the error and sends nothing", async () => {
+  enableFlags("SDK_GO");
+  const user = userEvent.setup();
+  const bodies = recordSaves();
+  renderRoute("/projects/p1/config");
+  await user.click(await screen.findByRole("checkbox", { name: "Go" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("Enter the Go module path for Go.")).toBeInTheDocument();
+  expect(bodies).toHaveLength(0);
+});
+
+test("shows the docs base path only when Docs site is selected", async () => {
+  enableFlags("OUTPUT_DOCS_SITE");
+  const user = userEvent.setup();
+  renderRoute("/projects/p1/config");
+  await user.click(await screen.findByRole("checkbox", { name: "Docs site" }));
+  expect(screen.getByLabelText("Docs base path")).toBeInTheDocument();
+  await user.click(screen.getByRole("checkbox", { name: "Docs site" }));
+  expect(screen.queryByLabelText("Docs base path")).not.toBeInTheDocument();
+});
+
+test("hides the generate-tests toggle while SDK_TESTS is off", async () => {
+  renderRoute("/projects/p1/config");
+  await screen.findByRole("checkbox", { name: "SDK" });
+  expect(screen.queryByRole("checkbox", { name: "Generate SDK tests" })).not.toBeInTheDocument();
+});
+
+test("sends generateTests false when the toggle is cleared", async () => {
+  enableFlags("SDK_TESTS");
+  const bodies = recordSaves();
+  const user = userEvent.setup();
+  renderRoute("/projects/p1/config");
+  await user.click(await screen.findByRole("checkbox", { name: "Generate SDK tests" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(bodies[0]).toMatchObject({ generateTests: false }));
+});
+
+test("a server flag rejection lands on the sdkLanguages field", async () => {
+  enableFlags("SDK_GO");
+  const user = userEvent.setup();
+  recordSaves(() =>
+    HttpResponse.json(
+      {
+        type: "about:blank",
+        title: "Bad Request",
+        status: 400,
+        code: "VALIDATION_FAILED",
+        detail: "Request validation failed.",
+        errors: [{ field: "sdkLanguages", message: "go is not available." }],
+      },
+      { status: 400 },
+    ),
+  );
+  renderRoute("/projects/p1/config");
+  await user.click(await screen.findByRole("checkbox", { name: "Go" }));
+  await user.type(screen.getByLabelText("Go module path"), "github.com/acme/pets");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("go is not available.")).toBeInTheDocument();
+});
+
+test("read-only view shows the Go module path", async () => {
+  server.use(
+    http.get("/api/v1/projects/:id/config", () =>
+      HttpResponse.json({ ...config, sdkLanguages: ["typescript", "go"], goModulePath: "github.com/acme/pets" }),
+    ),
+  );
+  renderRoute("/projects/p1/config", "EDITOR");
+  expect(await screen.findByText("Go module path")).toBeInTheDocument();
+  expect(screen.getByText("github.com/acme/pets")).toBeInTheDocument();
+});
+
+test("read-only view omits Generate SDK tests while SDK_TESTS is off", async () => {
+  renderRoute("/projects/p1/config", "EDITOR");
+  await screen.findByText("You have view access. Ask an org admin to change these settings.");
+  expect(screen.queryByText("Generate SDK tests")).not.toBeInTheDocument();
+});
+
+test("read-only view shows Generate SDK tests while SDK_TESTS is on", async () => {
+  // renderRoute's EDITOR setup replaces the /me handler and drops the flags, so this test sets both at once.
+  const orgs = [{ orgId: "org1", name: "Acme", slug: "acme", isPersonal: false, role: "EDITOR" as const }];
+  server.use(
+    http.get("/api/v1/me", () => HttpResponse.json({ ...defaultMe, orgs, features: ["SDK_TESTS"] })),
+  );
+  renderRoute("/projects/p1/config");
+  expect(await screen.findByText("Generate SDK tests")).toBeInTheDocument();
+  expect(screen.getByText("Yes")).toBeInTheDocument();
+});
+
+test("a saved language whose flag is off stays visible and checked", async () => {
+  server.use(
+    http.get("/api/v1/projects/:id/config", () =>
+      HttpResponse.json({ ...config, sdkLanguages: ["typescript", "go"], goModulePath: "github.com/acme/pets" }),
+    ),
+  );
+  renderRoute("/projects/p1/config");
+  expect(await screen.findByRole("checkbox", { name: "Go" })).toBeChecked();
+});
