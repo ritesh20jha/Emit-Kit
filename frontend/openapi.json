@@ -695,6 +695,34 @@
         ],
         "type": "string"
       },
+      "FeedFrame": {
+        "properties": {
+          "latest": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotificationItem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "seq": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "unreadCount": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "latest",
+          "seq",
+          "unreadCount"
+        ],
+        "type": "object"
+      },
       "FileStatus": {
         "enum": [
           "ADDED",
@@ -2720,6 +2748,28 @@
           }
         },
         "summary": "Mark notifications read, by id or all of them",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/me/notifications/stream": {
+      "get": {
+        "description": "One `feed` event on connect, then one per change to the caller's feed. Each event's id is its seq, which rises across reconnects. The stream closes after 30 minutes, and the client should reconnect.",
+        "operationId": "streamFeed",
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedFrame"
+                }
+              }
+            },
+            "description": "The feed state as server-sent events. Each feed event's data is a FeedFrame JSON object. A `: heartbeat` comment arrives while the feed is idle."
+          }
+        },
+        "summary": "Stream the signed-in user's feed state as server-sent events",
         "tags": [
           "Notifications"
         ]

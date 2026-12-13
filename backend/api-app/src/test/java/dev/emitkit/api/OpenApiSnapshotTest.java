@@ -150,6 +150,7 @@ class OpenApiSnapshotTest {
             "/me",
             "/me/notifications",
             "/me/notifications/read",
+            "/me/notifications/stream",
             "/me/vcs-quota",
             "/me/sync-orgs",
             "/orgs",

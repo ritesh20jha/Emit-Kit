@@ -95,6 +95,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/notifications/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream the signed-in user's feed state as server-sent events
+         * @description One `feed` event on connect, then one per change to the caller's feed. Each event's id is its seq, which rises across reconnects. The stream closes after 30 minutes, and the client should reconnect.
+         */
+        get: operations["streamFeed"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me/sync-orgs": {
         parameters: {
             query?: never;
@@ -868,6 +888,13 @@ export interface components {
         Decision: "APPROVED" | "REJECTED";
         /** @enum {string} */
         FeatureFlag: "MULTI_SPEC" | "SPEC_URL" | "API_TOKENS" | "INVITES" | "AUDIT_LOG" | "NOTIFICATIONS" | "IN_APP_FEED" | "SCHEDULES" | "PR_PREVIEWS" | "SDK_GO" | "SDK_CSHARP" | "SDK_KOTLIN" | "OUTPUT_POSTMAN" | "OUTPUT_MOCK" | "OUTPUT_REACT_QUERY" | "OUTPUT_DOCS_SITE" | "SDK_TESTS" | "TEMPLATE_OVERRIDES" | "DIRECT_PUBLISH" | "ANALYTICS" | "OPS_HEALTH";
+        FeedFrame: {
+            latest: components["schemas"]["NotificationItem"] | null;
+            /** Format: int64 */
+            seq: number;
+            /** Format: int64 */
+            unreadCount: number;
+        };
         /** @enum {string} */
         FileStatus: "ADDED" | "MODIFIED" | "UNCHANGED" | "SKIPPED";
         FileView: {
@@ -1439,6 +1466,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MarkReadResponse"];
+                };
+            };
+        };
+    };
+    streamFeed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The feed state as server-sent events. Each feed event's data is a FeedFrame JSON object. A `: heartbeat` comment arrives while the feed is idle. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["FeedFrame"];
                 };
             };
         };

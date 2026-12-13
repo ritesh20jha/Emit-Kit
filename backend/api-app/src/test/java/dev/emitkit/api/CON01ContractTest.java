@@ -17,6 +17,7 @@ import dev.emitkit.api.auth.LoginSuccessHandler;
 import dev.emitkit.api.config.SecurityConfig;
 import dev.emitkit.api.error.ProblemDetailsAdvice;
 import dev.emitkit.api.notifications.FeedAccess;
+import dev.emitkit.api.notifications.FeedStreamService;
 import dev.emitkit.api.notifications.NotificationFeedService;
 import dev.emitkit.api.orgs.OrgSyncService;
 import dev.emitkit.api.projects.ConfigService;
@@ -118,6 +119,7 @@ class CON01ContractTest {
   @MockitoBean private AnalyticsService analyticsService;
   @MockitoBean private NotificationFeedService notificationFeedService;
   @MockitoBean private FeedAccess feedAccess;
+  @MockitoBean private FeedStreamService feedStreamService;
 
   @Test
   @WithMockUser

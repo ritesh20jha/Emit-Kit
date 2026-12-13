@@ -2,6 +2,7 @@ package dev.emitkit.api.notifications;
 
 import dev.emitkit.api.auth.CurrentUser;
 import dev.emitkit.api.auth.EmitKitUser;
+import dev.emitkit.api.notifications.FeedMessages.FeedFrame;
 import dev.emitkit.api.notifications.FeedMessages.MarkReadRequest;
 import dev.emitkit.api.notifications.FeedMessages.MarkReadResponse;
 import dev.emitkit.api.notifications.FeedMessages.NotificationItem;
@@ -9,6 +10,9 @@ import dev.emitkit.api.notifications.FeedMessages.NotificationPage;
 import dev.emitkit.common.error.AppException;
 import dev.emitkit.common.error.ErrorCode;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.List;
 import java.util.Objects;
@@ -16,12 +20,14 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 /**
  * The signed-in user's in-app notification feed. Every endpoint answers NOT_FOUND while the feed is
@@ -40,12 +46,17 @@ public class NotificationFeedController {
   private final FeedAccess access;
   private final NotificationFeedService feed;
   private final StringRedisTemplate redis;
+  private final FeedStreamService stream;
 
   public NotificationFeedController(
-      FeedAccess access, NotificationFeedService feed, StringRedisTemplate redis) {
+      FeedAccess access,
+      NotificationFeedService feed,
+      StringRedisTemplate redis,
+      FeedStreamService stream) {
     this.access = access;
     this.feed = feed;
     this.redis = redis;
+    this.stream = stream;
   }
 
   @GetMapping
@@ -81,6 +92,27 @@ public class NotificationFeedController {
         request.ids() == null ? feed.markAllRead(userId) : feed.markRead(userId, request.ids());
     publishChanged(userId);
     return new MarkReadResponse(unread);
+  }
+
+  @GetMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+  @ApiResponse(
+      responseCode = "200",
+      description =
+          "The feed state as server-sent events. Each feed event's data is a FeedFrame JSON"
+              + " object. A `: heartbeat` comment arrives while the feed is idle.",
+      content =
+          @Content(
+              mediaType = MediaType.TEXT_EVENT_STREAM_VALUE,
+              schema = @Schema(implementation = FeedFrame.class)))
+  @Operation(
+      summary = "Stream the signed-in user's feed state as server-sent events",
+      description =
+          "One `feed` event on connect, then one per change to the caller's feed. Each event's"
+              + " id is its seq, which rises across reconnects. The stream closes after 30"
+              + " minutes, and the client should reconnect.")
+  public SseEmitter streamFeed(@CurrentUser EmitKitUser user) {
+    access.require(user.userId());
+    return stream.stream(user.userId());
   }
 
   /** Exactly one of {@code ids} and {@code all}; {@code all} must be true; at most 100 ids. */
