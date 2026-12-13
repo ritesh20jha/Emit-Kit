@@ -16,6 +16,8 @@ import dev.emitkit.api.auth.GitHubUserService;
 import dev.emitkit.api.auth.LoginSuccessHandler;
 import dev.emitkit.api.config.SecurityConfig;
 import dev.emitkit.api.error.ProblemDetailsAdvice;
+import dev.emitkit.api.invites.InviteService;
+import dev.emitkit.api.orgs.MemberRemovalService;
 import dev.emitkit.api.orgs.OrgSyncService;
 import dev.emitkit.api.projects.ConfigService;
 import dev.emitkit.api.projects.ProjectService;
@@ -96,6 +98,8 @@ class CON01ContractTest {
   @MockitoBean private ProjectService projectService;
   @MockitoBean private SpecSourceService specSourceService;
   @MockitoBean private ScheduleService scheduleService;
+  @MockitoBean private InviteService inviteService;
+  @MockitoBean private MemberRemovalService memberRemoval;
   @MockitoBean private PublishCredentialService publishCredentialService;
   @MockitoBean private HealthService healthService;
   @MockitoBean private SpecService specService;

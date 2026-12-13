@@ -222,7 +222,7 @@ describe("error mapping", () => {
     expect(err.status).toBe(500);
   });
 
-  it("has exactly the 26 backend codes, each with a plain-language message", () => {
+  it("has exactly the 27 backend codes, each with a plain-language message", () => {
     expect([...ERROR_CODES].sort()).toEqual(
       [
         "SPEC_CONFLICT", "SPEC_NOT_FOUND", "SPEC_TOO_LARGE", "SPEC_INVALID", "SPEC_FETCH_BLOCKED",
@@ -230,7 +230,7 @@ describe("error mapping", () => {
         "BREAKING_BLOCKED", "GENERATOR_ERROR", "CHECK_FAILED", "TEMPLATE_LIMIT", "SANDBOX_TIMEOUT",
         "STORAGE_ERROR",
         "VCS_CONFLICT", "VCS_AUTH", "VCS_RATE_LIMITED", "SECRETS_UNAVAILABLE", "UNAUTHENTICATED",
-        "FORBIDDEN", "NOT_FOUND", "VALIDATION_FAILED", "CONFLICT", "RATE_LIMITED", "NOT_IMPLEMENTED", "INTERNAL",
+        "FORBIDDEN", "NOT_FOUND", "VALIDATION_FAILED", "CONFLICT", "GONE", "RATE_LIMITED", "NOT_IMPLEMENTED", "INTERNAL",
       ].sort(),
     );
     for (const code of ERROR_CODES) {
