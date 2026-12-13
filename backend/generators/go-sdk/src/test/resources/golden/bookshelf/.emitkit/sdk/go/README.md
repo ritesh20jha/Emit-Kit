@@ -21,6 +21,17 @@ client := petssdk.NewBookshelfApiClient(
 
 The default base URL is `https://api.bookshelf.example.com/v1`. Pass `WithBaseURL` to use another one.
 
+## Errors
+
+A response with a non-2xx status returns an `*APIError`:
+
+```go
+var apiErr *petssdk.APIError
+if errors.As(err, &apiErr) {
+	fmt.Println(apiErr.StatusCode, apiErr.Status, string(apiErr.Body))
+}
+```
+
 ## Options
 
 - `WithBaseURL(baseURL string)`: the base URL that request paths are appended to.

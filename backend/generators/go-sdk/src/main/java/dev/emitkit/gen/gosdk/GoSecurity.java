@@ -6,7 +6,9 @@ import dev.emitkit.spec.naming.Language;
 import dev.emitkit.spec.naming.NameStrategy;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -15,9 +17,9 @@ import java.util.Set;
 /** The {@code With…} credential options: one per scheme the SDK can send, sorted by scheme name. */
 final class GoSecurity {
 
-  /** Option names that the client file declares by hand, so a scheme may not take them. */
-  private static final Set<String> FIXED_OPTIONS =
-      Set.of("WithBaseURL", "WithHTTPClient", "WithHeader", "WithRequestEditor");
+  /** Option names the client file declares by hand. */
+  private static final List<String> FIXED_OPTIONS =
+      List.of("WithBaseURL", "WithHTTPClient", "WithHeader", "WithRequestEditor");
 
   /**
    * One credential option. {@code scheme} is the spec's scheme name, {@code option} the function
@@ -25,43 +27,60 @@ final class GoSecurity {
    */
   record SecurityOption(String scheme, String option, String signature, String text) {}
 
+  /** What a scheme needs from its option: the parameters, the doc sentence and the statements. */
+  private record Credential(String signature, String doc, List<String> apply) {}
+
   private GoSecurity() {}
 
   /** Options for the schemes that can carry a credential, sorted by scheme name. */
   static List<SecurityOption> options(Map<String, SecurityScheme> schemes, String clientName) {
     NameStrategy go = NameStrategy.forLanguage(Language.GO);
+    Set<String> taken = new HashSet<>();
+    FIXED_OPTIONS.forEach(name -> taken.add(name.toLowerCase(Locale.ROOT)));
     var out = new ArrayList<SecurityOption>();
     for (SecurityScheme scheme :
         schemes.values().stream().sorted(Comparator.comparing(SecurityScheme::name)).toList()) {
-      Optional<SecurityOption> option = optionFor(scheme, clientName, go);
-      option.ifPresent(out::add);
+      Optional<Credential> credential = credentialFor(scheme);
+      if (credential.isPresent()) {
+        String option = claimName(scheme.name(), go, taken);
+        out.add(build(option, scheme.name(), clientName, credential.get()));
+      }
     }
     return List.copyOf(out);
   }
 
-  private static Optional<SecurityOption> optionFor(
-      SecurityScheme scheme, String client, NameStrategy go) {
-    String name = scheme.name();
-    String option = optionName(name, go);
+  /**
+   * The option name for a scheme: {@code With} plus its type name. A name already taken, compared
+   * case-insensitively, gets {@code Auth}, then {@code Auth2}, {@code Auth3} and so on.
+   */
+  private static String claimName(String scheme, NameStrategy go, Set<String> taken) {
+    String base = "With" + go.type(scheme);
+    String name = base;
+    int attempt = 0;
+    while (taken.contains(name.toLowerCase(Locale.ROOT))) {
+      attempt++;
+      name = base + "Auth" + (attempt == 1 ? "" : attempt);
+    }
+    taken.add(name.toLowerCase(Locale.ROOT));
+    return name;
+  }
+
+  /** The credential for a scheme the SDK can send, or empty for one it cannot. */
+  private static Optional<Credential> credentialFor(SecurityScheme scheme) {
+    String name = GoClientView.oneLine(scheme.name());
     if (isBearer(scheme)) {
       return Optional.of(
-          option(
-              option,
-              name,
-              client,
+          new Credential(
               "token string",
               "sets the bearer token sent for the " + name + " scheme.",
-              "req.Header.Set(\"Authorization\", \"Bearer \"+token)"));
+              List.of("req.Header.Set(\"Authorization\", \"Bearer \"+token)")));
     }
     if (scheme.kind() == Kind.HTTP && "basic".equalsIgnoreCase(scheme.scheme())) {
       return Optional.of(
-          option(
-              option,
-              name,
-              client,
+          new Credential(
               "username, password string",
               "sets the user name and password sent for the " + name + " scheme.",
-              "req.SetBasicAuth(username, password)"));
+              List.of("req.SetBasicAuth(username, password)")));
     }
     if (scheme.kind() == Kind.API_KEY && scheme.paramName() != null) {
       String param = GoClientView.oneLine(scheme.paramName());
@@ -69,33 +88,25 @@ final class GoSecurity {
       return switch (Objects.toString(scheme.in(), "")) {
         case "header" ->
             Optional.of(
-                option(
-                    option,
-                    name,
-                    client,
+                new Credential(
                     "value string",
                     "sends value in the " + param + " header for the " + name + " scheme.",
-                    "req.Header.Set(" + key + ", value)"));
+                    List.of("req.Header.Set(" + key + ", value)")));
         case "query" ->
             Optional.of(
-                option(
-                    option,
-                    name,
-                    client,
+                new Credential(
                     "value string",
                     "sends value as the " + param + " query parameter for the " + name + " scheme.",
-                    "query := req.URL.Query()",
-                    "query.Add(" + key + ", value)",
-                    "req.URL.RawQuery = query.Encode()"));
+                    List.of(
+                        "query := req.URL.Query()",
+                        "query.Set(" + key + ", value)",
+                        "req.URL.RawQuery = query.Encode()")));
         case "cookie" ->
             Optional.of(
-                option(
-                    option,
-                    name,
-                    client,
+                new Credential(
                     "value string",
                     "sends value as the " + param + " cookie for the " + name + " scheme.",
-                    "req.AddCookie(&http.Cookie{Name: " + key + ", Value: value})"));
+                    List.of("req.AddCookie(&http.Cookie{Name: " + key + ", Value: value})")));
         default -> Optional.empty();
       };
     }
@@ -112,30 +123,26 @@ final class GoSecurity {
   }
 
   /**
-   * {@code With} plus the scheme's type name, with {@code Auth} added when a fixed option has it.
+   * The option function. Its statements go in the request function that the option stores in the
+   * client's credentials under the scheme name; each one is indented under it.
    */
-  private static String optionName(String scheme, NameStrategy go) {
-    String name = "With" + go.type(scheme);
-    return FIXED_OPTIONS.contains(name) ? name + "Auth" : name;
-  }
-
-  /**
-   * The option function. {@code apply} are the statements of the request function that the option
-   * stores in the client's credentials under the scheme name; each one is indented under it.
-   */
-  private static SecurityOption option(
-      String option, String scheme, String client, String signature, String doc, String... apply) {
+  private static SecurityOption build(
+      String option, String scheme, String client, Credential credential) {
     var text = new StringBuilder();
-    text.append("// ").append(option).append(' ').append(doc).append('\n');
-    text.append("func ").append(option).append('(').append(signature).append(") Option {\n");
+    text.append("// ").append(option).append(' ').append(credential.doc()).append('\n');
+    text.append("func ")
+        .append(option)
+        .append('(')
+        .append(credential.signature())
+        .append(") Option {\n");
     text.append("\treturn func(c *").append(client).append(") {\n");
     text.append("\t\tc.credentials[")
         .append(GoClientView.goString(scheme))
         .append("] = func(req *http.Request) {\n");
-    for (String statement : apply) {
+    for (String statement : credential.apply()) {
       text.append("\t\t\t").append(statement).append('\n');
     }
     text.append("\t\t}\n\t}\n}\n");
-    return new SecurityOption(scheme, option, signature, text.toString());
+    return new SecurityOption(scheme, option, credential.signature(), text.toString());
   }
 }

@@ -7,6 +7,7 @@ import dev.emitkit.spec.naming.Language;
 import dev.emitkit.spec.naming.NameStrategy;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -25,6 +26,53 @@ record GoClientView(
     List<GoSecurity.SecurityOption> securityOptions) {
 
   private static final Pattern ABSOLUTE_HTTP_URL = Pattern.compile("https?://[^{}\\s]+");
+
+  /** Go predeclared identifiers: a package with one of these names would shadow them. */
+  private static final Set<String> PREDECLARED =
+      Set.of(
+          "any",
+          "bool",
+          "byte",
+          "cap",
+          "clear",
+          "close",
+          "comparable",
+          "complex",
+          "complex128",
+          "complex64",
+          "copy",
+          "delete",
+          "error",
+          "false",
+          "float32",
+          "float64",
+          "imag",
+          "int",
+          "int16",
+          "int32",
+          "int64",
+          "int8",
+          "iota",
+          "len",
+          "make",
+          "max",
+          "min",
+          "new",
+          "nil",
+          "panic",
+          "print",
+          "println",
+          "real",
+          "recover",
+          "rune",
+          "string",
+          "true",
+          "uint",
+          "uint16",
+          "uint32",
+          "uint64",
+          "uint8",
+          "uintptr");
 
   static GoClientView of(ApiModel model, GeneratorContext ctx) {
     String modulePath = ctx.names().goModulePath();
@@ -47,17 +95,23 @@ record GoClientView(
   }
 
   /**
-   * The last element of the module path, lower-cased, without characters outside {@code [a-z0-9]}.
-   * {@code sdk} is prefixed when that is empty or starts with a digit, and appended when it is a Go
-   * keyword.
+   * The package name for a module path. The element is the last one of the path, or the one before
+   * a major-version suffix such as {@code /v2}; a {@code .vN} suffix (gopkg.in style) is dropped.
+   * The name is lower-cased and keeps only {@code [a-z0-9]}. {@code sdk} is prefixed when the
+   * result is empty or starts with a digit, and appended when it is a Go keyword, {@code main} or a
+   * predeclared identifier.
    */
   static String packageName(String modulePath, NameStrategy go) {
-    String last = modulePath.substring(modulePath.lastIndexOf('/') + 1);
-    String name = last.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+    String[] elements = modulePath.split("/", -1);
+    int last = elements.length - 1;
+    int chosen = last > 0 && elements[last].matches("v[0-9]+") ? last - 1 : last;
+    String element = elements[chosen].replaceAll("\\.v[0-9]+$", "");
+    String name = element.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
     if (name.isEmpty() || Character.isDigit(name.charAt(0))) {
       name = "sdk" + name;
     }
-    return go.isReserved(name) ? name + "sdk" : name;
+    boolean clashes = go.isReserved(name) || name.equals("main") || PREDECLARED.contains(name);
+    return clashes ? name + "sdk" : name;
   }
 
   /** Appends {@code Client} unless the name already ends with it. */
@@ -96,8 +150,11 @@ record GoClientView(
     return out.append('"').toString();
   }
 
-  /** {@code value} on one line with its whitespace collapsed, for comments and headings. */
+  /**
+   * {@code value} on one line, for comments and headings: control characters and byte order marks
+   * become spaces, and whitespace runs collapse to one space.
+   */
   static String oneLine(String value) {
-    return value.replaceAll("\\s+", " ").strip();
+    return value.replaceAll("[\\p{Cc}\\x{FEFF}]", " ").replaceAll("\\s+", " ").strip();
   }
 }

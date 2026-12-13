@@ -26,6 +26,17 @@ The default base URL is `{{defaultBaseUrl}}`. Pass `WithBaseURL` to use another 
 There is no default base URL, so pass `WithBaseURL`.
 {{/hasDefaultBaseUrl}}
 
+## Errors
+
+A response with a non-2xx status returns an `*APIError`:
+
+```go
+var apiErr *{{packageName}}.APIError
+if errors.As(err, &apiErr) {
+	fmt.Println(apiErr.StatusCode, apiErr.Status, string(apiErr.Body))
+}
+```
+
 ## Options
 
 - `WithBaseURL(baseURL string)`: the base URL that request paths are appended to.

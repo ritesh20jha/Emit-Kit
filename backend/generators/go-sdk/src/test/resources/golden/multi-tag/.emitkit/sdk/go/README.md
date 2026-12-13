@@ -21,6 +21,17 @@ client := petssdk.NewMultiTagClient(
 
 There is no default base URL, so pass `WithBaseURL`.
 
+## Errors
+
+A response with a non-2xx status returns an `*APIError`:
+
+```go
+var apiErr *petssdk.APIError
+if errors.As(err, &apiErr) {
+	fmt.Println(apiErr.StatusCode, apiErr.Status, string(apiErr.Body))
+}
+```
+
 ## Options
 
 - `WithBaseURL(baseURL string)`: the base URL that request paths are appended to.

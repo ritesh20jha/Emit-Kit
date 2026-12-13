@@ -51,10 +51,12 @@ func WithBaseURL(baseURL string) Option {
 	}
 }
 
-// WithHTTPClient sets the HTTP client that sends requests.
+// WithHTTPClient sets the HTTP client that sends requests. A nil client is ignored.
 func WithHTTPClient(hc *http.Client) Option {
 	return func(c *{{clientName}}) {
-		c.httpClient = hc
+		if hc != nil {
+			c.httpClient = hc
+		}
 	}
 }
 
@@ -89,8 +91,10 @@ type request struct {
 	body     any        // nil: no body
 }
 
-// do sends r with the client's headers, credentials and editors. A 2xx body is decoded into out
-// when out is not nil; any other status returns an *APIError.
+// do sends r. Headers are applied in this order, and each later step replaces the values of the
+// keys it sets: the defaults, then the client's WithHeader values, then r.header, then the
+// credentials, then the editors. A 2xx body is decoded into out when out is not nil; any other
+// status returns an *APIError.
 func (c *{{clientName}}) do(ctx context.Context, r request, out any) error {
 	if c.baseURL == "" {
 		return errors.New("{{packageName}}: base URL is required; use WithBaseURL")
@@ -115,8 +119,8 @@ func (c *{{clientName}}) do(ctx context.Context, r request, out any) error {
 	if r.body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	addHeader(req.Header, c.header)
-	addHeader(req.Header, r.header)
+	replaceHeader(req.Header, c.header)
+	replaceHeader(req.Header, r.header)
 	for _, cookie := range r.cookies {
 		req.AddCookie(cookie)
 	}
@@ -132,10 +136,8 @@ func (c *{{clientName}}) do(ctx context.Context, r request, out any) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		data, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
-		if err != nil {
-			return err
-		}
+		// A body that fails part way still reports the status; the part read is kept.
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
 		return &APIError{
 			StatusCode: resp.StatusCode,
 			Status:     resp.Status,
@@ -176,9 +178,11 @@ func (c *{{clientName}}) hasCredentials(alternative []string) bool {
 	return true
 }
 
-// addHeader copies every value in src into dst.
-func addHeader(dst, src http.Header) {
+// replaceHeader copies src into dst. For each key in src, the values already in dst are replaced by
+// all of src's values for that key.
+func replaceHeader(dst, src http.Header) {
 	for key, values := range src {
+		dst.Del(key)
 		for _, value := range values {
 			dst.Add(key, value)
 		}

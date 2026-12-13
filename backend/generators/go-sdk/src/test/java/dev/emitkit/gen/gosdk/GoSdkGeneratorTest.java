@@ -11,6 +11,7 @@ import dev.emitkit.gen.core.PackageNames;
 import dev.emitkit.gen.core.fixtures.FixtureSpecs;
 import dev.emitkit.gen.core.golden.GoldenFiles;
 import dev.emitkit.spec.model.ApiModel;
+import dev.emitkit.spec.model.Info;
 import dev.emitkit.spec.model.Server;
 import java.util.List;
 import java.util.Optional;
@@ -112,6 +113,22 @@ class GoSdkGeneratorTest {
             "func WithHeaderKey(value string) Option",
             "func WithQueryKey(value string) Option",
             "func WithOauth(token string) Option");
+  }
+
+  @Test
+  void titleAlreadyEndingInClientIsNotSuffixedAgain() {
+    ApiModel base = FixtureSpecs.load("petstore");
+    ApiModel titled =
+        new ApiModel(
+            new Info("Pet Client", "1.0.0", null, null),
+            base.servers(),
+            base.securitySchemes(),
+            base.tags(),
+            base.operations(),
+            base.schemas());
+    assertThat(content(generator.generate(titled, ctx()), ROOT + "client.go"))
+        .contains("type PetClient struct {")
+        .doesNotContain("PetClientClient");
   }
 
   @Test
