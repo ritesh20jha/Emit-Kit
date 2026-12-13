@@ -25,6 +25,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   NOT_FOUND: "This item was not found. It may have been deleted.",
   VALIDATION_FAILED: "Some fields are invalid. Check the highlighted fields.",
   CONFLICT: "This conflicts with the current state. Reload and try again.",
+  GONE: "This link has expired or was already used.",
   RATE_LIMITED: "Too many requests. Wait a moment and try again.",
   NOT_IMPLEMENTED: "This feature is not available yet.",
   INTERNAL: "Something went wrong on our side. Try again, and contact support if it keeps happening.",

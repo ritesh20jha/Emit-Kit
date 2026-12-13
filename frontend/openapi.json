@@ -1,6 +1,21 @@
 {
   "components": {
     "schemas": {
+      "AcceptInviteResponse": {
+        "properties": {
+          "orgId": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        },
+        "required": [
+          "orgId",
+          "role"
+        ],
+        "type": "object"
+      },
       "AnalyticsDay": {
         "properties": {
           "breakingCount": {
@@ -545,6 +560,24 @@
         ],
         "type": "object"
       },
+      "CreateInviteRequest": {
+        "properties": {
+          "email": {
+            "format": "email",
+            "maxLength": 255,
+            "minLength": 0,
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        },
+        "required": [
+          "email",
+          "role"
+        ],
+        "type": "object"
+      },
       "CreateProjectRequest": {
         "properties": {
           "defaultBranch": {
@@ -659,6 +692,77 @@
           "kind",
           "name",
           "slug"
+        ],
+        "type": "object"
+      },
+      "CreateTokenRequest": {
+        "properties": {
+          "expiresAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "scopes"
+        ],
+        "type": "object"
+      },
+      "CreateTokenResponse": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "createdAt",
+          "expiresAt",
+          "id",
+          "name",
+          "prefix",
+          "scopes",
+          "token"
         ],
         "type": "object"
       },
@@ -787,6 +891,43 @@
           "rabbitmq",
           "sandbox",
           "workers"
+        ],
+        "type": "object"
+      },
+      "InviteResponse": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "expired": {
+            "type": "boolean"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "invitedByLogin": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        },
+        "required": [
+          "createdAt",
+          "email",
+          "expired",
+          "expiresAt",
+          "id",
+          "invitedByLogin",
+          "role"
         ],
         "type": "object"
       },
@@ -1605,6 +1746,17 @@
         ],
         "type": "object"
       },
+      "RemoveMemberResponse": {
+        "properties": {
+          "willReturnOnSync": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "willReturnOnSync"
+        ],
+        "type": "object"
+      },
       "RepoOption": {
         "properties": {
           "defaultBranch": {
@@ -2356,6 +2508,57 @@
         ],
         "type": "string"
       },
+      "TokenResponse": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "createdAt",
+          "createdBy",
+          "expiresAt",
+          "id",
+          "lastUsedAt",
+          "name",
+          "prefix",
+          "scopes"
+        ],
+        "type": "object"
+      },
       "TopFailureCode": {
         "properties": {
           "code": {
@@ -2612,6 +2815,92 @@
         "summary": "RabbitMQ queue depths, live workers, sandbox slots and the most constrained GitHub quotas",
         "tags": [
           "Admin"
+        ]
+      }
+    },
+    "/invites/{iid}": {
+      "delete": {
+        "operationId": "cancelInvite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "iid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "summary": "Cancel a pending invite",
+        "tags": [
+          "Invites"
+        ]
+      }
+    },
+    "/invites/{iid}/resend": {
+      "post": {
+        "operationId": "resendInvite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "iid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteResponse"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Send a pending invite again, renewing it if it has expired",
+        "tags": [
+          "Invites"
+        ]
+      }
+    },
+    "/invites/{token}/accept": {
+      "post": {
+        "operationId": "acceptInvite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcceptInviteResponse"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Accept an invite with the token from its link",
+        "tags": [
+          "Invites"
         ]
       }
     },
@@ -3038,6 +3327,79 @@
         ]
       }
     },
+    "/orgs/{orgId}/invites": {
+      "get": {
+        "operationId": "listInvites",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/InviteResponse"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "List the pending invites of an organization",
+        "tags": [
+          "Invites"
+        ]
+      },
+      "post": {
+        "operationId": "createInvite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateInviteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteResponse"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "Invite a person to an organization by email",
+        "tags": [
+          "Invites"
+        ]
+      }
+    },
     "/orgs/{orgId}/members": {
       "get": {
         "operationId": "listMembers",
@@ -3073,6 +3435,43 @@
       }
     },
     "/orgs/{orgId}/members/{userId}": {
+      "delete": {
+        "operationId": "removeMember",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoveMemberResponse"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Remove a member from an organization",
+        "tags": [
+          "Members"
+        ]
+      },
       "patch": {
         "operationId": "updateMemberRole",
         "parameters": [
@@ -3371,6 +3770,79 @@
         "summary": "Update a registry credential; a secret in the body rotates it",
         "tags": [
           "Publishing"
+        ]
+      }
+    },
+    "/orgs/{orgId}/tokens": {
+      "get": {
+        "operationId": "listTokens",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TokenResponse"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "List the active API tokens of an organization",
+        "tags": [
+          "API tokens"
+        ]
+      },
+      "post": {
+        "operationId": "createToken",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateTokenResponse"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "summary": "Create an API token; the plaintext is returned only in this response",
+        "tags": [
+          "API tokens"
         ]
       }
     },
@@ -4661,6 +5133,30 @@
           "Spec sources"
         ]
       }
+    },
+    "/tokens/{tid}": {
+      "delete": {
+        "operationId": "revokeToken",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "summary": "Revoke an API token",
+        "tags": [
+          "API tokens"
+        ]
+      }
     }
   },
   "servers": [
@@ -4694,6 +5190,10 @@
       "name": "Schedules"
     },
     {
+      "description": "Org-scoped API tokens, shown in plaintext once.",
+      "name": "API tokens"
+    },
+    {
       "description": "Platform operator views. Platform admins only.",
       "name": "Admin"
     },
@@ -4716,6 +5216,10 @@
     {
       "description": "Daily generation-run counts, success rates and durations.",
       "name": "Analytics"
+    },
+    {
+      "description": "Invitations to join an organization, sent by email.",
+      "name": "Invites"
     },
     {
       "description": "The log of a run, read whole or streamed.",

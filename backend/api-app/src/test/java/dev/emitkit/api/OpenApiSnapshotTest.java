@@ -161,6 +161,8 @@ class OpenApiSnapshotTest {
             "/orgs/{orgId}/vcs-repos",
             "/orgs/{orgId}/vcs-repos/{owner}/{repo}/spec-check",
             "/orgs/{orgId}/audit",
+            "/orgs/{orgId}/tokens",
+            "/tokens/{tid}",
             "/orgs/{orgId}/publish-credentials",
             "/orgs/{orgId}/publish-credentials/{cid}",
             "/orgs/{orgId}/analytics",
@@ -188,6 +190,10 @@ class OpenApiSnapshotTest {
             "/runs/{runId}/artifact",
             "/runs/{runId}/lint",
             "/projects/{id}/versions",
+            "/orgs/{orgId}/invites",
+            "/invites/{iid}",
+            "/invites/{iid}/resend",
+            "/invites/{token}/accept",
             "/admin/health");
   }
 
@@ -214,6 +220,28 @@ class OpenApiSnapshotTest {
         apiDocs().at("/paths/~1runs~1{runId}~1logs~1stream/get/responses/200/content");
 
     assertThat(content.propertyNames()).containsExactly("text/event-stream");
+  }
+
+  /**
+   * The invite routes and member removal, with the HTTP methods the client calls. The path set is
+   * pinned in pathsAreRelativeToTheApiBase; this pins which operations each path carries.
+   */
+  @Test
+  void openApi_documentsInviteEndpoints() throws Exception {
+    JsonNode doc = apiDocs();
+
+    assertThat(operations(doc, "/orgs/{orgId}/invites")).containsExactlyInAnyOrder("get", "post");
+    assertThat(operations(doc, "/invites/{iid}/resend")).containsExactly("post");
+    assertThat(operations(doc, "/invites/{iid}")).containsExactly("delete");
+    assertThat(operations(doc, "/invites/{token}/accept")).containsExactly("post");
+    assertThat(operations(doc, "/orgs/{orgId}/members/{userId}")).contains("delete");
+  }
+
+  /** The HTTP methods documented under a path, given its unescaped path template. */
+  private static Set<String> operations(JsonNode doc, String pathTemplate) {
+    Set<String> methods = new HashSet<>();
+    doc.at("/paths/" + pathTemplate.replace("/", "~1")).propertyNames().forEach(methods::add);
+    return methods;
   }
 
   /** The artifact is a binary zip, not a generated component, so RUN-04 can stream it. */
