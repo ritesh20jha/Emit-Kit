@@ -1,13 +1,12 @@
 import { Controller, useFormContext } from "react-hook-form";
 import { Panel } from "@/features/projects";
+import type { FeatureFlag } from "@/lib/features";
 import { FormField, Input } from "@/ui";
 import { CheckGroup } from "../CheckGroup";
-import { type ConfigValues, choices, OUTPUT_KINDS, OUTPUT_LABELS } from "../schema";
+import { type ConfigValues, choices, OUTPUT_FLAGS, OUTPUT_KINDS, OUTPUT_LABELS } from "../schema";
 
-const OUTPUT_CHOICES = choices(OUTPUT_KINDS, OUTPUT_LABELS);
-
-/** What to generate, and the directory in the repository the files go to. */
-export function OutputsSection() {
+/** What to generate, and where the files go. A flagged output is listed only while its flag is on or it is selected. */
+export function OutputsSection({ flags }: { flags: ReadonlySet<FeatureFlag> }) {
   const { control } = useFormContext<ConfigValues>();
   return (
     <Panel title="Outputs">
@@ -17,7 +16,13 @@ export function OutputsSection() {
         render={({ field, fieldState }) => (
           <CheckGroup
             legend="Outputs"
-            choices={OUTPUT_CHOICES}
+            choices={choices(
+              OUTPUT_KINDS.filter((kind) => {
+                const flag = OUTPUT_FLAGS[kind];
+                return flag === undefined || flags.has(flag) || field.value.includes(kind);
+              }),
+              OUTPUT_LABELS,
+            )}
             value={field.value}
             onChange={field.onChange}
             error={fieldState.error?.message}

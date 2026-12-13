@@ -2,6 +2,8 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeAll, beforeEach, expect, test } from "vitest";
+import type { FeatureFlag } from "@/lib/features";
+import { defaultMe } from "@/test/msw/handlers/me";
 import { config, projectHandlers } from "@/test/msw/handlers/projects";
 import { server } from "@/test/msw/server";
 import { renderRoute, stubViewport } from "@/test/renderRoute";
@@ -216,4 +218,46 @@ test("the plain config page has no welcome banner", async () => {
   renderRoute("/projects/p1/config");
   expect(await screen.findByLabelText("Output directory")).toBeInTheDocument();
   expect(screen.queryByText("Choose what to generate")).not.toBeInTheDocument();
+});
+
+/** /me answers with these flags for `?orgId=org1`, and with none for the global call. */
+function enableFlags(...flags: FeatureFlag[]) {
+  server.use(
+    http.get("/api/v1/me", ({ request }) =>
+      HttpResponse.json({
+        ...defaultMe,
+        features: new URL(request.url).searchParams.get("orgId") === "org1" ? flags : [],
+      }),
+    ),
+  );
+}
+
+test("hides the Postman output while OUTPUT_POSTMAN is off", async () => {
+  renderRoute("/projects/p1/config");
+  await screen.findByRole("checkbox", { name: "SDK" });
+  expect(screen.queryByRole("checkbox", { name: "Postman collection" })).not.toBeInTheDocument();
+});
+test("shows the Postman output when OUTPUT_POSTMAN is on for the project's org", async () => {
+  enableFlags("OUTPUT_POSTMAN");
+  renderRoute("/projects/p1/config");
+  expect(await screen.findByRole("checkbox", { name: "Postman collection" })).toBeInTheDocument();
+});
+test("keeps a selected output visible after its flag is turned off", async () => {
+  server.use(
+    http.get("/api/v1/projects/:id/config", () => HttpResponse.json({ ...config, outputs: ["SDK", "POSTMAN"] })),
+  );
+  renderRoute("/projects/p1/config");
+  expect(await screen.findByRole("checkbox", { name: "Postman collection" })).toBeChecked();
+});
+test("lists Go only with SDK_GO", async () => {
+  enableFlags("SDK_GO");
+  renderRoute("/projects/p1/config");
+  expect(await screen.findByRole("checkbox", { name: "Go" })).toBeInTheDocument();
+  expect(screen.queryByRole("checkbox", { name: "Kotlin" })).not.toBeInTheDocument();
+});
+test("with every flag off the form offers exactly the v1 options", async () => {
+  renderRoute("/projects/p1/config");
+  await screen.findByRole("checkbox", { name: "SDK" });
+  expect(screen.getAllByRole("checkbox").map((c) => c.getAttribute("aria-label") ?? c.parentElement?.textContent))
+    .toEqual(["SDK", "CLI", "MCP server", "Docs", "TypeScript", "Python", "Java"]);
 });

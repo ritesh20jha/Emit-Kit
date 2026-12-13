@@ -17,6 +17,7 @@ import { LintPolicySection } from "./sections/LintPolicySection";
 import { OutputsSection } from "./sections/OutputsSection";
 import { PackagesSection } from "./sections/PackagesSection";
 import { VersioningSection } from "./sections/VersioningSection";
+import { useConfigFlags } from "./useConfigFlags";
 
 /** The project's generation settings. Editors get the form; viewers get the same values as text. */
 export function ConfigForm({ projectId, welcome = false }: { projectId: string; welcome?: boolean }) {
@@ -35,7 +36,7 @@ function ConfigBody({ project, welcome }: { project: ProjectDetail; welcome: boo
     <QueryBody query={config} label="the configuration" noAccess="view this project">
       {(data) =>
         canEdit ? (
-          <ConfigEditor projectId={project.id} config={data} welcome={welcome} />
+          <ConfigEditor projectId={project.id} orgId={project.orgId} config={data} welcome={welcome} />
         ) : (
           <ReadOnlyConfig config={data} />
         )
@@ -44,8 +45,19 @@ function ConfigBody({ project, welcome }: { project: ProjectDetail; welcome: boo
   );
 }
 
-function ConfigEditor({ projectId, config, welcome }: { projectId: string; config: ConfigResponse; welcome: boolean }) {
+function ConfigEditor({
+  projectId,
+  orgId,
+  config,
+  welcome,
+}: {
+  projectId: string;
+  orgId: string;
+  config: ConfigResponse;
+  welcome: boolean;
+}) {
   const form = useForm<ConfigValues>({ resolver: zodResolver(configSchema), defaultValues: toValues(config) });
+  const flags = useConfigFlags(orgId);
   const save = useSaveConfig(projectId);
   const { isDirty } = form.formState;
   const outputs = useWatch({ control: form.control, name: "outputs" });
@@ -87,8 +99,8 @@ function ConfigEditor({ projectId, config, welcome }: { projectId: string; confi
             <p className="text-sm text-fg-muted">Pick the outputs for this project. You can change them at any time.</p>
           </div>
         )}
-        <OutputsSection />
-        {hasSdk && <LanguagesSection />}
+        <OutputsSection flags={flags} />
+        {hasSdk && <LanguagesSection flags={flags} />}
         {hasSdk && languages.length > 0 && <PackagesSection languages={languages} />}
         <VersioningSection />
         <BreakingPolicySection />
