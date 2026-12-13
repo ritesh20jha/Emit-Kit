@@ -29,7 +29,8 @@ record CSharpClientView(
     boolean hasDefaultBaseUrl,
     List<Credential> credentials) {
 
-  private static final Pattern ABSOLUTE_HTTP_URL = Pattern.compile("https?://[^{}\\s]+");
+  private static final Pattern ABSOLUTE_HTTP_URL =
+      Pattern.compile("https?://[^{}\\s\\p{Cc}\\p{Zl}\\p{Zp}]+");
 
   /**
    * A credential the SDK can send. {@code scheme} is the spec's scheme name, {@code schemeLiteral}
@@ -53,7 +54,7 @@ record CSharpClientView(
         CSharpNames.namespaceOf(packageId),
         clientName,
         CSharpNames.oneLine(model.info().title()),
-        ctx.version(),
+        CSharpNames.oneLine(ctx.version()),
         defaultUrl,
         CSharpNames.literal(defaultUrl),
         !defaultUrl.isEmpty(),
@@ -107,11 +108,12 @@ record CSharpClientView(
 
   private static Optional<Credential> credentialFor(SecurityScheme scheme) {
     String name = scheme.name();
+    String plain = CSharpNames.oneLine(name);
     String literal = CSharpNames.literal(name);
     if (isBearer(scheme)) {
       return Optional.of(
           new Credential(
-              name,
+              plain,
               literal,
               "BearerToken",
               "_options.BearerToken is not null",
@@ -120,7 +122,7 @@ record CSharpClientView(
     if (scheme.kind() == Kind.HTTP && "basic".equalsIgnoreCase(scheme.scheme())) {
       return Optional.of(
           new Credential(
-              name,
+              plain,
               literal,
               "BasicUsername and BasicPassword",
               "_options.BasicUsername is not null && _options.BasicPassword is not null",
@@ -131,12 +133,12 @@ record CSharpClientView(
       String param = CSharpNames.literal(scheme.paramName());
       String key = "_options.ApiKeys[" + literal + "]";
       String condition = "_options.ApiKeys.ContainsKey(" + literal + ")";
-      String setting = "ApiKeys[" + name + "]";
+      String setting = "ApiKeys[" + plain + "]";
       return switch (scheme.in() == null ? "" : scheme.in()) {
         case "header" ->
             Optional.of(
                 new Credential(
-                    name,
+                    plain,
                     literal,
                     setting,
                     condition,
@@ -144,7 +146,7 @@ record CSharpClientView(
         case "query" ->
             Optional.of(
                 new Credential(
-                    name,
+                    plain,
                     literal,
                     setting,
                     condition,
@@ -152,7 +154,7 @@ record CSharpClientView(
         case "cookie" ->
             Optional.of(
                 new Credential(
-                    name,
+                    plain,
                     literal,
                     setting,
                     condition,

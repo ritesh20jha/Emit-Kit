@@ -11,8 +11,12 @@ import dev.emitkit.gen.core.PackageNames;
 import dev.emitkit.gen.core.fixtures.FixtureSpecs;
 import dev.emitkit.gen.core.golden.GoldenFiles;
 import dev.emitkit.spec.model.ApiModel;
+import dev.emitkit.spec.model.Info;
+import dev.emitkit.spec.model.SecurityScheme;
+import dev.emitkit.spec.model.SecurityScheme.Kind;
 import dev.emitkit.spec.model.Server;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -155,6 +159,30 @@ class CSharpSdkGeneratorTest {
     assertThat(CSharpNames.safeTypeName("Pet", Set.of("Pet"))).isEqualTo("PetModel");
     assertThat(CSharpNames.safeTypeName("Pet", Set.of("Pet", "PetModel")))
         .isEqualTo("PetModelModel");
+  }
+
+  @Test
+  void unicodeLineSeparatorsInSpecTextNeverReachTheOutputRaw() {
+    ApiModel base = FixtureSpecs.load("auth-schemes");
+    ApiModel hostile =
+        new ApiModel(
+            new Info("Pets\u2028Sdk\u0085Api", "1.0.0", null, null),
+            base.servers(),
+            Map.of(
+                "a\u0085b",
+                new SecurityScheme("a\u0085b", Kind.API_KEY, "header", "X\u2028Key", null)),
+            base.tags(),
+            base.operations(),
+            base.schemas());
+    List<GeneratedFile> files = generator.generate(hostile, ctx());
+    for (GeneratedFile file : files) {
+      assertThat(file.content()).as(file.path()).doesNotContain("\u0085", "\u2028", "\u2029");
+    }
+    assertThat(content(files, ROOT + "PetsSdkApiClient.cs"))
+        .contains(
+            "// PetsSdkApiClient is a client for Pets Sdk Api.",
+            "case \"a\\u0085b\":",
+            "SetHeader(request, \"X\\u2028Key\", _options.ApiKeys[\"a\\u0085b\"]);");
   }
 
   @Test

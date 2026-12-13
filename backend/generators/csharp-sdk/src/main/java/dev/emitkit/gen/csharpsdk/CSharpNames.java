@@ -66,7 +66,9 @@ final class CSharpNames {
   }
 
   /**
-   * A C# regular string literal for {@code value}, with quotes and the control characters escaped.
+   * A C# regular string literal for {@code value}. Quotes and backslashes are escaped, as are the
+   * control characters, U+2028 and U+2029: C# reads those last two as new lines, so a raw one would
+   * end a literal or a {@code //} comment.
    */
   static String literal(String value) {
     var out = new StringBuilder("\"");
@@ -78,7 +80,7 @@ final class CSharpNames {
         case '\r' -> out.append("\\r");
         case '\t' -> out.append("\\t");
         default -> {
-          if (c < 0x20 || c == 0x7F) {
+          if (isUnsafeInCSharp(c)) {
             out.append(String.format("\\u%04x", (int) c));
           } else {
             out.append(c);
@@ -89,11 +91,19 @@ final class CSharpNames {
     return out.append('"').toString();
   }
 
+  /** Control characters (C0, DEL, C1) and the Unicode line and paragraph separators. */
+  private static boolean isUnsafeInCSharp(char c) {
+    return Character.isISOControl(c) || c == '\u2028' || c == '\u2029';
+  }
+
   /**
-   * {@code value} on one line, for comments and the README: control characters and byte order marks
-   * become spaces, and whitespace runs collapse to one space.
+   * {@code value} on one line, for comments and the README: control characters, the Unicode
+   * separators and byte order marks become spaces, and whitespace runs collapse to one space.
    */
   static String oneLine(String value) {
-    return value.replaceAll("[\\p{Cc}\\x{FEFF}]", " ").replaceAll("\\s+", " ").strip();
+    return value
+        .replaceAll("[\\p{Cc}\\p{Zl}\\p{Zp}\\x{FEFF}]", " ")
+        .replaceAll("\\s+", " ")
+        .strip();
   }
 }
