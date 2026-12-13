@@ -22,6 +22,7 @@ include(
     "generators:workflows",
     "generators:typescript-sdk",
     "generators:java-sdk",
+    "generators:csharp-sdk",
     "generators:python-sdk",
     "generators:mcp",
     "generators:docs",

@@ -1,5 +1,6 @@
 package dev.emitkit.spec.naming;
 
+import static dev.emitkit.spec.naming.Language.CSHARP;
 import static dev.emitkit.spec.naming.Language.JAVA;
 import static dev.emitkit.spec.naming.Language.PYTHON;
 import static dev.emitkit.spec.naming.Language.TYPESCRIPT;
@@ -175,5 +176,36 @@ class NameStrategyTest {
     assertThat(ts.member("arguments")).isEqualTo("arguments_");
     assertThat(ts.member("eval")).isEqualTo("eval_");
     assertThat(NameStrategy.forLanguage(JAVA).member("yield")).isEqualTo("yield_");
+  }
+
+  @Test
+  void csharpMembersAndTypesArePascalCase() {
+    var cs = NameStrategy.forLanguage(CSHARP);
+    assertThat(cs.member("pet_id")).isEqualTo("PetId");
+    assertThat(cs.type("list-pets")).isEqualTo("ListPets");
+  }
+
+  @Test
+  void csharpEscapesKeywordsWithAt() {
+    assertThat(NameStrategy.forLanguage(CSHARP).member("class"))
+        .isEqualTo("Class"); // Pascal, never a keyword
+    assertThat(NameStrategy.forLanguage(CSHARP).type("2fa")).isEqualTo("_2fa");
+  }
+
+  @Test
+  void existingLanguagesAreUnchangedByCsharp() {
+    assertThat(NameStrategy.forLanguage(JAVA).member("pet_id")).isEqualTo("petId");
+    assertThat(NameStrategy.forLanguage(PYTHON).file("PetStore")).isEqualTo("pet_store");
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "CSHARP, class, true",
+    "CSHARP, string, true",
+    "CSHARP, Class, false",
+    "CSHARP, Task, false"
+  })
+  void csharpKeywords(Language language, String name, boolean reserved) {
+    assertThat(NameStrategy.forLanguage(language).isReserved(name)).isEqualTo(reserved);
   }
 }
