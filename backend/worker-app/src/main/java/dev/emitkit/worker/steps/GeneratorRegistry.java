@@ -11,6 +11,7 @@ import dev.emitkit.gen.gosdk.GoSdkGenerator;
 import dev.emitkit.gen.javasdk.JavaSdkGenerator;
 import dev.emitkit.gen.kotlinsdk.KotlinSdkGenerator;
 import dev.emitkit.gen.mcp.McpGenerator;
+import dev.emitkit.gen.postman.PostmanGenerator;
 import dev.emitkit.gen.pythonsdk.PythonSdkGenerator;
 import dev.emitkit.gen.typescriptsdk.TypeScriptSdkGenerator;
 import dev.emitkit.gen.workflows.WorkflowsGenerator;
@@ -37,6 +38,7 @@ public final class GeneratorRegistry {
             new WorkflowsGenerator(),
             new CSharpSdkGenerator(),
             new KotlinSdkGenerator()));
+            new PostmanGenerator()));
   }
 
   public GeneratorRegistry(List<Generator> generators) {

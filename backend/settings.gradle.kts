@@ -28,6 +28,7 @@ include(
     "generators:kotlin-sdk",
     "generators:mcp",
     "generators:docs",
+    "generators:postman",
     "generators:cli",
     "generators:compile-tests",
     "ai",
