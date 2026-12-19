@@ -305,6 +305,35 @@ class MockServerGeneratorTest {
         .contains("\"moduleResolution\": \"NodeNext\"");
   }
 
+  @Test
+  void serverTs_exitsOnSigintAndSigterm() {
+    assertThat(source(generate(FixtureSpecs.load("petstore")), "src/server.ts"))
+        .contains(
+            "for (const signal of [\"SIGINT\", \"SIGTERM\"] as const) process.on(signal, () => process.exit(0));");
+  }
+
+  @Test
+  void dockerfile_installsDependenciesBeforeCopyingSource() {
+    String dockerfile = source(generate(FixtureSpecs.load("petstore")), "Dockerfile");
+    int copyManifest = dockerfile.indexOf("COPY package.json tsconfig.json ./");
+    int install = dockerfile.indexOf("RUN npm install");
+    int copySource = dockerfile.indexOf("COPY src ./src");
+    assertThat(copyManifest).isNotNegative();
+    assertThat(install).isGreaterThan(copyManifest);
+    assertThat(copySource).isGreaterThan(install);
+    assertThat(dockerfile.indexOf("RUN npm run build")).isGreaterThan(copySource);
+  }
+
+  @Test
+  void readme_routeTableEscapesPipesAndBackticks() {
+    var pipes = operation("op|id", "/a|b/{x}", null, responses());
+    var ticks = operation("op`x", "/c/{y}", null, responses());
+    String readme = source(generate(model(List.of(pipes, ticks), Map.of())), "README.md");
+    assertThat(readme)
+        .contains("| GET | `/a\\|b/:x` | `op\\|id` |")
+        .contains("| GET | `/c/:y` | op\\`x |");
+  }
+
   private List<GeneratedFile> generate(ApiModel model) {
     return generator.generate(model, ctx());
   }

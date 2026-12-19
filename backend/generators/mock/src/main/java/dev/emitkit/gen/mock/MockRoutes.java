@@ -54,6 +54,21 @@ final class MockRoutes {
     String idLiteral() {
       return Json.quote(operationId);
     }
+
+    /** The method as a README table cell. */
+    String methodCell() {
+      return cell(method);
+    }
+
+    /** The path as a README table cell, in a code span unless it holds a backtick. */
+    String pathCell() {
+      return code(path);
+    }
+
+    /** The operation id as a README table cell, in a code span unless it holds a backtick. */
+    String operationIdCell() {
+      return code(operationId);
+    }
   }
 
   private MockRoutes() {}
@@ -110,6 +125,23 @@ final class MockRoutes {
       out.append(c);
     }
     return out.toString();
+  }
+
+  /**
+   * Text for a Markdown table cell: one line, with pipes escaped. Same rule as {@code
+   * DocsView.cell} in the docs generator.
+   */
+  private static String cell(String text) {
+    return text.replaceAll("\\s+", " ").strip().replace("|", "\\|");
+  }
+
+  /**
+   * A table cell holding {@code text} in a code span. A backtick would end the span, so a value
+   * that has one is escaped as plain text instead.
+   */
+  private static String code(String text) {
+    String cell = cell(text);
+    return cell.contains("`") ? cell.replace("`", "\\`") : "`" + cell + "`";
   }
 
   private static List<Integer> segmentKinds(String path) {

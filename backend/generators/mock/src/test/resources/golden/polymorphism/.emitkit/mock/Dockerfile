@@ -1,8 +1,8 @@
 FROM node:20.20.2-bookworm-slim AS build
 WORKDIR /app
 COPY package.json tsconfig.json ./
-COPY src ./src
 RUN npm install
+COPY src ./src
 RUN npm run build
 
 FROM node:20.20.2-bookworm-slim

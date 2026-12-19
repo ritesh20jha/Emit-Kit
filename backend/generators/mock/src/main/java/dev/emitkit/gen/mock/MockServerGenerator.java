@@ -34,7 +34,7 @@ public final class MockServerGenerator implements Generator {
 
   @Override
   public List<GeneratedFile> generate(ApiModel model, GeneratorContext ctx) {
-    Templates templates = Templates.forGenerator("mock", ctx.templateOverrides());
+    Templates templates = Templates.forGenerator(templateName(), ctx.templateOverrides());
     View view = View.of(model, ctx);
     String root = mockRoot(ctx.outputDir());
     return List.of(

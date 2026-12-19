@@ -100,7 +100,11 @@ class MockServerSmokeIT {
     for (int i = 3; i <= 5; i++) {
       assertThat(replies.get(i).mediaType()).isEqualTo("application/problem+json");
     }
-    assertThat(JSON.readTree(replies.get(3).body()).get("errors").size()).isPositive();
+    JsonNode problem = JSON.readTree(replies.get(3).body());
+    assertThat(problem.get("type").asString()).isEqualTo("about:blank");
+    assertThat(problem.get("title").asString()).isEqualTo("Bad Request");
+    assertThat(problem.get("status").asInt()).isEqualTo(400);
+    assertThat(problem.get("errors").size()).isPositive();
     assertThat(replies.get(7).allowOrigin()).isEqualTo("*");
   }
 
