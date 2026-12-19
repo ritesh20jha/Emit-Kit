@@ -10,6 +10,7 @@ dependencies {
     testImplementation(project(":generators:java-sdk"))
     testImplementation(project(":generators:cli"))
     testImplementation(project(":generators:mcp"))
+    testImplementation(project(":generators:mock"))
     testImplementation(libs.commons.compress)
     testImplementation(libs.jackson.databind)
 }
