@@ -39,9 +39,11 @@ final class PostmanCollection {
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{([^}]+)\\}");
 
   private final ExampleSynthesizer synth;
+  private final PostmanAuth auth;
 
-  PostmanCollection(ExampleSynthesizer synth) {
+  PostmanCollection(ExampleSynthesizer synth, PostmanAuth auth) {
     this.synth = synth;
+    this.auth = auth;
   }
 
   /** The collection: its info, then a folder for each tag that has operations. */
@@ -64,13 +66,14 @@ final class PostmanCollection {
     return object("info", info, "item", folders);
   }
 
-  /** The environment: its id and name, then the base URL, the only variable so far. */
+  /** The environment: its id and name, then the base URL, then one secret per scheme variable. */
   Map<String, Object> environment(ApiModel model) {
     String slug = SLUGS.file(model.info().title());
     String id = "emitkit-" + (slug.isEmpty() ? DEFAULT_ENVIRONMENT_SLUG : slug);
     var values = new ArrayList<Object>();
     values.add(
         object("key", "baseUrl", "value", baseUrl(model), "type", "default", "enabled", true));
+    values.addAll(auth.environmentValues());
     return object(
         "id",
         id,
@@ -128,15 +131,13 @@ final class PostmanCollection {
       request.put("body", body(op, requestBody));
     }
     request.put("url", url(op));
-    if (op.security().isEmpty()) {
-      request.put("auth", object("type", "noauth"));
-    }
+    request.put("auth", auth.requestAuth(op));
     return request;
   }
 
   /**
-   * Header parameters in order, then one Cookie header holding every cookie parameter, then the
-   * Content-Type of the body.
+   * Header parameters in order, then one Cookie header holding every cookie parameter and the
+   * cookie api key of the auth, then the Content-Type of the body.
    */
   private List<Object> headers(Operation op, @Nullable RequestBody body) {
     var headers = new ArrayList<Object>();
@@ -147,6 +148,7 @@ final class PostmanCollection {
     for (Parameter param : params(op, ParamLocation.COOKIE)) {
       cookies.add(param.name() + "=" + sampleValue(param));
     }
+    cookies.addAll(auth.cookieEntries(op));
     if (!cookies.isEmpty()) {
       headers.add(object("key", "Cookie", "value", String.join("; ", cookies)));
     }
@@ -282,7 +284,7 @@ final class PostmanCollection {
   }
 
   /** A map of the given keys and values, in the order given. Keys are strings. */
-  private static LinkedHashMap<String, Object> object(Object... keysAndValues) {
+  static LinkedHashMap<String, Object> object(Object... keysAndValues) {
     var out = new LinkedHashMap<String, Object>();
     for (int i = 0; i < keysAndValues.length; i += 2) {
       out.put((String) keysAndValues[i], keysAndValues[i + 1]);

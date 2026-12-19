@@ -24,7 +24,8 @@ public final class PostmanGenerator implements Generator {
   @Override
   public List<GeneratedFile> generate(ApiModel model, GeneratorContext ctx) {
     String root = postmanRoot(ctx.outputDir());
-    var postman = new PostmanCollection(new ExampleSynthesizer(model.schemas()));
+    var postman =
+        new PostmanCollection(new ExampleSynthesizer(model.schemas()), new PostmanAuth(model));
     return List.of(
         generated(root + "collection.json", postman.collection(model)),
         generated(root + "environment.json", postman.environment(model)));

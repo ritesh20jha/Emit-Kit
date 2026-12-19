@@ -12,9 +12,11 @@ import dev.emitkit.gen.core.fixtures.FixtureSpecs;
 import dev.emitkit.gen.core.golden.GoldenFiles;
 import dev.emitkit.spec.model.ApiModel;
 import dev.emitkit.spec.model.Operation;
+import dev.emitkit.spec.model.SecurityScheme;
 import dev.emitkit.spec.parse.SpecParser;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -193,6 +195,192 @@ class PostmanGeneratorTest {
     assertThat(baseUrl.get("enabled").asBoolean()).isTrue();
   }
 
+  @Test
+  void authSchemesFixture_apiKeyBecomesApikeyAuth() {
+    JsonNode collection = collection(FixtureSpecs.load("auth-schemes"));
+
+    JsonNode header = request(collection, "getWithHeaderKey");
+    assertThat(authType(header)).isEqualTo("apikey");
+    assertThat(authAttribute(header, "key")).isEqualTo("X-API-Key");
+    assertThat(authAttribute(header, "value")).isEqualTo("{{headerKey}}");
+    assertThat(authAttribute(header, "in")).isEqualTo("header");
+    assertThat(headerKeys(header)).doesNotContain("X-API-Key");
+
+    JsonNode query = request(collection, "getWithQueryKey");
+    assertThat(authType(query)).isEqualTo("apikey");
+    assertThat(authAttribute(query, "key")).isEqualTo("api_key");
+    assertThat(authAttribute(query, "value")).isEqualTo("{{queryKey}}");
+    assertThat(authAttribute(query, "in")).isEqualTo("query");
+
+    JsonNode environment = environment(FixtureSpecs.load("auth-schemes"));
+    assertThat(envEntry(environment, "headerKey").get("type").asString()).isEqualTo("secret");
+    assertThat(envEntry(environment, "queryKey").get("type").asString()).isEqualTo("secret");
+  }
+
+  @Test
+  void bearerAndBasicSchemes_mapToTheirAuthTypes() {
+    JsonNode collection = collection(FixtureSpecs.load("auth-schemes"));
+
+    JsonNode inherited = request(collection, "getInherited");
+    assertThat(authType(inherited)).isEqualTo("bearer");
+    assertThat(authAttribute(inherited, "token")).isEqualTo("{{bearerAuthToken}}");
+
+    JsonNode basic = request(collection, "getWithBasic");
+    assertThat(authType(basic)).isEqualTo("basic");
+    assertThat(authAttribute(basic, "username")).isEqualTo("{{basicAuthUsername}}");
+    assertThat(authAttribute(basic, "password")).isEqualTo("{{basicAuthPassword}}");
+
+    JsonNode environment = environment(FixtureSpecs.load("auth-schemes"));
+    assertThat(envEntry(environment, "bearerAuthToken").get("type").asString()).isEqualTo("secret");
+    assertThat(envEntry(environment, "basicAuthUsername").get("type").asString())
+        .isEqualTo("secret");
+    assertThat(envEntry(environment, "basicAuthPassword").get("type").asString())
+        .isEqualTo("secret");
+  }
+
+  @Test
+  void oauthScheme_mapsToBearerTokenKey() {
+    JsonNode oauth = request(collection(FixtureSpecs.load("auth-schemes")), "getWithOAuth");
+    assertThat(authType(oauth)).isEqualTo("bearer");
+    assertThat(authAttribute(oauth, "token")).isEqualTo("{{oauthToken}}");
+    assertThat(envKeys(environment(FixtureSpecs.load("auth-schemes")))).contains("oauthToken");
+  }
+
+  @Test
+  void environmentListsEverySchemeInDeclarationOrder() {
+    assertThat(envKeys(environment(FixtureSpecs.load("auth-schemes"))))
+        .containsExactly(
+            "baseUrl",
+            "headerKey",
+            "queryKey",
+            "bearerAuthToken",
+            "basicAuthUsername",
+            "basicAuthPassword",
+            "oauthToken");
+  }
+
+  @Test
+  void secretsHaveEmptyValues() {
+    JsonNode environment = environment(FixtureSpecs.load("auth-schemes"));
+    List<JsonNode> secrets = new ArrayList<>();
+    environment
+        .get("values")
+        .forEach(value -> {
+          if (value.get("type").asString().equals("secret")) {
+            secrets.add(value);
+          }
+        });
+    assertThat(secrets).hasSize(6);
+    for (JsonNode secret : secrets) {
+      assertThat(secret.get("value").asString()).isEmpty();
+      assertThat(secret.get("enabled").asBoolean()).isTrue();
+    }
+  }
+
+  @Test
+  void authAttributesAreArrays() {
+    JsonNode collection = collection(FixtureSpecs.load("auth-schemes"));
+    for (String name : List.of("getWithHeaderKey", "getWithBasic", "getInherited")) {
+      JsonNode auth = request(collection, name).get("auth");
+      JsonNode attributes = auth.get(auth.get("type").asString());
+      assertThat(attributes.isArray()).isTrue();
+      for (JsonNode attribute : attributes) {
+        assertThat(attribute.get("type").asString()).isEqualTo("string");
+        assertThat(attribute.get("key").asString()).isNotEmpty();
+      }
+    }
+  }
+
+  @Test
+  void cookieApiKey_becomesCookieHeaderAndNoauth() {
+    JsonNode collection = collection(parse(COOKIE_SPEC));
+
+    JsonNode withTheme = request(collection, "withTheme");
+    assertThat(authType(withTheme)).isEqualTo("noauth");
+    assertThat(headerValue(withTheme, "Cookie")).isEqualTo("theme=string; sid={{cookieKey}}");
+
+    JsonNode bare = request(collection, "bare");
+    assertThat(authType(bare)).isEqualTo("noauth");
+    assertThat(headerKeys(bare)).containsExactly("Cookie", "Content-Type");
+    assertThat(headerValue(bare, "Cookie")).isEqualTo("sid={{cookieKey}}");
+
+    JsonNode environment = environment(parse(COOKIE_SPEC));
+    assertThat(envEntry(environment, "cookieKey").get("type").asString()).isEqualTo("secret");
+  }
+
+  @Test
+  void firstAlternativeOnly_whenSeveralAlternatives() {
+    ApiModel model = parse(ALTERNATIVES_SPEC);
+    JsonNode collection = collection(model);
+
+    JsonNode alternatives = request(collection, "alternatives");
+    assertThat(authType(alternatives)).isEqualTo("bearer");
+    assertThat(authAttribute(alternatives, "token")).isEqualTo("{{tokenAuthToken}}");
+
+    // Only the first scheme of the first alternative sets the auth; the second adds nothing.
+    JsonNode pair = request(collection, "pair");
+    assertThat(authType(pair)).isEqualTo("apikey");
+    assertThat(authAttribute(pair, "value")).isEqualTo("{{keyAuth}}");
+    assertThat(headerKeys(pair)).isEmpty();
+
+    // Every declared scheme keeps its environment keys, used or not.
+    assertThat(envKeys(environment(model)))
+        .containsExactly(
+            "baseUrl", "tokenAuthToken", "keyAuth", "unusedAuthUsername", "unusedAuthPassword");
+  }
+
+  @Test
+  void emptyFirstAlternative_isNoauth() {
+    JsonNode collection = collection(parse(ALTERNATIVES_SPEC));
+    assertThat(authType(request(collection, "optional"))).isEqualTo("noauth");
+    assertThat(authType(request(collection, "emptyOnly"))).isEqualTo("noauth");
+  }
+
+  @Test
+  void httpSchemeIsCaseInsensitive_andOtherHttpSchemesDefaultToBearer() {
+    JsonNode collection = collection(parse(HTTP_SCHEMES_SPEC));
+
+    JsonNode upper = request(collection, "upperBearer");
+    assertThat(authType(upper)).isEqualTo("bearer");
+    assertThat(authAttribute(upper, "token")).isEqualTo("{{upperToken}}");
+
+    JsonNode digest = request(collection, "digest");
+    assertThat(authType(digest)).isEqualTo("bearer");
+    assertThat(authAttribute(digest, "token")).isEqualTo("{{digestAuthToken}}");
+
+    JsonNode oidc = request(collection, "oidc");
+    assertThat(authType(oidc)).isEqualTo("bearer");
+    assertThat(authAttribute(oidc, "token")).isEqualTo("{{oidcToken}}");
+
+    assertThat(envKeys(environment(parse(HTTP_SCHEMES_SPEC))))
+        .containsExactly("baseUrl", "upperToken", "digestAuthToken", "oidcToken");
+  }
+
+  @Test
+  void apiKeyWithoutUsableLocation_isNoauthAndAddsNothing() {
+    // The parser rejects an apiKey outside header, query and cookie, so the model is rebuilt with
+    // the unusable scheme in place of the parsed one.
+    ApiModel parsed = parse(UNUSABLE_KEY_SPEC);
+    List<SecurityScheme> unusable =
+        List.of(
+            new SecurityScheme("pathKey", SecurityScheme.Kind.API_KEY, "path", "p", null),
+            new SecurityScheme("pathKey", SecurityScheme.Kind.API_KEY, "header", null, null));
+    for (SecurityScheme scheme : unusable) {
+      ApiModel model =
+          new ApiModel(
+              parsed.info(),
+              parsed.servers(),
+              Map.of("pathKey", scheme),
+              parsed.tags(),
+              parsed.operations(),
+              parsed.schemas());
+      JsonNode request = request(collection(model), "pathKey");
+      assertThat(authType(request)).isEqualTo("noauth");
+      assertThat(headerKeys(request)).isEmpty();
+      assertThat(envKeys(environment(model))).containsExactly("baseUrl", "pathKey");
+    }
+  }
+
   private static final String FLAT_SPEC_WITH_UNDECLARED_TAGS =
       """
       openapi: 3.0.3
@@ -336,6 +524,130 @@ class PostmanGeneratorTest {
           get: {operationId: ping, responses: {'200': {description: ok}}}
       """;
 
+  private static final String COOKIE_SPEC =
+      """
+      openapi: 3.0.3
+      info: {title: Cookies, version: 1.0.0}
+      components:
+        securitySchemes:
+          cookieKey: {type: apiKey, in: cookie, name: sid}
+      paths:
+        /with-theme:
+          get:
+            operationId: withTheme
+            security:
+              - cookieKey: []
+            parameters:
+              - {name: theme, in: cookie, schema: {type: string}}
+            responses:
+              '200': {description: ok}
+        /bare:
+          post:
+            operationId: bare
+            security:
+              - cookieKey: []
+            requestBody:
+              required: true
+              content:
+                application/json:
+                  schema: {type: object}
+            responses:
+              '200': {description: ok}
+      """;
+
+  private static final String ALTERNATIVES_SPEC =
+      """
+      openapi: 3.0.3
+      info: {title: Alternatives, version: 1.0.0}
+      components:
+        securitySchemes:
+          tokenAuth: {type: http, scheme: bearer}
+          keyAuth: {type: apiKey, in: header, name: X-Key}
+          unusedAuth: {type: http, scheme: basic}
+      paths:
+        /alternatives:
+          get:
+            operationId: alternatives
+            security:
+              - tokenAuth: []
+              - keyAuth: []
+            responses:
+              '200': {description: ok}
+        /pair:
+          get:
+            operationId: pair
+            security:
+              - keyAuth: []
+                tokenAuth: []
+            responses:
+              '200': {description: ok}
+        /optional:
+          get:
+            operationId: optional
+            security:
+              - {}
+              - tokenAuth: []
+            responses:
+              '200': {description: ok}
+        /empty-only:
+          get:
+            operationId: emptyOnly
+            security:
+              - {}
+            responses:
+              '200': {description: ok}
+      """;
+
+  private static final String HTTP_SCHEMES_SPEC =
+      """
+      openapi: 3.0.3
+      info: {title: Http Schemes, version: 1.0.0}
+      components:
+        securitySchemes:
+          upper: {type: http, scheme: Bearer}
+          digestAuth: {type: http, scheme: digest}
+          oidc: {type: openIdConnect, openIdConnectUrl: 'https://example.com/.well-known/openid-configuration'}
+      paths:
+        /upper:
+          get:
+            operationId: upperBearer
+            security:
+              - upper: []
+            responses:
+              '200': {description: ok}
+        /digest:
+          get:
+            operationId: digest
+            security:
+              - digestAuth: []
+            responses:
+              '200': {description: ok}
+        /oidc:
+          get:
+            operationId: oidc
+            security:
+              - oidc: []
+            responses:
+              '200': {description: ok}
+      """;
+
+  private static final String UNUSABLE_KEY_SPEC =
+      """
+      openapi: 3.0.3
+      info: {title: Unusable, version: 1.0.0}
+      components:
+        securitySchemes:
+          pathKey: {type: apiKey, in: header, name: X-Key}
+      paths:
+        /things:
+          get:
+            operationId: pathKey
+            security:
+              - pathKey: []
+            responses:
+              '200': {description: ok}
+      """;
+
   private static GeneratorContext ctx() {
     return new GeneratorContext(
         ".emitkit/",
@@ -406,6 +718,37 @@ class PostmanGeneratorTest {
     List<String> out = new ArrayList<>();
     array.forEach(node -> out.add(node.get("key").asString() + "=" + node.get("value").asString()));
     return out;
+  }
+
+  /** The auth type of a request, such as {@code apikey} or {@code noauth}. */
+  private static String authType(JsonNode request) {
+    return request.get("auth").get("type").asString();
+  }
+
+  /** The value of the named attribute in the request's attribute-array auth block. */
+  private static String authAttribute(JsonNode request, String name) {
+    JsonNode auth = request.get("auth");
+    for (JsonNode attribute : auth.get(auth.get("type").asString())) {
+      if (attribute.get("key").asString().equals(name)) {
+        return attribute.get("value").asString();
+      }
+    }
+    throw new AssertionError("no auth attribute " + name);
+  }
+
+  private static JsonNode envEntry(JsonNode environment, String key) {
+    for (JsonNode value : environment.get("values")) {
+      if (value.get("key").asString().equals(key)) {
+        return value;
+      }
+    }
+    throw new AssertionError("no environment key " + key);
+  }
+
+  private static List<String> envKeys(JsonNode environment) {
+    List<String> keys = new ArrayList<>();
+    environment.get("values").forEach(value -> keys.add(value.get("key").asString()));
+    return keys;
   }
 
   private static List<String> headerKeys(JsonNode request) {

@@ -7,6 +7,42 @@
       "value": "http://localhost",
       "type": "default",
       "enabled": true
+    },
+    {
+      "key": "headerKey",
+      "value": "",
+      "type": "secret",
+      "enabled": true
+    },
+    {
+      "key": "queryKey",
+      "value": "",
+      "type": "secret",
+      "enabled": true
+    },
+    {
+      "key": "bearerAuthToken",
+      "value": "",
+      "type": "secret",
+      "enabled": true
+    },
+    {
+      "key": "basicAuthUsername",
+      "value": "",
+      "type": "secret",
+      "enabled": true
+    },
+    {
+      "key": "basicAuthPassword",
+      "value": "",
+      "type": "secret",
+      "enabled": true
+    },
+    {
+      "key": "oauthToken",
+      "value": "",
+      "type": "secret",
+      "enabled": true
     }
   ],
   "_postman_variable_scope": "environment"
