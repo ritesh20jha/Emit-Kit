@@ -2,7 +2,7 @@
   "createPet": {
     "required": true,
     "schema": {
-      "oneOf": [
+      "anyOf": [
         {
           "type": "object",
           "properties": {

@@ -12,6 +12,7 @@ import dev.emitkit.gen.core.golden.GoldenFiles;
 import dev.emitkit.spec.model.ApiModel;
 import dev.emitkit.spec.model.Info;
 import dev.emitkit.spec.model.ObjectSchema;
+import dev.emitkit.spec.model.OneOfSchema;
 import dev.emitkit.spec.model.Operation;
 import dev.emitkit.spec.model.PrimitiveSchema;
 import dev.emitkit.spec.model.PrimitiveType;
@@ -129,6 +130,32 @@ class MockServerGeneratorTest {
     JsonNode schemas = schemasOf(FixtureSpecs.load("petstore"));
     assertThat(fieldNames(schemas)).containsExactly("createPet");
     assertThat(schemas.get("createPet").get("required")).isEqualTo(JSON.readTree("true"));
+  }
+
+  @Test
+  void schemasJson_rendersOneOfAsAnyOf() {
+    String json = source(generate(FixtureSpecs.load("polymorphism")), "src/schemas.json");
+    JsonNode schema = JSON.readTree(json).get("createPet").get("schema");
+    assertThat(schema.has("oneOf")).isFalse();
+    assertThat(schema.get("anyOf").size()).isEqualTo(2);
+    assertThat(json).doesNotContain("\"oneOf\"");
+  }
+
+  @Test
+  void schemasJson_keepsPropertyNamesThatAreKeywords() {
+    var named =
+        new ObjectSchema(Map.of("oneOf", stringSchema()), Set.of("oneOf"), null, false, null);
+    var composite = new OneOfSchema(List.of(named, stringSchema()), null, false, null, Map.of());
+    var outer = new ObjectSchema(Map.of("oneOf", composite), Set.of(), null, false, null);
+    JsonNode schema =
+        schemasOf(model(List.of(bodyOperation(outer)), Map.of())).get("save").get("schema");
+    JsonNode properties = schema.get("properties");
+    assertThat(fieldNames(properties)).containsExactly("oneOf");
+    assertThat(properties.get("oneOf").has("anyOf")).isTrue();
+    assertThat(properties.get("oneOf").has("oneOf")).isFalse();
+    JsonNode option = properties.get("oneOf").get("anyOf").get(0);
+    assertThat(fieldNames(option.get("properties"))).containsExactly("oneOf");
+    assertThat(option.get("required")).isEqualTo(JSON.readTree("[\"oneOf\"]"));
   }
 
   @ParameterizedTest
@@ -264,22 +291,28 @@ class MockServerGeneratorTest {
   /** One POST operation named {@code save} whose request body has the given content type. */
   private static ApiModel bodyModel(String contentType) {
     var body = new RequestBody(true, contentType, stringSchema());
-    return model(
-        List.of(
-            new Operation(
-                "save",
-                false,
-                "POST",
-                "/save",
-                "default",
-                null,
-                null,
-                List.of(),
-                body,
-                responses(),
-                List.of(),
-                false)),
-        Map.of());
+    return model(List.of(saveOperation(body)), Map.of());
+  }
+
+  /** One POST operation named {@code save} with a required JSON body of the given schema. */
+  private static Operation bodyOperation(Schema schema) {
+    return saveOperation(new RequestBody(true, "application/json", schema));
+  }
+
+  private static Operation saveOperation(RequestBody body) {
+    return new Operation(
+        "save",
+        false,
+        "POST",
+        "/save",
+        "default",
+        null,
+        null,
+        List.of(),
+        body,
+        responses(),
+        List.of(),
+        false);
   }
 
   private static ApiModel model(List<Operation> operations, Map<String, Schema> schemas) {

@@ -5,7 +5,9 @@ import dev.emitkit.gen.core.JsonSchemaRenderer;
 import dev.emitkit.spec.model.ApiModel;
 import dev.emitkit.spec.model.Operation;
 import dev.emitkit.spec.model.RequestBody;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -56,11 +58,56 @@ final class MockData {
       if (body != null && isJson(body.contentType())) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("required", body.required());
-        entry.put("schema", renderer.render(body.schema(), null));
+        entry.put("schema", anyOfForOneOf(renderer.render(body.schema(), null)));
         schemas.put(op.operationId(), entry);
       }
     }
     return ExampleSynthesizer.toJson(schemas);
+  }
+
+  /**
+   * The schema with every {@code oneOf} keyword renamed to {@code anyOf}. Hono's validator is ajv,
+   * whose {@code oneOf} needs exactly one option to match. A polymorphic body can fit more than one
+   * option, for example when a sibling option does not pin the discriminator, and would then fail.
+   * {@code anyOf} accepts it when at least one option matches.
+   *
+   * <p>Only schema positions are renamed. The keys of a {@code properties} map are property names,
+   * so a property may be called {@code oneOf}: its value is renamed, its name is kept. Key order is
+   * kept.
+   */
+  private static Map<String, Object> anyOfForOneOf(Map<String, Object> schema) {
+    Map<String, Object> out = new LinkedHashMap<>();
+    for (Map.Entry<String, Object> entry : schema.entrySet()) {
+      String key = entry.getKey();
+      Object value = entry.getValue();
+      switch (key) {
+        case "properties" -> value = renameProperties(castMap(value));
+        case "items", "additionalProperties" -> value = anyOfForOneOf(castMap(value));
+        case "oneOf", "anyOf", "allOf" -> value = renameList(value);
+        default -> {}
+      }
+      out.put(key.equals("oneOf") ? "anyOf" : key, value);
+    }
+    return out;
+  }
+
+  private static Map<String, Object> renameProperties(Map<String, Object> properties) {
+    Map<String, Object> out = new LinkedHashMap<>();
+    properties.forEach((name, schema) -> out.put(name, anyOfForOneOf(castMap(schema))));
+    return out;
+  }
+
+  private static List<Object> renameList(Object value) {
+    List<Object> out = new ArrayList<>();
+    for (Object option : (List<?>) value) {
+      out.add(anyOfForOneOf(castMap(option)));
+    }
+    return out;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> castMap(Object value) {
+    return (Map<String, Object>) value;
   }
 
   /** The first response key, in declaration order, that is a success status. */
