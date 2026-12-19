@@ -128,6 +128,23 @@ class ReactQueryGeneratorTest {
   }
 
   @Test
+  void clientNamedQueryClient_importsTanStacksTypeUnderAnAlias() {
+    var model =
+        parse(
+            """
+            openapi: 3.1.0
+            info: { title: Query, version: 1.0.0 }
+            paths:
+              /a: { get: { operationId: listA, tags: [pets], responses: { '200': { description: ok } } } }
+            """);
+    var hooks = content(generator.generate(model, ctx()), "src/hooks/pets.ts");
+    assertThat(hooks)
+        .contains("type QueryClient as TanStackQueryClient } from \"@tanstack/react-query\";")
+        .contains("import type { QueryClient } from \"@acme/petstore-sdk\";")
+        .contains("invalidatePets(queryClient: TanStackQueryClient): Promise<void>");
+  }
+
+  @Test
   void tagAndOperationNamesWithQuotes_areEscapedAsLiterals() {
     var model =
         parse(

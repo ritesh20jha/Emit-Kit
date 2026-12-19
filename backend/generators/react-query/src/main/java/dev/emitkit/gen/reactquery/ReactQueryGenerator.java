@@ -84,7 +84,8 @@ public final class ReactQueryGenerator implements Generator {
                       resource.tagLiteral(),
                       resource.methods(),
                       resource.hasQueries(),
-                      resource.hasMutations()))));
+                      resource.hasMutations(),
+                      clientClass.equals("QueryClient")))));
     }
     files.add(
         generated(
@@ -192,7 +193,8 @@ public final class ReactQueryGenerator implements Generator {
       String tagLiteral,
       List<MethodView> methods,
       boolean hasQueries,
-      boolean hasMutations) {}
+      boolean hasMutations,
+      boolean aliasQueryClient) {}
 
   private record ResourceView(
       String file,

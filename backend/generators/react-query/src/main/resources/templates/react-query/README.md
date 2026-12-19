@@ -41,6 +41,7 @@ run.
 | `isQuery` | boolean | `true` for `GET` operations, `false` for all other HTTP methods |
 | `hasQueries` | boolean | `hooks.ts`: whether the resource has any `GET` operations |
 | `hasMutations` | boolean | `hooks.ts`: whether the resource has any non-`GET` operations |
+| `aliasQueryClient` | boolean | `hooks.ts`: `true` when the SDK client class is itself named `QueryClient`; TanStack's `QueryClient` is then imported as `TanStackQueryClient` |
 | `files` | list | `index.ts`: resource file stems under `src/hooks/` (without `.ts`) |
 | `packageName` | string | `README.md`: React Query package name as plain text |
 | `sdkPackage` | string | `README.md`: TypeScript SDK package name as plain text |

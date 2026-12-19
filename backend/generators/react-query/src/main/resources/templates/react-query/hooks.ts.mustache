@@ -1,4 +1,4 @@
-import { {{#hasQueries}}useQuery, type UseQueryOptions, {{/hasQueries}}{{#hasMutations}}useMutation, type UseMutationOptions, {{/hasMutations}}type QueryClient } from "@tanstack/react-query";
+import { {{#hasQueries}}useQuery, type UseQueryOptions, {{/hasQueries}}{{#hasMutations}}useMutation, type UseMutationOptions, {{/hasMutations}}type QueryClient{{#aliasQueryClient}} as TanStackQueryClient{{/aliasQueryClient}} } from "@tanstack/react-query";
 import type { {{clientClass}} } from {{{sdkPackageLiteral}}};
 import { {{member}}Keys } from "../keys.js";
 {{#methods}}
@@ -30,6 +30,6 @@ export function {{hookName}}(
 {{/isQuery}}
 {{/methods}}
 
-export function invalidate{{memberPascal}}(queryClient: QueryClient): Promise<void> {
+export function invalidate{{memberPascal}}(queryClient: {{#aliasQueryClient}}TanStackQueryClient{{/aliasQueryClient}}{{^aliasQueryClient}}QueryClient{{/aliasQueryClient}}): Promise<void> {
   return queryClient.invalidateQueries({ queryKey: {{member}}Keys.all });
 }
