@@ -5,5 +5,6 @@ public enum Language {
   PYTHON,
   JAVA,
   CSHARP,
-  GO
+  GO,
+  KOTLIN
 }

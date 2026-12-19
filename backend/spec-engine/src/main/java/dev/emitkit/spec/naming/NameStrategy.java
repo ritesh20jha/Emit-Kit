@@ -10,14 +10,13 @@ public interface NameStrategy {
   /** PascalCase type name, reserved-safe. */
   String type(String raw);
 
-  /** Method or field: camel (TypeScript, Java), snake (Python) or Pascal (C#), reserved-safe. */
+  /**
+   * Method or field: camel (TypeScript, Java, Kotlin), snake (Python) or Pascal (C#, Go),
+   * reserved-safe.
+   */
   String member(String raw);
 
-  /** File stem: kebab (TypeScript), snake (Python), Pascal (Java, C#). */
-  /** Method or field: camel (TypeScript, Java), snake (Python) or Pascal (Go), reserved-safe. */
-  String member(String raw);
-
-  /** File stem: kebab (TypeScript), snake (Python, Go), Pascal (Java). */
+  /** File stem: kebab (TypeScript), snake (Python, Go), Pascal (Java, C#, Kotlin). */
   String file(String raw);
 
   boolean isReserved(String name);
@@ -37,7 +36,7 @@ public interface NameStrategy {
             switch (language) {
               case PYTHON -> SnakeCase.join(parts, "_");
               case GO -> PascalCase.join(parts);
-              case TYPESCRIPT, JAVA -> CamelCase.join(parts);
+              case TYPESCRIPT, JAVA, KOTLIN -> CamelCase.join(parts);
               case CSHARP -> PascalCase.join(parts);
             });
       }
@@ -47,7 +46,7 @@ public interface NameStrategy {
         return switch (language) {
           case TYPESCRIPT -> digitSafe(SnakeCase.join(words(raw), "-"));
           case PYTHON -> escape(SnakeCase.join(words(raw), "_"));
-          case JAVA, CSHARP -> type(raw);
+          case JAVA, CSHARP, KOTLIN -> type(raw);
           case GO -> SnakeCase.join(words(raw), "_");
         };
       }
@@ -58,17 +57,19 @@ public interface NameStrategy {
       }
 
       private String escape(String name) {
-        String safe = digitSafe(name);
-        if (!isReserved(safe)) {
-          return safe;
-        }
-        return language == Language.CSHARP ? "@" + safe : safe + "_";
         String safe =
             switch (language) {
               case GO -> exportSafe(name);
-              case TYPESCRIPT, PYTHON, JAVA -> digitSafe(name);
+              case TYPESCRIPT, PYTHON, JAVA, CSHARP, KOTLIN -> digitSafe(name);
             };
-        return isReserved(safe) ? safe + "_" : safe;
+        if (!isReserved(safe)) {
+          return safe;
+        }
+        return switch (language) {
+          case CSHARP -> "@" + safe;
+          case KOTLIN -> "`" + safe + "`";
+          case TYPESCRIPT, PYTHON, JAVA, GO -> safe + "_";
+        };
       }
     };
   }
