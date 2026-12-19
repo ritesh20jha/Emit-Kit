@@ -25,6 +25,7 @@ include(
     "generators:csharp-sdk",
     "generators:go-sdk",
     "generators:python-sdk",
+    "generators:kotlin-sdk",
     "generators:mcp",
     "generators:docs",
     "generators:cli",
