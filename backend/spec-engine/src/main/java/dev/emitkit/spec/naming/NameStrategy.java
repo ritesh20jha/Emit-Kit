@@ -56,7 +56,11 @@ public interface NameStrategy {
       }
 
       private String escape(String name) {
-        String safe = language == Language.GO ? exportSafe(name) : digitSafe(name);
+        String safe =
+            switch (language) {
+              case GO -> exportSafe(name);
+              case TYPESCRIPT, PYTHON, JAVA, CSHARP -> digitSafe(name);
+            };
         if (!isReserved(safe)) {
           return safe;
         }
