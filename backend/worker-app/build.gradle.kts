@@ -18,6 +18,7 @@ dependencies {
     implementation(project(":generators:cli"))
     implementation(project(":generators:mcp"))
     implementation(project(":generators:docs"))
+    implementation(project(":generators:postman"))
 
     implementation(libs.spring.boot.starter.amqp)
     // spring-amqp marks Jackson optional, so the JSON converter needs it at runtime; its constructor
