@@ -1,0 +1,112 @@
+{
+  "info": {
+    "name": "Auth Schemes",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "default",
+      "item": [
+        {
+          "name": "getWithHeaderKey",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/header-key",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "header-key"
+              ]
+            }
+          }
+        },
+        {
+          "name": "getWithQueryKey",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/query-key",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "query-key"
+              ]
+            }
+          }
+        },
+        {
+          "name": "getWithBasic",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/basic",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "basic"
+              ]
+            }
+          }
+        },
+        {
+          "name": "getWithOAuth",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/oauth",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "oauth"
+              ]
+            }
+          }
+        },
+        {
+          "name": "getPublic",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/public",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "getInherited",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/inherited",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "inherited"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
