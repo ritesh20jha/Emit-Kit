@@ -272,6 +272,7 @@ final class ReservedWords {
           "type",
           "var");
 
+  // Keep in step with HARD_KEYWORDS in kotlin-sdk's KotlinNames.java, which is package-private.
   /** Kotlin hard and soft keywords; modifier keywords are not reserved. */
   private static final Set<String> KOTLIN_WORDS =
       Set.of(

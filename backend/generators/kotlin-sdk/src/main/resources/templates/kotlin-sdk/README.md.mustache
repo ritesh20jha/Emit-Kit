@@ -35,6 +35,8 @@ The default base URL is `{{defaultBaseUrl}}`. Set `baseUrl` to use another one.
 There is no default base URL, so set `baseUrl`.
 {{/hasDefaultBaseUrl}}
 
+Close the client when you are done with it, or wrap it in `client.use { ... }`; a supplied `httpClient` is not closed.
+
 ## Configuration
 
 `ClientConfig` holds the settings of a client:
@@ -48,11 +50,16 @@ There is no default base URL, so set `baseUrl`.
 
 `ClientConfig` is not a data class, so its `toString` does not print the credentials.
 
+{{#hasCredentials}}
 The credentials that the SDK sends:
 
 {{#credentials}}
 - {{setting}}: the credential for the `{{scheme}}` scheme.
 {{/credentials}}
+{{/hasCredentials}}
+{{^hasCredentials}}
+This API declares no security schemes.
+{{/hasCredentials}}
 
 ## Errors
 

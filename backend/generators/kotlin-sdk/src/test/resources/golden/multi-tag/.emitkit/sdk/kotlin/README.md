@@ -25,6 +25,8 @@ val client = MultiTagClient {
 
 There is no default base URL, so set `baseUrl`.
 
+Close the client when you are done with it, or wrap it in `client.use { ... }`; a supplied `httpClient` is not closed.
+
 ## Configuration
 
 `ClientConfig` holds the settings of a client:
@@ -38,8 +40,7 @@ There is no default base URL, so set `baseUrl`.
 
 `ClientConfig` is not a data class, so its `toString` does not print the credentials.
 
-The credentials that the SDK sends:
-
+This API declares no security schemes.
 
 ## Errors
 

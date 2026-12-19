@@ -25,6 +25,8 @@ val client = AuthSchemesClient {
 
 There is no default base URL, so set `baseUrl`.
 
+Close the client when you are done with it, or wrap it in `client.use { ... }`; a supplied `httpClient` is not closed.
+
 ## Configuration
 
 `ClientConfig` holds the settings of a client:

@@ -1,5 +1,6 @@
 package com.acme.petskt
 
+import io.ktor.client.plugins.expectSuccess
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
@@ -40,6 +41,8 @@ internal suspend inline fun <reified B> PaginationClient.send(
     check(config.baseUrl.isNotBlank()) { "baseUrl is required" }
     val builder = HttpRequestBuilder()
     builder.method = method
+    // A supplied httpClient may expect success itself, which would throw before the status check below.
+    builder.expectSuccess = false
     builder.url(config.baseUrl.trimEnd('/') + path)
     for ((name, value) in query) {
         if (value != null) {

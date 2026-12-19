@@ -12,7 +12,10 @@ import dev.emitkit.gen.core.fixtures.FixtureSpecs;
 import dev.emitkit.gen.core.golden.GoldenFiles;
 import dev.emitkit.spec.model.ApiModel;
 import dev.emitkit.spec.model.Info;
+import dev.emitkit.spec.model.SecurityScheme;
+import dev.emitkit.spec.model.SecurityScheme.Kind;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -104,7 +107,45 @@ class KotlinSdkGeneratorTest {
   @Test
   void sendTakesTheSecurityRequirementsAndRequiresABaseUrl() {
     assertThat(content("petstore", SRC + "Transport.kt"))
-        .contains("security: List<List<String>>", "baseUrl is required", "trimEnd('/')");
+        .contains(
+            "security: List<List<String>>",
+            "baseUrl is required",
+            "trimEnd('/')",
+            "expectSuccess = false");
+  }
+
+  @Test
+  void clientIsClosableAndClosesOnlyTheHttpClientItCreated() {
+    assertThat(content("petstore", SRC + "PetstoreClient.kt"))
+        .contains(": AutoCloseable {", "if (ownsHttp) http.close()");
+  }
+
+  @Test
+  void schemeNamesAreEscapedAsKotlinLiteralsInTransport() {
+    String name = "a\"b$c\\d";
+    ApiModel base = FixtureSpecs.load("petstore");
+    ApiModel model =
+        new ApiModel(
+            base.info(),
+            base.servers(),
+            Map.of(name, new SecurityScheme(name, Kind.API_KEY, "header", "X-Key", null)),
+            base.tags(),
+            base.operations(),
+            base.schemas());
+
+    String transport = content(generator.generate(model, ctx()), SRC + "Transport.kt");
+    String literal = KotlinNames.literal(name);
+
+    // The when branches carry the label; the condition and the apply expression repeat the literal
+    // too.
+    assertThat(transport)
+        .contains(
+            literal + " -> config.apiKeys.containsKey(" + literal + ")",
+            literal
+                + " -> request.headers.set(\"X-Key\", config.apiKeys.getValue("
+                + literal
+                + "))")
+        .doesNotContain("\"" + name + "\"", name + " -> ");
   }
 
   @Test
@@ -169,11 +210,25 @@ class KotlinSdkGeneratorTest {
             base.tags(),
             base.operations(),
             base.schemas());
-    for (GeneratedFile file : generator.generate(hostile, ctx())) {
+    // The templates carry block comments of their own, so compare with the clean output: the title
+    // must add no comment markers.
+    assertThat(commentMarkers(generator.generate(hostile, ctx())))
+        .isEqualTo(commentMarkers(generator.generate(base, ctx())));
+    assertThat(commentMarkers(generator.generate(base, ctx()))).isPositive();
+  }
+
+  private static int commentMarkers(List<GeneratedFile> files) {
+    int count = 0;
+    for (GeneratedFile file : files) {
       if (file.path().endsWith(".kt")) {
-        assertThat(file.content()).as(file.path()).doesNotContain("*/", "/*");
+        count += countOf(file.content(), "/*") + countOf(file.content(), "*/");
       }
     }
+    return count;
+  }
+
+  private static int countOf(String text, String token) {
+    return (text.length() - text.replace(token, "").length()) / token.length();
   }
 
   private static GeneratorContext ctx() {

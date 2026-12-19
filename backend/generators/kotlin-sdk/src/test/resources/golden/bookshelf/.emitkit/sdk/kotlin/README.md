@@ -25,6 +25,8 @@ val client = BookshelfApiClient {
 
 The default base URL is `https://api.bookshelf.example.com/v1`. Set `baseUrl` to use another one.
 
+Close the client when you are done with it, or wrap it in `client.use { ... }`; a supplied `httpClient` is not closed.
+
 ## Configuration
 
 `ClientConfig` holds the settings of a client:

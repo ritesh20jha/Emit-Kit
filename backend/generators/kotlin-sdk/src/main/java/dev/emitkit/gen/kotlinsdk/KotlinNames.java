@@ -39,6 +39,7 @@ final class KotlinNames {
           "Throwable",
           "Unit");
 
+  // Keep in step with KOTLIN_WORDS in spec-engine's ReservedWords.java, which is package-private.
   /** Kotlin hard keywords, which cannot name a package segment. */
   private static final Set<String> HARD_KEYWORDS =
       Set.of(

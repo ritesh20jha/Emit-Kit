@@ -39,6 +39,7 @@ stub is overwritten on each generation run.
 | `defaultBaseUrlLiteral` | string | default base URL as a Kotlin string literal, `""` when none |
 | `hasDefaultBaseUrl` | boolean | whether a default base URL exists |
 | `credentials` | list | one item per security scheme the SDK can send, sorted by scheme name; inside it `scheme`, `schemeLiteral`, `setting`, `condition` and `apply` apply |
+| `hasCredentials` | boolean | whether `credentials` has any item; the README prints the credentials list only then |
 | `scheme` | string | `credentials` section: the security scheme name from the spec, as plain text |
 | `schemeLiteral` | string | `credentials` section: the scheme name as a Kotlin string literal |
 | `setting` | string | `credentials` section: a Markdown code span that names the `ClientConfig` member or `apiKeys` entry that holds the credential; the README writes it as is |

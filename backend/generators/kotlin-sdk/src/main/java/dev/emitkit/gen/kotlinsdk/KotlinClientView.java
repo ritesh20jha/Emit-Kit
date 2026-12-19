@@ -30,7 +30,8 @@ record KotlinClientView(
     String defaultBaseUrl,
     String defaultBaseUrlLiteral,
     boolean hasDefaultBaseUrl,
-    List<Credential> credentials) {
+    List<Credential> credentials,
+    boolean hasCredentials) {
 
   private static final Pattern ABSOLUTE_HTTP_URL =
       Pattern.compile("https?://[^{}\\s\\p{Cc}\\p{Zl}\\p{Zp}]+");
@@ -49,6 +50,7 @@ record KotlinClientView(
     String group = requireName(ctx.names().kotlinGroupId(), "kotlinGroupId");
     String artifact = requireName(ctx.names().kotlinArtifactId(), "kotlinArtifactId");
     String defaultUrl = defaultBaseUrl(model.servers());
+    List<Credential> credentials = credentials(model.securitySchemes());
     return new KotlinClientView(
         KotlinNames.packageOf(group, artifact),
         clientName(NameStrategy.forLanguage(Language.KOTLIN).type(model.info().title())),
@@ -61,7 +63,8 @@ record KotlinClientView(
         defaultUrl,
         KotlinNames.literal(defaultUrl),
         !defaultUrl.isEmpty(),
-        credentials(model.securitySchemes()));
+        credentials,
+        !credentials.isEmpty());
   }
 
   private static String requireName(String value, String property) {

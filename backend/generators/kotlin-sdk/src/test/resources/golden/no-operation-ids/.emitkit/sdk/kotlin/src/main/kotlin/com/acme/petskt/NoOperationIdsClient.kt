@@ -8,11 +8,18 @@ import io.ktor.client.engine.cio.CIO
 // NoOperationIdsClient is a client for No Operation Ids. Configure it with a ClientConfig block.
 class NoOperationIdsClient(
     config: ClientConfig,
-) {
+) : AutoCloseable {
     constructor(block: ClientConfig.() -> Unit) : this(ClientConfig().apply(block))
 
     internal val config: ClientConfig = config
 
     // A supplied httpClient is used as it is, so the client assumes no plugins are installed on it.
     internal val http: HttpClient = config.httpClient ?: HttpClient(CIO)
+
+    private val ownsHttp: Boolean = config.httpClient == null
+
+    /** Closes the HTTP client the SDK created; a supplied httpClient is left open. */
+    override fun close() {
+        if (ownsHttp) http.close()
+    }
 }
