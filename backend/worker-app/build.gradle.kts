@@ -19,6 +19,7 @@ dependencies {
     implementation(project(":generators:cli"))
     implementation(project(":generators:mcp"))
     implementation(project(":generators:docs"))
+    implementation(project(":generators:mock"))
     implementation(project(":generators:postman"))
 
     implementation(libs.spring.boot.starter.amqp)

@@ -1,0 +1,25 @@
+{
+  "createPet": {
+    "status": 200,
+    "body": null
+  },
+  "listShapes": {
+    "status": 200,
+    "body": {
+      "radius": 1.0
+    }
+  },
+  "getKitten": {
+    "status": 200,
+    "body": {
+      "name": "string",
+      "ageMonths": 1
+    }
+  },
+  "getOwner": {
+    "status": 200,
+    "body": {
+      "nickname": "string"
+    }
+  }
+}

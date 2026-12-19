@@ -28,6 +28,7 @@ include(
     "generators:kotlin-sdk",
     "generators:mcp",
     "generators:docs",
+    "generators:mock",
     "generators:postman",
     "generators:cli",
     "generators:compile-tests",

@@ -1,0 +1,8 @@
+import type { Hono } from "hono";
+import { respond } from "./validate.js";
+
+export function registerRoutes(app: Hono): void {
+{{#routes}}
+  app.on({{{methodLiteral}}}, {{{pathLiteral}}}, (c) => respond(c, {{{idLiteral}}}));
+{{/routes}}
+}
