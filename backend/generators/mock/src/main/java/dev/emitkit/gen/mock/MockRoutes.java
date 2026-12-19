@@ -6,6 +6,7 @@ import dev.emitkit.spec.model.Operation;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -15,13 +16,26 @@ import java.util.regex.Pattern;
  * model's order.
  *
  * <p>Each path has a kind vector with one entry per non-empty segment: 0 for a literal segment, 1
- * for a segment holding a {@code {name}} placeholder. Routes are sorted by their vectors, compared
- * element by element, with a shorter vector first when one is a prefix of the other. Operations
- * with equal vectors keep model order. The sort is stable, so the output is byte-stable.
+ * for a segment that mixes literal text and placeholders (such as {@code {id}.json}), and 2 for a
+ * segment that is exactly one placeholder. Routes are sorted by their vectors, compared element by
+ * element, with a shorter vector first when one is a prefix of the other. Operations with equal
+ * vectors keep model order. The sort is stable, so the output is byte-stable.
+ *
+ * <p>A segment is rewritten per segment. A pure literal is unchanged. A segment that is exactly one
+ * placeholder becomes {@code :name}. Any other segment with placeholders becomes one Hono parameter
+ * whose regex covers the whole segment, so {@code {name}.json} matches only names ending in {@code
+ * .json}, and the literal parts are regex-escaped.
  */
 final class MockRoutes {
 
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{([^}]+)}");
+
+  /** The regex characters that must be escaped when they appear as literal text. */
+  private static final String REGEX_SPECIAL = "\\^$.|?*+()[]{}";
+
+  private static final int LITERAL = 0;
+  private static final int MIXED = 1;
+  private static final int BARE_PARAM = 2;
 
   /**
    * One route: the HTTP method, the path with {@code :name} parameters, and the operation it
@@ -54,19 +68,65 @@ final class MockRoutes {
         .toList();
   }
 
-  /** {@code {name}} becomes {@code :name}, the parameter syntax Hono uses. */
+  /** Rewrites each segment of {@code path} to Hono syntax; see the class comment. */
   private static String rewrite(String path) {
-    return PLACEHOLDER.matcher(path).replaceAll(":$1");
+    List<String> segments = new ArrayList<>();
+    for (String segment : path.split("/", -1)) {
+      segments.add(rewriteSegment(segment));
+    }
+    return String.join("/", segments);
+  }
+
+  private static String rewriteSegment(String segment) {
+    if (!PLACEHOLDER.matcher(segment).find()) {
+      return segment;
+    }
+    if (PLACEHOLDER.matcher(segment).matches()) {
+      return ":" + firstParamName(segment);
+    }
+    Matcher m = PLACEHOLDER.matcher(segment);
+    StringBuilder regex = new StringBuilder();
+    int last = 0;
+    while (m.find()) {
+      regex.append(escapeRegex(segment.substring(last, m.start()))).append("[^/]+");
+      last = m.end();
+    }
+    regex.append(escapeRegex(segment.substring(last)));
+    return ":" + firstParamName(segment) + "{" + regex + "}";
+  }
+
+  private static String firstParamName(String segment) {
+    Matcher m = PLACEHOLDER.matcher(segment);
+    m.find();
+    return m.group(1);
+  }
+
+  private static String escapeRegex(String literal) {
+    StringBuilder out = new StringBuilder();
+    for (char c : literal.toCharArray()) {
+      if (REGEX_SPECIAL.indexOf(c) >= 0) {
+        out.append('\\');
+      }
+      out.append(c);
+    }
+    return out.toString();
   }
 
   private static List<Integer> segmentKinds(String path) {
     List<Integer> kinds = new ArrayList<>();
     for (String segment : path.split("/")) {
       if (!segment.isEmpty()) {
-        kinds.add(PLACEHOLDER.matcher(segment).find() ? 1 : 0);
+        kinds.add(kindOf(segment));
       }
     }
     return kinds;
+  }
+
+  private static int kindOf(String segment) {
+    if (!PLACEHOLDER.matcher(segment).find()) {
+      return LITERAL;
+    }
+    return PLACEHOLDER.matcher(segment).matches() ? BARE_PARAM : MIXED;
   }
 
   private static int compareKinds(List<Integer> a, List<Integer> b) {

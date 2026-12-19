@@ -208,6 +208,62 @@ class MockServerGeneratorTest {
   }
 
   @Test
+  void mixedSegment_becomesOneRegexParam() {
+    var ops =
+        List.of(
+            operation("a", "/a-{id}", null, responses()),
+            operation("gen", "/v1/models/{model}:generateContent", null, responses()),
+            operation("stream", "/v1/models/{model}:streamGenerateContent", null, responses()),
+            operation("json", "/files/{name}.json", null, responses()));
+    assertThat(pathsOf(model(ops, Map.of())))
+        .containsExactlyInAnyOrder(
+            "/:id{a-[^/]+}",
+            "/v1/models/:model{[^/]+:generateContent}",
+            "/v1/models/:model{[^/]+:streamGenerateContent}",
+            "/files/:name{[^/]+\\.json}");
+  }
+
+  @Test
+  void mixedSegment_routeLineQuotesTheRegexForTypeScript() {
+    var model =
+        model(List.of(operation("json", "/files/{name}.json", null, responses())), Map.of());
+    assertThat(source(generate(model), "src/routes.ts"))
+        .contains(
+            "  app.on(\"GET\", \"/files/:name{[^/]+\\\\.json}\", (c) => respond(c, \"json\"));");
+  }
+
+  @Test
+  void mixedSegmentWithSuffixVerb_isRegisteredBeforeBareParam() {
+    var bare = operation("get", "/x/{a}", null, responses());
+    var verb = operation("act", "/x/{a}:verb", null, responses());
+    assertThat(pathsOf(model(List.of(bare, verb), Map.of())))
+        .containsExactly("/x/:a{[^/]+:verb}", "/x/:a");
+  }
+
+  @Test
+  void deeperLiteralSegment_isRegisteredBeforeDeeperParam() {
+    var first = operation("x", "/a/{x}/b", null, responses());
+    var second = operation("y", "/a/c/{y}", null, responses());
+    assertThat(pathsOf(model(List.of(first, second), Map.of())))
+        .containsExactly("/a/c/:y", "/a/:x/b");
+  }
+
+  @Test
+  void shorterRouteIsRegisteredFirstOnACommonPrefix() {
+    var longer = operation("deep", "/a/{x}/b", null, responses());
+    var shorter = operation("shallow", "/a/{x}", null, responses());
+    assertThat(pathsOf(model(List.of(longer, shorter), Map.of())))
+        .containsExactly("/a/:x", "/a/:x/b");
+  }
+
+  @Test
+  void routesWithEqualKeysKeepModelOrder() {
+    var q = operation("q", "/q/{b}", null, responses());
+    var p = operation("p", "/p/{a}", null, responses());
+    assertThat(pathsOf(model(List.of(q, p), Map.of()))).containsExactly("/q/:b", "/p/:a");
+  }
+
+  @Test
   void specialCharactersInIdsAndPaths_areEscapedAsLiterals() {
     List<String> lines = routeLines(generate(FixtureSpecs.load("reserved-words")));
     assertThat(lines).isNotEmpty().allMatch(line -> ROUTE_LINE.matcher(line).matches());
@@ -274,6 +330,10 @@ class MockServerGeneratorTest {
     List<String> names = new ArrayList<>();
     object.propertyNames().forEach(names::add);
     return names;
+  }
+
+  private static List<String> pathsOf(ApiModel model) {
+    return MockRoutes.of(model).stream().map(MockRoutes.Route::path).toList();
   }
 
   private static List<String> routeLines(List<GeneratedFile> files) {
