@@ -36,6 +36,7 @@ run.
 | `methods` | list | operations of the resource in model order |
 | `name` | string | SDK method name on the resource class |
 | `nameLiteral` | string | SDK method name as a TypeScript string literal |
+| `keyName` | string | the method's entry in the resource's key factory: `name`, or `all2`, `all3`, ... for a method named `all` |
 | `hookName` | string | package-unique hook function name (`use{Op}Query` or `use{Op}Mutation`) |
 | `isQuery` | boolean | `true` for `GET` operations, `false` for all other HTTP methods |
 | `hasQueries` | boolean | `hooks.ts`: whether the resource has any `GET` operations |

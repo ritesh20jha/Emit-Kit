@@ -100,6 +100,8 @@ public final class ReactQueryGenerator implements Generator {
     for (SdkResource resource : sdkResources) {
       boolean hasQueries = false;
       boolean hasMutations = false;
+      Set<String> takenKeys = new HashSet<>(Set.of("all"));
+      resource.methods().forEach(method -> takenKeys.add(method.name()));
       List<MethodView> methods = new ArrayList<>(resource.methods().size());
       for (SdkMethod method : resource.methods()) {
         boolean isQuery = "GET".equalsIgnoreCase(method.operation().method());
@@ -111,7 +113,11 @@ public final class ReactQueryGenerator implements Generator {
         String hookName = uniqueHookName(method.name(), isQuery, usedHookNames);
         methods.add(
             new MethodView(
-                method.name(), TypeScriptSdkNames.literal(method.name()), hookName, isQuery));
+                method.name(),
+                TypeScriptSdkNames.literal(method.name()),
+                keyName(method.name(), takenKeys),
+                hookName,
+                isQuery));
       }
       String firstTag = resource.tags().get(0);
       out.add(
@@ -134,6 +140,22 @@ public final class ReactQueryGenerator implements Generator {
     String candidate = "use" + op + suffix;
     for (int n = 2; !used.add(candidate); n++) {
       candidate = "use" + op + n + suffix;
+    }
+    return candidate;
+  }
+
+  /**
+   * The method's entry in the key factory: its own name, except that a method named {@code all}
+   * cannot replace the factory's {@code all} key and takes the next free {@code all2}, {@code
+   * all3}, ...
+   */
+  private static String keyName(String methodName, Set<String> taken) {
+    if (!methodName.equals("all")) {
+      return methodName;
+    }
+    String candidate = "all2";
+    for (int n = 3; !taken.add(candidate); n++) {
+      candidate = "all" + n;
     }
     return candidate;
   }
@@ -182,5 +204,6 @@ public final class ReactQueryGenerator implements Generator {
       boolean hasQueries,
       boolean hasMutations) {}
 
-  private record MethodView(String name, String nameLiteral, String hookName, boolean isQuery) {}
+  private record MethodView(
+      String name, String nameLiteral, String keyName, String hookName, boolean isQuery) {}
 }

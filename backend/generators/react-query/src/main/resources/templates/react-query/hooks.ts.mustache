@@ -10,7 +10,7 @@ export function {{hookName}}(
   options?: Omit<UseQueryOptions<Awaited<ReturnType<{{clientClass}}[{{{memberLiteral}}}][{{{nameLiteral}}}]>>>, "queryKey" | "queryFn">,
 ) {
   return useQuery({
-    queryKey: {{member}}Keys.{{name}}(args),
+    queryKey: {{member}}Keys.{{keyName}}(args),
     queryFn: () => client.{{member}}.{{name}}(...args),
     ...options,
   });

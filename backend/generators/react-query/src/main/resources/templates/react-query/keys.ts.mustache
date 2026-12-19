@@ -9,7 +9,7 @@ export {};
 export const {{member}}Keys = {
   all: [{{{tagLiteral}}}] as const,
   {{#methods}}
-  {{name}}: (args: Parameters<{{clientClass}}[{{{memberLiteral}}}][{{{nameLiteral}}}]>) => [{{{tagLiteral}}}, {{{nameLiteral}}}, args] as const,
+  {{keyName}}: (args: Parameters<{{clientClass}}[{{{memberLiteral}}}][{{{nameLiteral}}}]>) => [{{{tagLiteral}}}, {{{nameLiteral}}}, args] as const,
   {{/methods}}
 };
 {{/resources}}

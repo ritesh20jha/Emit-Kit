@@ -105,6 +105,29 @@ class ReactQueryGeneratorTest {
   }
 
   @Test
+  void methodNamedAll_keepsTheAllKeyAndTakesTheNextFreeKeyName() {
+    var model =
+        parse(
+            """
+            openapi: 3.1.0
+            info: { title: Test, version: 1.0.0 }
+            paths:
+              /a: { get: { operationId: all, tags: [pets], responses: { '200': { description: ok } } } }
+              /b: { get: { operationId: all2, tags: [pets], responses: { '200': { description: ok } } } }
+            """);
+    var files = generator.generate(model, ctx());
+    assertThat(content(files, "src/keys.ts"))
+        .contains("all: [\"pets\"] as const,")
+        .contains(
+            "all3: (args: Parameters<TestClient[\"pets\"][\"all\"]>) =>"
+                + " [\"pets\", \"all\", args] as const,")
+        .contains("all2: (args: Parameters<TestClient[\"pets\"][\"all2\"]>) =>");
+    assertThat(content(files, "src/hooks/pets.ts"))
+        .contains("queryKey: petsKeys.all3(args),")
+        .contains("queryKey: petsKeys.all2(args),");
+  }
+
+  @Test
   void tagAndOperationNamesWithQuotes_areEscapedAsLiterals() {
     var model =
         parse(
