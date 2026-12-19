@@ -94,24 +94,10 @@ class ReactQueryGeneratorTest {
         parse(
             """
             openapi: 3.1.0
-            info:
-              title: Test
-              version: 1.0.0
+            info: { title: Test, version: 1.0.0 }
             paths:
-              /a:
-                get:
-                  operationId: get-item
-                  tags: [alpha]
-                  responses:
-                    '200':
-                      description: ok
-              /b:
-                get:
-                  operationId: get_item
-                  tags: [beta]
-                  responses:
-                    '200':
-                      description: ok
+              /a: { get: { operationId: get-item, tags: [alpha], responses: { '200': { description: ok } } } }
+              /b: { get: { operationId: get_item, tags: [beta], responses: { '200': { description: ok } } } }
             """);
     var files = generator.generate(model, ctx());
     assertThat(content(files, "src/hooks/alpha.ts")).contains("export function useGetItemQuery(");
@@ -124,17 +110,9 @@ class ReactQueryGeneratorTest {
         parse(
             """
             openapi: 3.1.0
-            info:
-              title: Test
-              version: 1.0.0
+            info: { title: Test, version: 1.0.0 }
             paths:
-              /a:
-                get:
-                  operationId: 'a"b'
-                  tags: ['a"b']
-                  responses:
-                    '200':
-                      description: ok
+              /a: { get: { operationId: 'a"b', tags: ['a"b'], responses: { '200': { description: ok } } } }
             """);
     var keys = content(generator.generate(model, ctx()), "src/keys.ts");
     assertThat(keys).contains("all: [\"a\\\"b\"] as const,");
@@ -166,15 +144,7 @@ class ReactQueryGeneratorTest {
 
   @Test
   void modelWithNoOperations_emitsPackageFilesAndAnEmptyIndex() {
-    var model =
-        parse(
-            """
-            openapi: 3.1.0
-            info:
-              title: Empty
-              version: 1.0.0
-            paths: {}
-            """);
+    var model = parse("openapi: 3.1.0\ninfo: { title: Empty, version: 1.0.0 }\npaths: {}\n");
     var files = generator.generate(model, ctx());
     assertThat(files).allSatisfy(f -> assertThat(f.kind()).isEqualTo(FileKind.GENERATED));
     assertThat(files)

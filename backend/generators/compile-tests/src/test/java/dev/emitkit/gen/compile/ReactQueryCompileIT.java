@@ -28,20 +28,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 class ReactQueryCompileIT {
 
   private static final String OVERLAY_TSCONFIG =
-      """
-      {
-        "compilerOptions": {
-          "target": "ES2022",
-          "module": "NodeNext",
-          "moduleResolution": "NodeNext",
-          "strict": true,
-          "noEmit": true,
-          "skipLibCheck": true,
-          "paths": { "<SDK_PACKAGE>": ["../typescript/src/index.ts"] }
-        },
-        "include": ["src", "shims"]
-      }
-      """;
+      "{ \"compilerOptions\": { \"target\": \"ES2022\", \"module\": \"NodeNext\", "
+          + "\"moduleResolution\": \"NodeNext\", \"strict\": true, \"noEmit\": true, "
+          + "\"skipLibCheck\": true, \"paths\": { \"<SDK_PACKAGE>\": "
+          + "[\"../typescript/src/index.ts\"] } }, \"include\": [\"src\", \"shims\"] }";
 
   private static final GeneratedFile TANSTACK_SHIM =
       new GeneratedFile(

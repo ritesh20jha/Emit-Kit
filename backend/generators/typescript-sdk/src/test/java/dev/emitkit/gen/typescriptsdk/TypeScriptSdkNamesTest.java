@@ -58,27 +58,11 @@ class TypeScriptSdkNamesTest {
         parse(
             """
             openapi: 3.1.0
-            info:
-              title: Test
-              version: 1.0.0
-            tags:
-              - name: Pets
-              - name: pets
+            info: { title: Test, version: 1.0.0 }
+            tags: [{ name: Pets }, { name: pets }]
             paths:
-              /a:
-                get:
-                  operationId: listA
-                  tags: [Pets]
-                  responses:
-                    '200':
-                      description: ok
-              /b:
-                get:
-                  operationId: listB
-                  tags: [pets]
-                  responses:
-                    '200':
-                      description: ok
+              /a: { get: { operationId: listA, tags: [Pets], responses: { '200': { description: ok } } } }
+              /b: { get: { operationId: listB, tags: [pets], responses: { '200': { description: ok } } } }
             """);
 
     var resources = TypeScriptSdkNames.resources(model);
@@ -95,24 +79,10 @@ class TypeScriptSdkNamesTest {
         parse(
             """
             openapi: 3.1.0
-            info:
-              title: Test
-              version: 1.0.0
+            info: { title: Test, version: 1.0.0 }
             paths:
-              /a:
-                get:
-                  operationId: get-pet
-                  tags: [pets]
-                  responses:
-                    '200':
-                      description: ok
-              /b:
-                get:
-                  operationId: get_pet
-                  tags: [pets]
-                  responses:
-                    '200':
-                      description: ok
+              /a: { get: { operationId: get-pet, tags: [pets], responses: { '200': { description: ok } } } }
+              /b: { get: { operationId: get_pet, tags: [pets], responses: { '200': { description: ok } } } }
             """);
 
     var resources = TypeScriptSdkNames.resources(model);
