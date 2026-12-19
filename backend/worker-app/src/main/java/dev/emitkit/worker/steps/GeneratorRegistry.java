@@ -10,6 +10,7 @@ import dev.emitkit.gen.docs.DocsGenerator;
 import dev.emitkit.gen.gosdk.GoSdkGenerator;
 import dev.emitkit.gen.javasdk.JavaSdkGenerator;
 import dev.emitkit.gen.mcp.McpGenerator;
+import dev.emitkit.gen.mock.MockServerGenerator;
 import dev.emitkit.gen.pythonsdk.PythonSdkGenerator;
 import dev.emitkit.gen.typescriptsdk.TypeScriptSdkGenerator;
 import dev.emitkit.gen.workflows.WorkflowsGenerator;
@@ -34,6 +35,7 @@ public final class GeneratorRegistry {
             new McpGenerator(),
             new DocsGenerator(),
             new WorkflowsGenerator(),
+            new MockServerGenerator(),
             new CSharpSdkGenerator()));
   }
 
