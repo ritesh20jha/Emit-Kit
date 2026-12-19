@@ -14,17 +14,18 @@ import org.junit.jupiter.api.Test;
 class GeneratorSpiTest {
 
   private static final Map<GeneratorId, String> TEMPLATE_NAMES =
-      Map.of(
-          GeneratorId.TS_SDK, "typescript-sdk",
-          GeneratorId.PY_SDK, "python-sdk",
-          GeneratorId.JAVA_SDK, "java-sdk",
-          GeneratorId.CSHARP_SDK, "csharp-sdk",
-          GeneratorId.GO_SDK, "go-sdk",
-          GeneratorId.CLI, "cli",
-          GeneratorId.MCP, "mcp",
-          GeneratorId.DOCS, "docs",
-          GeneratorId.WORKFLOWS, "workflows",
-          GeneratorId.REACT_QUERY, "react-query");
+      Map.ofEntries(
+          Map.entry(GeneratorId.TS_SDK, "typescript-sdk"),
+          Map.entry(GeneratorId.PY_SDK, "python-sdk"),
+          Map.entry(GeneratorId.JAVA_SDK, "java-sdk"),
+          Map.entry(GeneratorId.CSHARP_SDK, "csharp-sdk"),
+          Map.entry(GeneratorId.GO_SDK, "go-sdk"),
+          Map.entry(GeneratorId.KOTLIN_SDK, "kotlin-sdk"),
+          Map.entry(GeneratorId.CLI, "cli"),
+          Map.entry(GeneratorId.MCP, "mcp"),
+          Map.entry(GeneratorId.DOCS, "docs"),
+          Map.entry(GeneratorId.WORKFLOWS, "workflows"));
+          Map.entry(GeneratorId.REACT_QUERY, "react-query"));
 
   @Test
   void everyV1GeneratorDeclaresItsTemplateNameAndContract() {

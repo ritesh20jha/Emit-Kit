@@ -1,0 +1,54 @@
+{
+  "createPet": {
+    "required": true,
+    "schema": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "petType": {
+              "type": "string"
+            },
+            "lives": {
+              "type": "integer"
+            },
+            "owner": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "nickname": {
+                      "type": "string"
+                    }
+                  },
+                  "required": []
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "lives",
+            "petType"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "petType": {
+              "type": "string"
+            },
+            "good": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "petType"
+          ]
+        }
+      ]
+    }
+  }
+}

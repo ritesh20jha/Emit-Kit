@@ -3,6 +3,7 @@ package dev.emitkit.spec.naming;
 import static dev.emitkit.spec.naming.Language.CSHARP;
 import static dev.emitkit.spec.naming.Language.GO;
 import static dev.emitkit.spec.naming.Language.JAVA;
+import static dev.emitkit.spec.naming.Language.KOTLIN;
 import static dev.emitkit.spec.naming.Language.PYTHON;
 import static dev.emitkit.spec.naming.Language.TYPESCRIPT;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -237,5 +238,37 @@ class NameStrategyTest {
   @CsvSource({"type, true", "func, true", "Type, false", "string, false"})
   void goReservedWords(String name, boolean reserved) {
     assertThat(NameStrategy.forLanguage(GO).isReserved(name)).isEqualTo(reserved);
+  }
+
+  @Test
+  void kotlinMembersAreCamelCaseAndTypesPascal() {
+    var kt = NameStrategy.forLanguage(KOTLIN);
+    assertThat(kt.member("pet_id")).isEqualTo("petId");
+    assertThat(kt.type("list-pets")).isEqualTo("ListPets");
+    assertThat(kt.file("list-pets")).isEqualTo("ListPets");
+  }
+
+  @Test
+  void existingLanguagesAreUnchangedByKotlin() {
+    assertThat(NameStrategy.forLanguage(JAVA).member("pet_id")).isEqualTo("petId");
+    assertThat(NameStrategy.forLanguage(TYPESCRIPT).file("HTTPServer")).isEqualTo("http-server");
+  }
+
+  @Test
+  void kotlinKeywordsAreBackticked() {
+    var kt = NameStrategy.forLanguage(KOTLIN);
+    assertThat(kt.member("class")).isEqualTo("`class`");
+    assertThat(kt.member("value")).isEqualTo("`value`"); // soft keyword
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "KOTLIN, fun, true",
+    "KOTLIN, when, true",
+    "KOTLIN, value, true",
+    "KOTLIN, Fun, false"
+  })
+  void kotlinReservedWords(Language language, String name, boolean reserved) {
+    assertThat(NameStrategy.forLanguage(language).isReserved(name)).isEqualTo(reserved);
   }
 }

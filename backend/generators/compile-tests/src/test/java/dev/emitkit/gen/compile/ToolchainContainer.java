@@ -10,8 +10,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -89,25 +91,7 @@ final class ToolchainContainer {
       writeInput(dir.resolve("in.tar"), files, languages);
       Path log = dir.resolve("docker.log");
       String name = "emitkit-compile-" + UUID.randomUUID();
-      int code =
-          exec(
-              List.of(
-                  "docker",
-                  "run",
-                  "--rm",
-                  "--name",
-                  name,
-                  "--runtime=" + runtime,
-                  "--network",
-                  "none",
-                  "--read-only",
-                  "--user",
-                  "10001",
-                  "-v",
-                  dir + ":/work",
-                  image),
-              log,
-              TIMEOUT);
+      int code = exec(dockerRun(name, dir, image), log, TIMEOUT);
       if (code == -1) {
         exec(List.of("docker", "rm", "-f", name), null, TIMEOUT);
         throw new IllegalStateException(
@@ -122,6 +106,98 @@ final class ToolchainContainer {
     } finally {
       cleanup(dir);
     }
+  }
+
+  /**
+   * Runs {@code shellScript} with {@code sh -c} in the image. {@code files} are written under the
+   * work directory at their paths and {@code extraFiles} directly under it; the script's stdout and
+   * stderr come back separately.
+   */
+  ScriptResult runScript(
+      List<GeneratedFile> files, Map<String, String> extraFiles, String shellScript) {
+    try {
+      return runScriptIn(files, extraFiles, shellScript);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("interrupted while running the toolchain", e);
+    }
+  }
+
+  private ScriptResult runScriptIn(
+      List<GeneratedFile> files, Map<String, String> extraFiles, String shellScript)
+      throws IOException, InterruptedException {
+    Path dir = Files.createTempDirectory("compile-tests-");
+    try {
+      Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxrwxrwx"));
+      for (GeneratedFile file : files) {
+        writeFile(dir, file.path(), file.content());
+      }
+      for (Map.Entry<String, String> extra : extraFiles.entrySet()) {
+        writeFile(dir, extra.getKey(), extra.getValue());
+      }
+      Path stdout = dir.resolve("docker.stdout");
+      Path stderr = dir.resolve("docker.stderr");
+      String name = "emitkit-compile-" + UUID.randomUUID();
+      int code =
+          exec(
+              dockerRun(name, dir, "--entrypoint", "sh", image, "-c", shellScript),
+              stdout,
+              stderr,
+              TIMEOUT);
+      String output = "stdout:\n" + read(stdout) + "stderr:\n" + read(stderr);
+      if (code == -1) {
+        exec(List.of("docker", "rm", "-f", name), null, TIMEOUT);
+        throw new IllegalStateException(
+            "toolchain run timed out after " + TIMEOUT + ":\n" + output);
+      }
+      String lastLine =
+          read(stdout).lines().filter(line -> !line.isBlank()).reduce((a, b) -> b).orElse("");
+      return new ScriptResult(code, output, lastLine);
+    } finally {
+      cleanup(dir);
+    }
+  }
+
+  /** The {@code docker run} prefix shared by every run: no network, read-only, uid 10001. */
+  private List<String> dockerRun(String name, Path dir, String... tail) {
+    var command =
+        new ArrayList<>(
+            List.of(
+                "docker",
+                "run",
+                "--rm",
+                "--name",
+                name,
+                "--runtime=" + runtime,
+                "--network",
+                "none",
+                "--read-only",
+                "--user",
+                "10001",
+                "-v",
+                dir + ":/work"));
+    command.addAll(List.of(tail));
+    return command;
+  }
+
+  /**
+   * Writes {@code name} under {@code dir}. Directories are created rwxrwxrwx so the container's uid
+   * can write into them (dist/, server.log, pid); files are world-readable.
+   */
+  private static void writeFile(Path dir, String name, String content) throws IOException {
+    Path file = dir.resolve(name);
+    List<Path> missing = new ArrayList<>();
+    for (Path parent = file.getParent(); !Files.exists(parent); parent = parent.getParent()) {
+      missing.add(0, parent);
+    }
+    for (Path created : missing) {
+      Files.createDirectory(created);
+      Files.setPosixFilePermissions(created, PosixFilePermissions.fromString("rwxrwxrwx"));
+    }
+    Files.writeString(file, content, UTF_8);
+    Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
   }
 
   /** Writes the check.sh input: {@code src/<path>} per file plus {@code languages.txt}. */
@@ -179,15 +255,34 @@ final class ToolchainContainer {
   /** Runs a command with stdout and stderr sent to {@code log} (or discarded); -1 on timeout. */
   private static int exec(List<String> command, Path log, Duration timeout)
       throws IOException, InterruptedException {
-    var builder = new ProcessBuilder(command).redirectErrorStream(true);
-    builder.redirectOutput(
-        log == null ? ProcessBuilder.Redirect.DISCARD : ProcessBuilder.Redirect.to(log.toFile()));
+    return exec(command, log, null, timeout);
+  }
+
+  /**
+   * Runs a command with stdout sent to {@code stdout} and stderr to {@code stderr}; a null file
+   * discards that stream, and a null {@code stderr} merges stderr into stdout. -1 on timeout.
+   */
+  private static int exec(List<String> command, Path stdout, Path stderr, Duration timeout)
+      throws IOException, InterruptedException {
+    var builder = new ProcessBuilder(command);
+    builder.redirectOutput(redirect(stdout));
+    if (stderr == null) {
+      builder.redirectErrorStream(true);
+    } else {
+      builder.redirectError(redirect(stderr));
+    }
     Process process = builder.start();
     if (!process.waitFor(timeout.toMillis(), MILLISECONDS)) {
       process.destroyForcibly();
       return -1;
     }
     return process.exitValue();
+  }
+
+  private static ProcessBuilder.Redirect redirect(Path file) {
+    return file == null
+        ? ProcessBuilder.Redirect.DISCARD
+        : ProcessBuilder.Redirect.to(file.toFile());
   }
 
   private static String read(Path log) throws IOException {
@@ -199,4 +294,7 @@ final class ToolchainContainer {
 
   /** One tool run in one directory. */
   record Result(String tool, String dir, int exitCode, String output) {}
+
+  /** A script's exit code, its stdout then stderr, and the last non-empty line of its stdout. */
+  record ScriptResult(int exitCode, String output, String stdoutLastLine) {}
 }

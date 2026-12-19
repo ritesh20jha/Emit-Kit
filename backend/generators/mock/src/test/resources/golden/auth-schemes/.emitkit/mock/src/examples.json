@@ -1,0 +1,26 @@
+{
+  "getWithHeaderKey": {
+    "status": 200,
+    "body": null
+  },
+  "getWithQueryKey": {
+    "status": 200,
+    "body": null
+  },
+  "getWithBasic": {
+    "status": 200,
+    "body": null
+  },
+  "getWithOAuth": {
+    "status": 200,
+    "body": null
+  },
+  "getPublic": {
+    "status": 200,
+    "body": null
+  },
+  "getInherited": {
+    "status": 200,
+    "body": null
+  }
+}
