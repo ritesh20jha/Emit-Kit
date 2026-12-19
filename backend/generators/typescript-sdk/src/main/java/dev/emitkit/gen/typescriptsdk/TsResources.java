@@ -50,10 +50,16 @@ final class TsResources {
 
   /**
    * One resource: the operations of every tag that maps to {@code file}. {@code tags} is the
-   * comma-separated list of those tags, the first of which names the class.
+   * comma-separated list of those tags, the first of which names the class; {@code tagList} holds
+   * the same tags unjoined.
    */
   record Group(
-      String file, String className, String member, String tags, List<Operation> operations) {}
+      String file,
+      String className,
+      String member,
+      String tags,
+      List<String> tagList,
+      List<Operation> operations) {}
 
   /** Groups operations by resource file, in tag model order. */
   static List<Group> groups(ApiModel model) {
@@ -77,12 +83,14 @@ final class TsResources {
           model.operations().stream()
               .filter(op -> entry.getKey().equals(sameResource(op.tag())))
               .toList();
+      List<String> groupTags = List.copyOf(entry.getValue());
       groups.add(
           new Group(
               TsNames.resourceFile(first),
               TsNames.resourceClass(first),
               clientMember(TsNames.resourceMember(first)),
-              String.join(", ", entry.getValue()),
+              String.join(", ", groupTags),
+              groupTags,
               operations));
     }
     return groups;
@@ -94,14 +102,23 @@ final class TsResources {
    */
   private record Input(Parameter param, String key) {}
 
+  /** The method names for {@code group.operations()}, in order, unique within the resource. */
+  static List<String> methodNames(Group group) {
+    Set<String> used = new HashSet<>();
+    List<String> names = new ArrayList<>(group.operations().size());
+    for (Operation op : group.operations()) {
+      names.add(unique(TsNames.methodName(op.operationId()), used));
+    }
+    return List.copyOf(names);
+  }
+
   /** The full source of one resource file. */
   static String render(Templates templates, Group group, TsNames names) {
     TsTypeRenderer types = new TsTypeRenderer(names);
-    Set<String> used = new HashSet<>();
-    List<String> methods = new ArrayList<>();
-    for (Operation op : group.operations()) {
-      String name = unique(TsNames.methodName(op.operationId()), used);
-      methods.add("\n" + method(op, name, types));
+    List<String> methodNames = methodNames(group);
+    List<String> methods = new ArrayList<>(methodNames.size());
+    for (int i = 0; i < methodNames.size(); i++) {
+      methods.add("\n" + method(group.operations().get(i), methodNames.get(i), types));
     }
     Set<String> imports = types.takeReferenced();
     return templates.render(

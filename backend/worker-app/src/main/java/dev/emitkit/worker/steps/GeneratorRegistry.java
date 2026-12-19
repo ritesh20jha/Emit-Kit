@@ -14,6 +14,7 @@ import dev.emitkit.gen.mcp.McpGenerator;
 import dev.emitkit.gen.mock.MockServerGenerator;
 import dev.emitkit.gen.postman.PostmanGenerator;
 import dev.emitkit.gen.pythonsdk.PythonSdkGenerator;
+import dev.emitkit.gen.reactquery.ReactQueryGenerator;
 import dev.emitkit.gen.typescriptsdk.TypeScriptSdkGenerator;
 import dev.emitkit.gen.workflows.WorkflowsGenerator;
 import java.util.EnumMap;
@@ -37,8 +38,8 @@ public final class GeneratorRegistry {
             new McpGenerator(),
             new DocsGenerator(),
             new WorkflowsGenerator(),
+            new ReactQueryGenerator()));
             new MockServerGenerator(),
-            new CSharpSdkGenerator()));
             new CSharpSdkGenerator(),
             new KotlinSdkGenerator()));
             new PostmanGenerator()));

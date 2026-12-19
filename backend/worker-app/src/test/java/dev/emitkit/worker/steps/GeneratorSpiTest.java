@@ -25,6 +25,7 @@ class GeneratorSpiTest {
           Map.entry(GeneratorId.MCP, "mcp"),
           Map.entry(GeneratorId.DOCS, "docs"),
           Map.entry(GeneratorId.WORKFLOWS, "workflows"));
+          Map.entry(GeneratorId.REACT_QUERY, "react-query"));
 
   @Test
   void everyV1GeneratorDeclaresItsTemplateNameAndContract() {

@@ -1,0 +1,26 @@
+{
+  "name": {{{nameLiteral}}},
+  "version": {{{versionLiteral}}},
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "files": ["dist"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@tanstack/react-query": {{{reactQueryVersionLiteral}}},
+    {{{sdkPackageLiteral}}}: {{{versionLiteral}}}
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

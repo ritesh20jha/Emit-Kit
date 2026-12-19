@@ -11,6 +11,7 @@ dependencies {
     implementation(project(":ai"))
     implementation(project(":generators:workflows"))
     implementation(project(":generators:typescript-sdk"))
+    implementation(project(":generators:react-query"))
     implementation(project(":generators:python-sdk"))
     implementation(project(":generators:java-sdk"))
     implementation(project(":generators:csharp-sdk"))

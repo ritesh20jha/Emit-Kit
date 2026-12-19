@@ -352,6 +352,31 @@ class WRK07SyntaxCheckTest {
     assertThat(runner.sent).containsEntry(Tars.LANGUAGES, "csharp\ngo\nkotlin\n");
   }
 
+  @Test
+  void reactQueryFiles_neverSentToTheSandbox() throws Exception {
+    String hooks = ".emitkit/sdk/typescript-react-query/src/hooks/pets.ts";
+    String tsconfig = ".emitkit/sdk/typescript-react-query/tsconfig.json";
+    workDir.write(
+        runId,
+        "generation-2",
+        List.of(
+            new GeneratedFile(TS_CLIENT, "const a=1\n", FileKind.GENERATED),
+            new GeneratedFile(hooks, "export {}\n", FileKind.GENERATED),
+            new GeneratedFile(tsconfig, "{}\n", FileKind.GENERATED)));
+    Path out = outTar(Map.of());
+    String report =
+        report("{\"tool\":\"tsc\",\"dir\":\"sdk/typescript\",\"exitCode\":0,\"output\":\"\"}");
+    FakeRunner runner = new FakeRunner(req -> new SandboxResult(out, report, false));
+
+    step(runner).execute(context());
+
+    assertThat(runner.sent)
+        .containsKey("src/" + TS_CLIENT)
+        .doesNotContainKeys("src/" + hooks, "src/" + tsconfig)
+        .containsEntry(Tars.LANGUAGES, "typescript\n");
+    assertThat(workDir.filesDir(runId).resolve(hooks)).hasContent("export {}\n");
+  }
+
   private SyntaxCheckStep step(SandboxRunner runner) {
     return new SyntaxCheckStep(runner, PROPS, workDir);
   }

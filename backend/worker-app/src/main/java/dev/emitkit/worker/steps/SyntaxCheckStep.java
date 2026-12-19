@@ -67,8 +67,9 @@ public final class SyntaxCheckStep implements PipelineStep {
   @Override
   public StepResult execute(RunContext ctx) {
     String runId = ctx.run().getId();
-    List<WorkDir.Entry> files = workDir.manifest(runId);
-    Set<String> languages = languagesOf(files, ctx.config().getOutputDir());
+    String outputDir = ctx.config().getOutputDir();
+    List<WorkDir.Entry> files = checkable(workDir.manifest(runId), outputDir);
+    Set<String> languages = languagesOf(files, outputDir);
     if (languages.isEmpty()) {
       ctx.log().info("no files to check");
       return new StepResult.Continue(new Output(0));
@@ -219,8 +220,7 @@ public final class SyntaxCheckStep implements PipelineStep {
    * The languages whose checks cover the files. A path under {@code outputDir} maps by its
    * directory: {@code sdk/typescript}, {@code cli} and {@code mcp} are TypeScript, {@code
    * sdk/python} is Python, {@code sdk/java} is Java, {@code sdk/go} is Go, {@code sdk/csharp} is C#
-   * and {@code sdk/kotlin} is Kotlin. Other files need no check; {@code sdk/typescript-react-query}
-   * is checked by the compile tests, not here.
+   * and {@code sdk/kotlin} is Kotlin. Other files need no check.
    */
   private static Set<String> languagesOf(List<WorkDir.Entry> files, String outputDir) {
     String base = outputDir.replaceAll("^/+|/+$", "");
@@ -245,6 +245,21 @@ public final class SyntaxCheckStep implements PipelineStep {
       }
     }
     return languages;
+  }
+
+  /**
+   * The files to send to the sandbox. Every directory holding a tsconfig.json is type-checked once
+   * TypeScript is requested, but {@code sdk/typescript-react-query} imports packages the offline
+   * image cannot resolve, so it stays as generated; the compile tests check it instead.
+   */
+  private static List<WorkDir.Entry> checkable(List<WorkDir.Entry> files, String outputDir) {
+    String base = outputDir.replaceAll("^/+|/+$", "");
+    return files.stream()
+        .filter(file -> {
+          String rel = relativeTo(base, file.path());
+          return rel == null || !rel.startsWith("sdk/typescript-react-query/");
+        })
+        .toList();
   }
 
   /** The path relative to {@code base}, or null if the path is not under it. */
