@@ -9,6 +9,7 @@ const cases = [
   { name: "POST /pets not json", method: "POST", path: "/pets", headers: json, body: "not-json" },
   { name: "POST /pets empty", method: "POST", path: "/pets" },
   { name: "GET /nope", method: "GET", path: "/nope" },
+  { name: "OPTIONS /pets preflight", method: "OPTIONS", path: "/pets", headers: { origin: "http://example.test", "access-control-request-method": "POST" } },
 ];
 
 const deadline = Date.now() + 10_000;
@@ -25,6 +26,6 @@ for (;;) {
 const results = [];
 for (const c of cases) {
   const res = await fetch(base + c.path, { method: c.method, headers: c.headers, body: c.body });
-  results.push({ name: c.name, status: res.status, contentType: res.headers.get("content-type"), body: await res.text() });
+  results.push({ name: c.name, status: res.status, contentType: res.headers.get("content-type"), allowOrigin: res.headers.get("access-control-allow-origin"), body: await res.text() });
 }
 console.log(JSON.stringify({ results }));

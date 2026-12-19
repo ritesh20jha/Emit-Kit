@@ -87,7 +87,8 @@ class MockServerSmokeIT {
             tuple("POST /pets wrong type", 400),
             tuple("POST /pets not json", 400),
             tuple("POST /pets empty", 400),
-            tuple("GET /nope", 404));
+            tuple("GET /nope", 404),
+            tuple("OPTIONS /pets preflight", 204));
 
     assertThat(replies.get(0).mediaType()).isEqualTo("application/json");
     assertThat(JSON.readTree(replies.get(0).body()))
@@ -100,18 +101,24 @@ class MockServerSmokeIT {
       assertThat(replies.get(i).mediaType()).isEqualTo("application/problem+json");
     }
     assertThat(JSON.readTree(replies.get(3).body()).get("errors").size()).isPositive();
+    assertThat(replies.get(7).allowOrigin()).isEqualTo("*");
   }
 
-  /** One reply from smoke.mjs; the media type drops any {@code ; charset} parameter. */
-  private record Reply(String name, int status, String mediaType, String body) {
+  /**
+   * One reply from smoke.mjs; the media type drops any {@code ; charset} parameter. {@code
+   * allowOrigin} is the CORS allow-origin header, or null when there is none.
+   */
+  private record Reply(String name, int status, String mediaType, String allowOrigin, String body) {
 
     static Reply of(JsonNode node) {
       JsonNode type = node.get("contentType");
       String mediaType = type.isNull() ? null : type.asString().split(";")[0].trim();
+      JsonNode allow = node.get("allowOrigin");
       return new Reply(
           node.get("name").asString(),
           node.get("status").asInt(),
           mediaType,
+          allow.isNull() ? null : allow.asString(),
           node.get("body").asString());
     }
   }
