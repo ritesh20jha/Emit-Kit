@@ -21,6 +21,7 @@ include(
     "generators:core",
     "generators:workflows",
     "generators:typescript-sdk",
+    "generators:react-query",
     "generators:java-sdk",
     "generators:csharp-sdk",
     "generators:go-sdk",

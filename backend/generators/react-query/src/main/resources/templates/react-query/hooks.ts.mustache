@@ -1,0 +1,35 @@
+import { {{#hasQueries}}useQuery, type UseQueryOptions, {{/hasQueries}}{{#hasMutations}}useMutation, type UseMutationOptions, {{/hasMutations}}type QueryClient } from "@tanstack/react-query";
+import type { {{clientClass}} } from {{{sdkPackageLiteral}}};
+import { {{member}}Keys } from "../keys.js";
+{{#methods}}
+{{#isQuery}}
+
+export function {{hookName}}(
+  client: {{clientClass}},
+  args: Parameters<{{clientClass}}[{{{memberLiteral}}}][{{{nameLiteral}}}]>,
+  options?: Omit<UseQueryOptions<Awaited<ReturnType<{{clientClass}}[{{{memberLiteral}}}][{{{nameLiteral}}}]>>>, "queryKey" | "queryFn">,
+) {
+  return useQuery({
+    queryKey: {{member}}Keys.{{name}}(args),
+    queryFn: () => client.{{member}}.{{name}}(...args),
+    ...options,
+  });
+}
+{{/isQuery}}
+{{^isQuery}}
+
+export function {{hookName}}(
+  client: {{clientClass}},
+  options?: Omit<UseMutationOptions<Awaited<ReturnType<{{clientClass}}[{{{memberLiteral}}}][{{{nameLiteral}}}]>>, unknown, Parameters<{{clientClass}}[{{{memberLiteral}}}][{{{nameLiteral}}}]>>, "mutationFn">,
+) {
+  return useMutation({
+    mutationFn: (args: Parameters<{{clientClass}}[{{{memberLiteral}}}][{{{nameLiteral}}}]>) => client.{{member}}.{{name}}(...args),
+    ...options,
+  });
+}
+{{/isQuery}}
+{{/methods}}
+
+export function invalidate{{memberPascal}}(queryClient: QueryClient): Promise<void> {
+  return queryClient.invalidateQueries({ queryKey: {{member}}Keys.all });
+}

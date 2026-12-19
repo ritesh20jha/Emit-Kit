@@ -1,0 +1,15 @@
+{{#hasResources}}
+import type { {{clientClass}} } from {{{sdkPackageLiteral}}};
+{{/hasResources}}
+{{^resources}}
+export {};
+{{/resources}}
+{{#resources}}
+
+export const {{member}}Keys = {
+  all: [{{{tagLiteral}}}] as const,
+  {{#methods}}
+  {{name}}: (args: Parameters<{{clientClass}}[{{{memberLiteral}}}][{{{nameLiteral}}}]>) => [{{{tagLiteral}}}, {{{nameLiteral}}}, args] as const,
+  {{/methods}}
+};
+{{/resources}}
