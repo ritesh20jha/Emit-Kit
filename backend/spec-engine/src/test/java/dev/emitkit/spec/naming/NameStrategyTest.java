@@ -209,6 +209,8 @@ class NameStrategyTest {
   void csharpKeywords(Language language, String name, boolean reserved) {
     assertThat(NameStrategy.forLanguage(language).isReserved(name)).isEqualTo(reserved);
   }
+
+  @Test
   void goMembersAndTypesAreExported() {
     var go = NameStrategy.forLanguage(GO);
     assertThat(go.member("pet_id")).isEqualTo("PetId");
