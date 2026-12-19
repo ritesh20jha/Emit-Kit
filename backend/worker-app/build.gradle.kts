@@ -15,6 +15,7 @@ dependencies {
     implementation(project(":generators:java-sdk"))
     implementation(project(":generators:csharp-sdk"))
     implementation(project(":generators:go-sdk"))
+    implementation(project(":generators:kotlin-sdk"))
     implementation(project(":generators:cli"))
     implementation(project(":generators:mcp"))
     implementation(project(":generators:docs"))

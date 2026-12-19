@@ -9,6 +9,7 @@ import dev.emitkit.gen.csharpsdk.CSharpSdkGenerator;
 import dev.emitkit.gen.docs.DocsGenerator;
 import dev.emitkit.gen.gosdk.GoSdkGenerator;
 import dev.emitkit.gen.javasdk.JavaSdkGenerator;
+import dev.emitkit.gen.kotlinsdk.KotlinSdkGenerator;
 import dev.emitkit.gen.mcp.McpGenerator;
 import dev.emitkit.gen.mock.MockServerGenerator;
 import dev.emitkit.gen.postman.PostmanGenerator;
@@ -38,6 +39,8 @@ public final class GeneratorRegistry {
             new WorkflowsGenerator(),
             new MockServerGenerator(),
             new CSharpSdkGenerator()));
+            new CSharpSdkGenerator(),
+            new KotlinSdkGenerator()));
             new PostmanGenerator()));
   }
 

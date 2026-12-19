@@ -272,6 +272,57 @@ final class ReservedWords {
           "type",
           "var");
 
+  // Keep in step with HARD_KEYWORDS in kotlin-sdk's KotlinNames.java, which is package-private.
+  /** Kotlin hard and soft keywords; modifier keywords are not reserved. */
+  private static final Set<String> KOTLIN_WORDS =
+      Set.of(
+          "as",
+          "break",
+          "by",
+          "catch",
+          "class",
+          "constructor",
+          "continue",
+          "delegate",
+          "do",
+          "dynamic",
+          "else",
+          "false",
+          "field",
+          "file",
+          "finally",
+          "for",
+          "fun",
+          "get",
+          "if",
+          "import",
+          "in",
+          "init",
+          "interface",
+          "is",
+          "null",
+          "object",
+          "package",
+          "param",
+          "property",
+          "receiver",
+          "return",
+          "set",
+          "setparam",
+          "super",
+          "this",
+          "throw",
+          "true",
+          "try",
+          "typealias",
+          "typeof",
+          "val",
+          "value",
+          "var",
+          "when",
+          "where",
+          "while");
+
   private ReservedWords() {}
 
   static Set<String> of(Language language) {
@@ -281,6 +332,7 @@ final class ReservedWords {
       case JAVA -> JAVA_WORDS;
       case CSHARP -> CSHARP_WORDS;
       case GO -> GO_WORDS;
+      case KOTLIN -> KOTLIN_WORDS;
     };
   }
 }
