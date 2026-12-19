@@ -27,6 +27,7 @@ include(
     "generators:python-sdk",
     "generators:mcp",
     "generators:docs",
+    "generators:mock",
     "generators:cli",
     "generators:compile-tests",
     "ai",

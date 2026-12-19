@@ -1,0 +1,27 @@
+{
+  "class": {
+    "status": 200,
+    "body": null
+  },
+  "delete": {
+    "status": 200,
+    "body": null
+  },
+  "import": {
+    "status": 200,
+    "body": null
+  },
+  "default": {
+    "status": 200,
+    "body": null
+  },
+  "getItemIn": {
+    "status": 200,
+    "body": {
+      "none": {
+        "reason": "string"
+      },
+      "value": "string"
+    }
+  }
+}
