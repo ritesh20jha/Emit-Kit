@@ -20,6 +20,7 @@ class GeneratorSpiTest {
           GeneratorId.JAVA_SDK, "java-sdk",
           GeneratorId.CSHARP_SDK, "csharp-sdk",
           GeneratorId.GO_SDK, "go-sdk",
+          GeneratorId.KOTLIN_SDK, "kotlin-sdk",
           GeneratorId.CLI, "cli",
           GeneratorId.MCP, "mcp",
           GeneratorId.DOCS, "docs",
