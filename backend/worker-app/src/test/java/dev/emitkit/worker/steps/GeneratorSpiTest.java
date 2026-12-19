@@ -23,7 +23,8 @@ class GeneratorSpiTest {
           GeneratorId.CLI, "cli",
           GeneratorId.MCP, "mcp",
           GeneratorId.DOCS, "docs",
-          GeneratorId.WORKFLOWS, "workflows");
+          GeneratorId.WORKFLOWS, "workflows",
+          GeneratorId.REACT_QUERY, "react-query");
 
   @Test
   void everyV1GeneratorDeclaresItsTemplateNameAndContract() {

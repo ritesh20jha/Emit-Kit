@@ -6,6 +6,7 @@ dependencies {
     testImplementation(project(":generators:core"))
     testImplementation(testFixtures(project(":generators:core")))
     testImplementation(project(":generators:typescript-sdk"))
+    testImplementation(project(":generators:react-query"))
     testImplementation(project(":generators:python-sdk"))
     testImplementation(project(":generators:java-sdk"))
     testImplementation(project(":generators:cli"))
