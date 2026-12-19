@@ -1,5 +1,5 @@
 import type { Context } from "hono";
-import type { ContentfulStatusCode } from "hono/utils/http-status";
+import type { StatusCode } from "hono/utils/http-status";
 import AjvModule from "ajv";
 import addFormatsModule from "ajv-formats";
 import examples from "./examples.json" with { type: "json" };
@@ -33,17 +33,19 @@ export async function respond(c: Context, operationId: string): Promise<Response
     }
     if (!parsed || (text.length > 0 && !check.validate(body))) {
       const errors = (check.validate.errors ?? []).map((e) => ({ path: e.instancePath, message: e.message }));
-      return c.json(
-        { type: "about:blank", title: "Bad Request", status: 400, errors: parsed ? errors : [{ path: "", message: "body is missing or not valid JSON" }] },
-        400,
-        { "Content-Type": "application/problem+json" },
-      );
+      const problem = {
+        type: "about:blank",
+        title: "Bad Request",
+        status: 400,
+        errors: parsed ? errors : [{ path: "", message: "body is missing or not valid JSON" }],
+      };
+      return c.body(JSON.stringify(problem), 400, { "Content-Type": "application/problem+json" });
     }
   }
   const example = table[operationId] ?? { status: 200, body: null };
-  const status = example.status as ContentfulStatusCode;
+  const status = example.status as StatusCode;
   if (example.body === null || status === 204 || status === 205) {
-    return c.body(null, example.status as 204);
+    return c.body(null, status);
   }
-  return c.json(example.body, status);
+  return c.body(JSON.stringify(example.body), status, { "Content-Type": "application/json" });
 }
