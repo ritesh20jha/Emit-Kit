@@ -10,7 +10,9 @@ public interface NameStrategy {
   /** PascalCase type name, reserved-safe. */
   String type(String raw);
 
-  /** Method or field: camel (TypeScript, Java), snake (Python) or Pascal (C#, Go), reserved-safe. */
+  /**
+   * Method or field: camel (TypeScript, Java), snake (Python) or Pascal (C#, Go), reserved-safe.
+   */
   String member(String raw);
 
   /** File stem: kebab (TypeScript), snake (Python, Go), Pascal (Java, C#). */
