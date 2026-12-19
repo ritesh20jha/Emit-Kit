@@ -9,12 +9,16 @@ import com.networknt.schema.SpecVersion;
 import dev.emitkit.gen.core.GeneratorContext;
 import dev.emitkit.gen.core.PackageNames;
 import dev.emitkit.gen.core.fixtures.FixtureSpecs;
+import dev.emitkit.spec.model.ApiModel;
+import dev.emitkit.spec.parse.SpecParser;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class PostmanSchemaTest {
@@ -33,14 +37,27 @@ class PostmanSchemaTest {
   @ParameterizedTest
   @ValueSource(strings = {"petstore", "auth-schemes", "multi-tag", "pagination", "enums"})
   void collectionValidatesAgainstPostmanSchema(String fixture) {
-    var json =
-        new PostmanGenerator()
-            .generate(FixtureSpecs.load(fixture), ctx()).stream()
-                .filter(f -> f.path().endsWith("collection.json"))
-                .findFirst()
-                .orElseThrow()
-                .content();
-    assertThat(SCHEMA.validate(json, InputFormat.JSON)).isEmpty();
+    assertThat(SCHEMA.validate(collectionJson(FixtureSpecs.load(fixture)), InputFormat.JSON))
+        .isEmpty();
+  }
+
+  /** The shapes the fixtures do not cover: form bodies, header and cookie params, alternatives. */
+  @ParameterizedTest
+  @MethodSource("inlineSpecs")
+  void inlineSpecCollectionValidatesAgainstPostmanSchema(String yaml) {
+    var result = new SpecParser().parse(yaml);
+    assertThat(result.errors()).isEmpty();
+    assertThat(SCHEMA.validate(collectionJson(result.model()), InputFormat.JSON)).isEmpty();
+  }
+
+  static Stream<String> inlineSpecs() {
+    return Stream.of(
+        PostmanGeneratorTest.FORM_SPEC,
+        PostmanGeneratorTest.HEADER_SPEC,
+        PostmanGeneratorTest.COOKIE_SPEC,
+        PostmanGeneratorTest.ALTERNATIVES_SPEC,
+        PostmanGeneratorTest.EXTRA_KEYS_SPEC,
+        PostmanGeneratorTest.SHADOW_SPEC);
   }
 
   @Test
@@ -49,6 +66,15 @@ class PostmanSchemaTest {
         "{\"info\":{\"name\":\"x\",\"schema\":\"https://schema.getpostman.com/json/collection/v2.1.0/collection.json\"},"
             + "\"item\":[{\"name\":\"r\",\"request\":{\"method\":\"GET\",\"url\":\"http://x\",\"auth\":{\"type\":\"bearer\",\"bearer\":{\"token\":\"t\"}}}}]}";
     assertThat(SCHEMA.validate(bad, InputFormat.JSON)).isNotEmpty();
+  }
+
+  private static String collectionJson(ApiModel model) {
+    return new PostmanGenerator()
+        .generate(model, ctx()).stream()
+            .filter(f -> f.path().endsWith("collection.json"))
+            .findFirst()
+            .orElseThrow()
+            .content();
   }
 
   private static GeneratorContext ctx() {

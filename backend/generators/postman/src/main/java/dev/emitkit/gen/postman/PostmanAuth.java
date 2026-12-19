@@ -2,6 +2,7 @@ package dev.emitkit.gen.postman;
 
 import dev.emitkit.spec.model.ApiModel;
 import dev.emitkit.spec.model.Operation;
+import dev.emitkit.spec.model.ParamLocation;
 import dev.emitkit.spec.model.SecurityScheme;
 import dev.emitkit.spec.model.SecurityScheme.Kind;
 import java.util.ArrayList;
@@ -12,13 +13,19 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Maps security schemes to Postman auth and to environment variables. A Postman request holds one
- * auth, so only the first scheme of an operation's first alternative sets it. The environment lists
- * every declared scheme, used or not, and never a secret value.
+ * auth, so only the first scheme of an operation's first alternative sets it. Every further api key
+ * of that alternative is sent too, in the header, query or cookie it names; other further schemes
+ * send nothing. The environment lists every declared scheme, used or not, and never a secret value.
  */
 final class PostmanAuth {
 
   private static final String NOAUTH = "noauth";
+  private static final String HEADER = "header";
+  private static final String QUERY = "query";
   private static final String COOKIE = "cookie";
+
+  /** An api key a request sends: its location (header, query or cookie), name and value. */
+  record ApiKey(String location, String name, String value) {}
 
   private final Map<String, SecurityScheme> schemes;
 
@@ -40,15 +47,37 @@ final class PostmanAuth {
   }
 
   /**
-   * The Cookie entries the operation's auth adds to the request's Cookie header: one {@code
-   * name={{scheme}}} when the authenticating scheme is an api key in a cookie, else none.
+   * The Cookie entries of the api keys the request sends in cookies, in order: the authenticating
+   * one when it is a cookie key, then the further ones, each as {@code name={{scheme}}}.
    */
   List<String> cookieEntries(Operation op) {
-    @Nullable SecurityScheme scheme = authScheme(op);
-    if (scheme == null || !COOKIE.equals(apiKeyLocation(scheme))) {
-      return List.of();
+    return sentApiKeys(op).stream()
+        .filter(key -> COOKIE.equals(key.location()))
+        .map(key -> key.name() + "=" + key.value())
+        .toList();
+  }
+
+  /**
+   * The further api keys the request sends in one location, in order. They go beside the auth
+   * block, so the caller places them; the authenticating key is never among them.
+   */
+  List<ApiKey> extraApiKeys(Operation op, ParamLocation location) {
+    String where = locationName(location);
+    return furtherApiKeys(op).stream().filter(key -> key.location().equals(where)).toList();
+  }
+
+  /**
+   * Whether the request sends an api key at this location with this name. Header names match
+   * case-insensitively; query and cookie names match exactly.
+   */
+  boolean sendsApiKey(Operation op, ParamLocation location, String name) {
+    String where = locationName(location);
+    for (ApiKey key : sentApiKeys(op)) {
+      if (key.location().equals(where) && namesMatch(where, key.name(), name)) {
+        return true;
+      }
     }
-    return List.of(scheme.paramName() + "=" + variable(scheme.name()));
+    return false;
   }
 
   /** The secret entries of every declared scheme, in declaration order, with empty values. */
@@ -63,19 +92,72 @@ final class PostmanAuth {
     return values;
   }
 
+  /** The first alternative of the operation's requirements; empty when it needs no credentials. */
+  private static List<String> firstAlternative(Operation op) {
+    if (op.security().isEmpty() || op.securityRequirements().isEmpty()) {
+      return List.of();
+    }
+    return op.securityRequirements().getFirst();
+  }
+
   /**
    * The scheme that authenticates the request: the first scheme of the first alternative. Null when
    * the operation needs no credentials, the alternative is empty, or the scheme is not declared.
    */
   private @Nullable SecurityScheme authScheme(Operation op) {
-    if (op.security().isEmpty() || op.securityRequirements().isEmpty()) {
+    List<String> alternative = firstAlternative(op);
+    return alternative.isEmpty() ? null : schemes.get(alternative.getFirst());
+  }
+
+  /**
+   * Every api key the request sends: the authenticating one when it is one, then the further ones.
+   */
+  private List<ApiKey> sentApiKeys(Operation op) {
+    var keys = new ArrayList<ApiKey>();
+    @Nullable SecurityScheme scheme = authScheme(op);
+    @Nullable ApiKey authKey = scheme == null ? null : usableApiKey(scheme);
+    if (authKey != null) {
+      keys.add(authKey);
+    }
+    keys.addAll(furtherApiKeys(op));
+    return keys;
+  }
+
+  /**
+   * The usable api keys among the further schemes of the first alternative, in order. Undeclared
+   * names, and schemes that are not api keys, send nothing.
+   */
+  private List<ApiKey> furtherApiKeys(Operation op) {
+    var keys = new ArrayList<ApiKey>();
+    for (String name : firstAlternative(op).stream().skip(1).toList()) {
+      @Nullable SecurityScheme scheme = schemes.get(name);
+      @Nullable ApiKey key = scheme == null ? null : usableApiKey(scheme);
+      if (key != null) {
+        keys.add(key);
+      }
+    }
+    return keys;
+  }
+
+  /**
+   * The api key a scheme sends, or null unless it is an api key with a usable location and name.
+   */
+  private static @Nullable ApiKey usableApiKey(SecurityScheme scheme) {
+    @Nullable String location = apiKeyLocation(scheme);
+    @Nullable String name = scheme.paramName();
+    if (location == null || name == null) {
       return null;
     }
-    List<String> alternative = op.securityRequirements().getFirst();
-    if (alternative.isEmpty()) {
-      return null;
-    }
-    return schemes.get(alternative.getFirst());
+    return new ApiKey(location, name, variable(scheme.name()));
+  }
+
+  /** The location name a parameter location goes by in an api key: header, query or cookie. */
+  private static String locationName(ParamLocation location) {
+    return location.name().toLowerCase(Locale.ROOT);
+  }
+
+  private static boolean namesMatch(String where, String keyName, String paramName) {
+    return HEADER.equals(where) ? keyName.equalsIgnoreCase(paramName) : keyName.equals(paramName);
   }
 
   private static Map<String, Object> apiKeyAuth(SecurityScheme scheme) {
@@ -97,7 +179,7 @@ final class PostmanAuth {
     }
     String in = scheme.in().toLowerCase(Locale.ROOT);
     return switch (in) {
-      case "header", "query", COOKIE -> in;
+      case HEADER, QUERY, COOKIE -> in;
       default -> null;
     };
   }

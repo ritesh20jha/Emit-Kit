@@ -14,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 
@@ -29,9 +30,12 @@ final class PostmanCollection {
 
   private static final String BASE_URL_VARIABLE = "{{baseUrl}}";
   private static final String DEFAULT_BASE_URL = "http://localhost";
-  private static final String DEFAULT_ENVIRONMENT_SLUG = "api";
   private static final String FORM_URLENCODED = "application/x-www-form-urlencoded";
   private static final String MULTIPART_FORM_DATA = "multipart/form-data";
+
+  /** Header names OpenAPI 3 says are ignored as parameters: they are set by the request itself. */
+  private static final Set<String> IGNORED_HEADERS =
+      Set.of("accept", "content-type", "authorization");
 
   /** Environment ids use the kebab-case title. */
   private static final NameStrategy SLUGS = NameStrategy.forLanguage(Language.TYPESCRIPT);
@@ -66,10 +70,13 @@ final class PostmanCollection {
     return object("info", info, "item", folders);
   }
 
-  /** The environment: its id and name, then the base URL, then one secret per scheme variable. */
+  /**
+   * The environment: its id and name, then the base URL, then one secret per scheme variable. The
+   * id is {@code emitkit-} and the kebab-case title. A title with no letters or digits gives {@code
+   * emitkit-value}, the word the slug strategy falls back to, so the slug is never empty.
+   */
   Map<String, Object> environment(ApiModel model) {
-    String slug = SLUGS.file(model.info().title());
-    String id = "emitkit-" + (slug.isEmpty() ? DEFAULT_ENVIRONMENT_SLUG : slug);
+    String id = "emitkit-" + SLUGS.file(model.info().title());
     var values = new ArrayList<Object>();
     values.add(
         object("key", "baseUrl", "value", baseUrl(model), "type", "default", "enabled", true));
@@ -86,16 +93,21 @@ final class PostmanCollection {
   }
 
   /**
-   * The first server URL without trailing slashes. {@code http://localhost} when there is no
-   * server, or when the first one is only {@code /}: the parser's default for a document that
-   * declares none.
+   * The first server's URL without trailing slashes. A URL containing {@code ://} is kept as it is,
+   * templated hosts included. A relative URL such as {@code /api/v3} is taken against {@code
+   * http://localhost}. With no server, or a first one that is only {@code /}, it is {@code
+   * http://localhost}.
    */
   static String baseUrl(ApiModel model) {
     if (model.servers().isEmpty()) {
       return DEFAULT_BASE_URL;
     }
     String url = model.servers().getFirst().url().replaceAll("/+$", "");
-    return url.isEmpty() ? DEFAULT_BASE_URL : url;
+    if (url.contains("://")) {
+      return url;
+    }
+    String path = url.isEmpty() || url.startsWith("/") ? url : "/" + url;
+    return DEFAULT_BASE_URL + path;
   }
 
   /** Operations by tag: declared tags first, then undeclared tags in first-seen order. */
@@ -136,17 +148,28 @@ final class PostmanCollection {
   }
 
   /**
-   * Header parameters in order, then one Cookie header holding every cookie parameter and the
-   * cookie api key of the auth, then the Content-Type of the body.
+   * Header parameters in order, then the further api keys sent in headers, then one Cookie header
+   * holding the required cookie parameters and the api keys sent in cookies, then the Content-Type
+   * of the body. Optional header parameters are disabled. Accept, Content-Type and Authorization
+   * parameters are ignored, and so is any parameter an api key the request sends stands in for.
    */
   private List<Object> headers(Operation op, @Nullable RequestBody body) {
     var headers = new ArrayList<Object>();
     for (Parameter param : params(op, ParamLocation.HEADER)) {
-      headers.add(object("key", param.name(), "value", sampleValue(param)));
+      if (IGNORED_HEADERS.contains(param.name().toLowerCase(Locale.ROOT))
+          || auth.sendsApiKey(op, ParamLocation.HEADER, param.name())) {
+        continue;
+      }
+      headers.add(entry(param.name(), sampleValue(param), param.required()));
+    }
+    for (PostmanAuth.ApiKey key : auth.extraApiKeys(op, ParamLocation.HEADER)) {
+      headers.add(entry(key.name(), key.value(), true));
     }
     var cookies = new ArrayList<String>();
     for (Parameter param : params(op, ParamLocation.COOKIE)) {
-      cookies.add(param.name() + "=" + sampleValue(param));
+      if (param.required() && !auth.sendsApiKey(op, ParamLocation.COOKIE, param.name())) {
+        cookies.add(param.name() + "=" + sampleValue(param));
+      }
     }
     cookies.addAll(auth.cookieEntries(op));
     if (!cookies.isEmpty()) {
@@ -166,13 +189,18 @@ final class PostmanCollection {
     var query = new ArrayList<Object>();
     var enabledQuery = new ArrayList<String>();
     for (Parameter param : params(op, ParamLocation.QUERY)) {
-      String value = sampleValue(param);
-      if (param.required()) {
-        query.add(object("key", param.name(), "value", value));
-        enabledQuery.add(param.name() + "=" + value);
-      } else {
-        query.add(object("key", param.name(), "value", value, "disabled", true));
+      if (auth.sendsApiKey(op, ParamLocation.QUERY, param.name())) {
+        continue;
       }
+      String value = sampleValue(param);
+      query.add(entry(param.name(), value, param.required()));
+      if (param.required()) {
+        enabledQuery.add(param.name() + "=" + value);
+      }
+    }
+    for (PostmanAuth.ApiKey key : auth.extraApiKeys(op, ParamLocation.QUERY)) {
+      query.add(entry(key.name(), key.value(), true));
+      enabledQuery.add(key.name() + "=" + key.value());
     }
     String raw = BASE_URL_VARIABLE + path;
     if (!enabledQuery.isEmpty()) {
@@ -213,6 +241,13 @@ final class PostmanCollection {
       return object("mode", "formdata", "formdata", fields(example, true));
     }
     return object("mode", "raw", "raw", rawText(example));
+  }
+
+  /** A key/value entry, disabled when it is not enabled. Its keys are key, value, then disabled. */
+  private static Map<String, Object> entry(String key, String value, boolean enabled) {
+    return enabled
+        ? object("key", key, "value", value)
+        : object("key", key, "value", value, "disabled", true);
   }
 
   /** The top-level entries of an object example as key/value pairs; none for other examples. */

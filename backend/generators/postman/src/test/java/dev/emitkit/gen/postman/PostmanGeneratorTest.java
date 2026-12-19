@@ -169,9 +169,89 @@ class PostmanGeneratorTest {
   @Test
   void headerAndCookieParamsBecomeHeaders() {
     JsonNode request = request(collection(parse(HEADER_SPEC)), "getThing");
-    assertThat(headerKeys(request)).containsExactly("X-Request-Id", "Cookie", "Content-Type");
+    assertThat(headerKeys(request))
+        .containsExactly("X-Request-Id", "X-Trace", "Cookie", "Content-Type");
     assertThat(headerValue(request, "X-Request-Id")).isEqualTo("string");
-    assertThat(headerValue(request, "Cookie")).isEqualTo("session=string; theme=string");
+    // Only the required cookie is sent; the optional theme cookie is left out.
+    assertThat(headerValue(request, "Cookie")).isEqualTo("session=string");
+  }
+
+  @Test
+  void optionalHeaderParamIsDisabled_requiredIsNot() {
+    JsonNode request = request(collection(parse(HEADER_SPEC)), "getThing");
+    assertThat(header(request, "X-Trace").toString())
+        .isEqualTo("{\"key\":\"X-Trace\",\"value\":\"string\",\"disabled\":true}");
+    assertThat(header(request, "X-Request-Id").has("disabled")).isFalse();
+  }
+
+  @Test
+  void optionalCookiesAreOmitted_andNoCookieHeaderWhenNothingRemains() {
+    JsonNode request = request(collection(parse(COOKIE_SPEC)), "onlyOptional");
+    assertThat(headerKeys(request)).isEmpty();
+  }
+
+  @Test
+  void reservedHeaderParamsAreIgnored() {
+    JsonNode request = request(collection(parse(SHADOW_SPEC)), "shadowed");
+    assertThat(headerKeys(request)).containsExactly("X-Trace", "Cookie");
+  }
+
+  @Test
+  void apiKeyCredentialWinsOverParamOfSameLocationAndName() {
+    JsonNode request = request(collection(parse(SHADOW_SPEC)), "shadowed");
+    // The x-api-key header param matches the header key case-insensitively, so it is dropped.
+    assertThat(headerKeys(request)).doesNotContain("x-api-key");
+    // The query key matches exactly; API_KEY differs by case, so it stays, disabled.
+    JsonNode url = request.get("url");
+    assertThat(entries(url.get("query")))
+        .containsExactly("API_KEY=string", "api_key={{extraQuery}}");
+    assertThat(url.get("query").get(0).get("disabled").asBoolean()).isTrue();
+    assertThat(url.get("raw").asString()).isEqualTo("{{baseUrl}}/shadowed?api_key={{extraQuery}}");
+    // The cookie param sid is dropped in favour of the extra cookie key of the same name.
+    assertThat(headerValue(request, "Cookie")).isEqualTo("sid={{extraCookie}}");
+  }
+
+  @Test
+  void furtherApiKeysOfTheFirstAlternativeAreSent() {
+    ApiModel model = parse(EXTRA_KEYS_SPEC);
+    JsonNode request = request(collection(model), "extras");
+    assertThat(authType(request)).isEqualTo("apikey");
+    assertThat(authAttribute(request, "key")).isEqualTo("X-Primary");
+    assertThat(authAttribute(request, "value")).isEqualTo("{{primary}}");
+
+    // The header extra follows the header params and comes before the Cookie header.
+    assertThat(headerKeys(request)).containsExactly("X-Trace", "X-Extra", "Cookie");
+    assertThat(headerValue(request, "X-Extra")).isEqualTo("{{headerExtra}}");
+    assertThat(headerValue(request, "Cookie")).isEqualTo("extra_c={{cookieExtra}}");
+
+    // The query extra follows the query params, is enabled, and is in the raw URL.
+    JsonNode url = request.get("url");
+    assertThat(entries(url.get("query"))).containsExactly("page=1", "extra_q={{queryExtra}}");
+    assertThat(url.get("query").get(1).has("disabled")).isFalse();
+    assertThat(url.get("raw").asString())
+        .isEqualTo("{{baseUrl}}/extras?page=1&extra_q={{queryExtra}}");
+
+    // The http extra sends nothing, but keeps its environment keys.
+    assertThat(headerKeys(request)).doesNotContain("Authorization");
+    assertThat(envKeys(environment(model)))
+        .containsExactly(
+            "baseUrl",
+            "primary",
+            "headerExtra",
+            "queryExtra",
+            "cookieExtra",
+            "basicExtraUsername",
+            "basicExtraPassword");
+  }
+
+  @Test
+  void cookieAuthKeyIsFirstInCookieHeader_thenExtraCookieKeys() {
+    JsonNode request = request(collection(parse(SHADOW_SPEC)), "cookieFirst");
+    // The cookie auth key sets no auth block, so it is the cookie entry after the cookie params.
+    assertThat(authType(request)).isEqualTo("noauth");
+    // The sid param is shadowed by the extra sid cookie key; theme is required and stays.
+    assertThat(headerValue(request, "Cookie"))
+        .isEqualTo("theme=string; lang={{cookieFirst}}; sid={{extraCookie}}");
   }
 
   @Test
@@ -184,6 +264,27 @@ class PostmanGeneratorTest {
   }
 
   @Test
+  void baseUrl_absoluteServerKeepsItsHost_withoutTrailingSlash() {
+    assertThat(PostmanCollection.baseUrl(withServer("https://api.example.com/v3/")))
+        .isEqualTo("https://api.example.com/v3");
+  }
+
+  @Test
+  void baseUrl_templatedServerIsKeptVerbatim() {
+    assertThat(PostmanCollection.baseUrl(withServer("https://{tenant}.example.com/")))
+        .isEqualTo("https://{tenant}.example.com");
+  }
+
+  @Test
+  void baseUrl_relativeServerIsLocalhostPlusPath() {
+    assertThat(PostmanCollection.baseUrl(withServer("/api/v3/")))
+        .isEqualTo("http://localhost/api/v3");
+    assertThat(PostmanCollection.baseUrl(withServer("api/v3")))
+        .isEqualTo("http://localhost/api/v3");
+    assertThat(PostmanCollection.baseUrl(withServer("/"))).isEqualTo("http://localhost");
+  }
+
+  @Test
   void environmentIdIsSlugOfTitle() {
     JsonNode environment = environment(FixtureSpecs.load("petstore"));
     assertThat(environment.get("id").asString()).isEqualTo("emitkit-petstore");
@@ -193,6 +294,12 @@ class PostmanGeneratorTest {
     assertThat(baseUrl.get("key").asString()).isEqualTo("baseUrl");
     assertThat(baseUrl.get("type").asString()).isEqualTo("default");
     assertThat(baseUrl.get("enabled").asBoolean()).isTrue();
+  }
+
+  @Test
+  void titleWithoutLettersOrDigits_environmentIdIsEmitkitValue() {
+    assertThat(environment(parse(PUNCTUATION_TITLE_SPEC)).get("id").asString())
+        .isEqualTo("emitkit-value");
   }
 
   @Test
@@ -297,7 +404,9 @@ class PostmanGeneratorTest {
 
     JsonNode withTheme = request(collection, "withTheme");
     assertThat(authType(withTheme)).isEqualTo("noauth");
-    assertThat(headerValue(withTheme, "Cookie")).isEqualTo("theme=string; sid={{cookieKey}}");
+    // The optional theme cookie is left out; only the api key cookie remains.
+    assertThat(headerKeys(withTheme)).containsExactly("Cookie");
+    assertThat(headerValue(withTheme, "Cookie")).isEqualTo("sid={{cookieKey}}");
 
     JsonNode bare = request(collection, "bare");
     assertThat(authType(bare)).isEqualTo("noauth");
@@ -317,16 +426,23 @@ class PostmanGeneratorTest {
     assertThat(authType(alternatives)).isEqualTo("bearer");
     assertThat(authAttribute(alternatives, "token")).isEqualTo("{{tokenAuthToken}}");
 
-    // Only the first scheme of the first alternative sets the auth; the second adds nothing.
+    // Only the first scheme of the first alternative sets the auth. The further query api key of
+    // the AND requirement is sent; the further bearer scheme sends nothing.
     JsonNode pair = request(collection, "pair");
     assertThat(authType(pair)).isEqualTo("apikey");
     assertThat(authAttribute(pair, "value")).isEqualTo("{{keyAuth}}");
     assertThat(headerKeys(pair)).isEmpty();
+    assertThat(entries(pair.get("url").get("query"))).containsExactly("api_key={{queryAuth}}");
 
     // Every declared scheme keeps its environment keys, used or not.
     assertThat(envKeys(environment(model)))
         .containsExactly(
-            "baseUrl", "tokenAuthToken", "keyAuth", "unusedAuthUsername", "unusedAuthPassword");
+            "baseUrl",
+            "tokenAuthToken",
+            "keyAuth",
+            "queryAuth",
+            "unusedAuthUsername",
+            "unusedAuthPassword");
   }
 
   @Test
@@ -380,6 +496,90 @@ class PostmanGeneratorTest {
       assertThat(envKeys(environment(model))).containsExactly("baseUrl", "pathKey");
     }
   }
+
+  static final String EXTRA_KEYS_SPEC =
+      """
+      openapi: 3.0.3
+      info: {title: Extras, version: 1.0.0}
+      components:
+        securitySchemes:
+          primary: {type: apiKey, in: header, name: X-Primary}
+          headerExtra: {type: apiKey, in: header, name: X-Extra}
+          queryExtra: {type: apiKey, in: query, name: extra_q}
+          cookieExtra: {type: apiKey, in: cookie, name: extra_c}
+          basicExtra: {type: http, scheme: basic}
+      paths:
+        /extras:
+          get:
+            operationId: extras
+            security:
+              - primary: []
+                headerExtra: []
+                queryExtra: []
+                cookieExtra: []
+                basicExtra: []
+            parameters:
+              - {name: X-Trace, in: header, required: true, schema: {type: string}}
+              - {name: page, in: query, required: true, schema: {type: integer}}
+            responses:
+              '200': {description: ok}
+      """;
+
+  /**
+   * Params that clash with the api keys a request sends, and the reserved header names. {@code
+   * /shadowed} authenticates with a header key and sends a query key and a cookie key as extras.
+   * {@code /cookie-first} has a cookie key as its auth, then a second cookie key as an extra.
+   */
+  static final String SHADOW_SPEC =
+      """
+      openapi: 3.0.3
+      info: {title: Shadow, version: 1.0.0}
+      components:
+        securitySchemes:
+          primaryHeader: {type: apiKey, in: header, name: X-Api-Key}
+          extraQuery: {type: apiKey, in: query, name: api_key}
+          extraCookie: {type: apiKey, in: cookie, name: sid}
+          cookieFirst: {type: apiKey, in: cookie, name: lang}
+      paths:
+        /shadowed:
+          get:
+            operationId: shadowed
+            security:
+              - primaryHeader: []
+                extraQuery: []
+                extraCookie: []
+            parameters:
+              - {name: x-api-key, in: header, required: true, schema: {type: string}}
+              - {name: Accept, in: header, required: true, schema: {type: string}}
+              - {name: content-type, in: header, required: true, schema: {type: string}}
+              - {name: AUTHORIZATION, in: header, required: true, schema: {type: string}}
+              - {name: X-Trace, in: header, required: true, schema: {type: string}}
+              - {name: api_key, in: query, required: true, schema: {type: string}}
+              - {name: API_KEY, in: query, schema: {type: string}}
+              - {name: sid, in: cookie, required: true, schema: {type: string}}
+            responses:
+              '200': {description: ok}
+        /cookie-first:
+          get:
+            operationId: cookieFirst
+            security:
+              - cookieFirst: []
+                extraCookie: []
+            parameters:
+              - {name: sid, in: cookie, required: true, schema: {type: string}}
+              - {name: theme, in: cookie, required: true, schema: {type: string}}
+            responses:
+              '200': {description: ok}
+      """;
+
+  static final String PUNCTUATION_TITLE_SPEC =
+      """
+      openapi: 3.0.3
+      info: {title: '!!!', version: 1.0.0}
+      paths:
+        /ping:
+          get: {operationId: ping, responses: {'200': {description: ok}}}
+      """;
 
   private static final String FLAT_SPEC_WITH_UNDECLARED_TAGS =
       """
@@ -440,7 +640,7 @@ class PostmanGeneratorTest {
               '200': {description: ok}
       """;
 
-  private static final String FORM_SPEC =
+  static final String FORM_SPEC =
       """
       openapi: 3.0.3
       info: {title: Forms, version: 1.0.0}
@@ -491,7 +691,7 @@ class PostmanGeneratorTest {
               '200': {description: ok}
       """;
 
-  private static final String HEADER_SPEC =
+  static final String HEADER_SPEC =
       """
       openapi: 3.0.3
       info: {title: Headers, version: 1.0.0}
@@ -501,7 +701,8 @@ class PostmanGeneratorTest {
             operationId: getThing
             parameters:
               - {name: X-Request-Id, in: header, required: true, schema: {type: string}}
-              - {name: session, in: cookie, schema: {type: string}}
+              - {name: X-Trace, in: header, schema: {type: string}}
+              - {name: session, in: cookie, required: true, schema: {type: string}}
               - {name: theme, in: cookie, schema: {type: string}}
             requestBody:
               required: true
@@ -524,7 +725,7 @@ class PostmanGeneratorTest {
           get: {operationId: ping, responses: {'200': {description: ok}}}
       """;
 
-  private static final String COOKIE_SPEC =
+  static final String COOKIE_SPEC =
       """
       openapi: 3.0.3
       info: {title: Cookies, version: 1.0.0}
@@ -532,6 +733,13 @@ class PostmanGeneratorTest {
         securitySchemes:
           cookieKey: {type: apiKey, in: cookie, name: sid}
       paths:
+        /only-optional:
+          get:
+            operationId: onlyOptional
+            parameters:
+              - {name: theme, in: cookie, schema: {type: string}}
+            responses:
+              '200': {description: ok}
         /with-theme:
           get:
             operationId: withTheme
@@ -555,7 +763,7 @@ class PostmanGeneratorTest {
               '200': {description: ok}
       """;
 
-  private static final String ALTERNATIVES_SPEC =
+  static final String ALTERNATIVES_SPEC =
       """
       openapi: 3.0.3
       info: {title: Alternatives, version: 1.0.0}
@@ -563,6 +771,7 @@ class PostmanGeneratorTest {
         securitySchemes:
           tokenAuth: {type: http, scheme: bearer}
           keyAuth: {type: apiKey, in: header, name: X-Key}
+          queryAuth: {type: apiKey, in: query, name: api_key}
           unusedAuth: {type: http, scheme: basic}
       paths:
         /alternatives:
@@ -579,6 +788,7 @@ class PostmanGeneratorTest {
             security:
               - keyAuth: []
                 tokenAuth: []
+                queryAuth: []
             responses:
               '200': {description: ok}
         /optional:
@@ -758,11 +968,25 @@ class PostmanGeneratorTest {
   }
 
   private static String headerValue(JsonNode request, String key) {
+    return header(request, key).get("value").asString();
+  }
+
+  private static JsonNode header(JsonNode request, String key) {
     for (JsonNode node : request.get("header")) {
       if (node.get("key").asString().equals(key)) {
-        return node.get("value").asString();
+        return node;
       }
     }
     throw new AssertionError("no header " + key);
+  }
+
+  private static ApiModel withServer(String url) {
+    return parse(
+        "openapi: 3.0.3\n"
+            + "info: {title: Base, version: 1.0.0}\n"
+            + "servers:\n  - url: '"
+            + url
+            + "'\n"
+            + "paths:\n  /ping:\n    get: {operationId: ping, responses: {'200': {description: ok}}}\n");
   }
 }
