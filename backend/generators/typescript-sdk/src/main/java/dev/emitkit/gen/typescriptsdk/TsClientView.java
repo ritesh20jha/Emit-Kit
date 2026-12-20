@@ -32,6 +32,8 @@ import java.util.regex.Pattern;
  * @param securitySchemes one object literal per declared scheme the SDK can authenticate with,
  *     keyed by the scheme name that operations use
  * @param resources one resource per file, each exposed as a client property
+ * @param generateTests whether the package includes the generated tests and their runner
+ * @param vitestVersionLiteral the test runner's version as a string literal
  */
 record TsClientView(
     String className,
@@ -48,7 +50,9 @@ record TsClientView(
     boolean hasBearer,
     boolean hasBasic,
     List<Literal> securitySchemes,
-    List<TsResources.Group> resources) {
+    List<TsResources.Group> resources,
+    boolean generateTests,
+    String vitestVersionLiteral) {
 
   private static final Pattern ABSOLUTE_HTTP_URL = Pattern.compile("https?://[^{}\\s]+");
 
@@ -80,7 +84,9 @@ record TsClientView(
         schemes.stream()
             .anyMatch(s -> s.kind() == Kind.HTTP && "basic".equalsIgnoreCase(s.scheme())),
         authSchemes(schemes),
-        TsResources.groups(model));
+        TsResources.groups(model),
+        ctx.options().generateTests(),
+        quote(TsTests.VITEST_VERSION));
   }
 
   /** The client class name for {@code model}, from its title. */

@@ -20,6 +20,8 @@ Every file except the custom stub is overwritten on each generation run.
 | `package.json` | `package.json` |
 | `tsconfig.json` | `tsconfig.json` |
 | `README.md` | `README.md` |
+| `test-fake-transport.ts` | `test/fake-transport.ts`, when tests are generated |
+| `test-resource.ts` | `test/{file}.test.ts`, one per resource, when tests are generated |
 
 ## Context variables
 
@@ -48,3 +50,7 @@ Every file except the custom stub is overwritten on each generation run.
 | `hasTypes` | boolean | `resource.ts`: whether the resource imports schema types |
 | `typeList` | string | `resource.ts`: comma-separated schema type names imported from `types.ts` |
 | `methods` | string | `resource.ts`: the source of the resource's methods |
+| `generateTests` | boolean | `package.json`: whether the generated tests and their runner are included |
+| `vitestVersionLiteral` | string | `package.json`: the test runner version as a quoted string literal |
+| `describeLiteral` | string | `test-resource.ts`: the resource's `describe` title as a quoted string literal |
+| `tests` | string | `test-resource.ts`: the source of the resource's test cases |
