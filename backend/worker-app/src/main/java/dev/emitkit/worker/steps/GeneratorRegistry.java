@@ -38,10 +38,10 @@ public final class GeneratorRegistry {
             new McpGenerator(),
             new DocsGenerator(),
             new WorkflowsGenerator(),
-            new ReactQueryGenerator()));
+            new ReactQueryGenerator(),
             new MockServerGenerator(),
             new CSharpSdkGenerator(),
-            new KotlinSdkGenerator()));
+            new KotlinSdkGenerator(),
             new PostmanGenerator()));
   }
 
