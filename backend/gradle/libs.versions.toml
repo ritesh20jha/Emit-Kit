@@ -27,6 +27,7 @@ awaitility = "4.3.0"
 # Pinned to 12.x. With no NVD key, 13.0.0 sends an empty apiKey header, which NVD rejects, so the
 # scan fails (checked 2026-11-22). Move to 13.x only after a keyless run is verified on it.
 owasp-dependency-check = "12.2.2"
+commonmark = "0.24.0"
 
 [libraries]
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
@@ -50,6 +51,8 @@ testcontainers-rabbitmq = { module = "org.testcontainers:testcontainers-rabbitmq
 spotless-plugin = { module = "com.diffplug.spotless:spotless-plugin-gradle", version.ref = "spotless" }
 google-java-format = { module = "com.google.googlejavaformat:google-java-format", version.ref = "google-java-format" }
 jspecify = { module = "org.jspecify:jspecify" }
+commonmark = { module = "org.commonmark:commonmark", version.ref = "commonmark" }
+commonmark-ext-gfm-tables = { module = "org.commonmark:commonmark-ext-gfm-tables", version.ref = "commonmark" }
 ulid-creator = { module = "com.github.f4b6a3:ulid-creator", version.ref = "ulid-creator" }
 spring-boot-starter-webmvc = { module = "org.springframework.boot:spring-boot-starter-webmvc" }
 spring-boot-starter-validation = { module = "org.springframework.boot:spring-boot-starter-validation" }

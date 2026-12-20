@@ -1,0 +1,352 @@
+package dev.emitkit.gen.docssite;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import dev.emitkit.gen.core.GeneratedFile;
+import dev.emitkit.gen.core.GeneratorContext;
+import dev.emitkit.gen.core.GeneratorId;
+import dev.emitkit.gen.core.GeneratorOptions;
+import dev.emitkit.gen.core.PackageNames;
+import dev.emitkit.gen.core.fixtures.FixtureSpecs;
+import dev.emitkit.gen.core.golden.GoldenFiles;
+import dev.emitkit.spec.model.ApiModel;
+import dev.emitkit.spec.model.EnumSchema;
+import dev.emitkit.spec.model.Operation;
+import dev.emitkit.spec.model.ParamLocation;
+import dev.emitkit.spec.model.Parameter;
+import dev.emitkit.spec.model.PrimitiveSchema;
+import dev.emitkit.spec.model.PrimitiveType;
+import dev.emitkit.spec.model.RefSchema;
+import dev.emitkit.spec.model.RequestBody;
+import dev.emitkit.spec.model.Response;
+import dev.emitkit.spec.model.Schema;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.UnaryOperator;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+class DocsSiteGeneratorTest {
+
+  private static final String OPENAPI = ".emitkit/docs-site/openapi.json";
+  private static final JsonMapper JSON = JsonMapper.builder().build();
+
+  private final DocsSiteGenerator generator = new DocsSiteGenerator();
+
+  @ParameterizedTest
+  @ValueSource(strings = {"petstore", "auth-schemes", "multi-tag"})
+  void goldenOutput_matches(String fixture) {
+    GoldenFiles.assertMatches(
+        fixture, generator.generate(FixtureSpecs.load(fixture), ctx(".emitkit/", "/emitkit/")));
+  }
+
+  @Test
+  void idIsDOCS_SITE() {
+    assertThat(generator.id()).isEqualTo(GeneratorId.DOCS_SITE);
+  }
+
+  @Test
+  void openApiDocument_hasRequiredTopLevelKeys() {
+    JsonNode doc = openApi(FixtureSpecs.load("petstore"));
+    assertThat(doc.propertyNames()).contains("openapi", "info", "paths", "components");
+    assertThat(doc.get("openapi").asString()).isEqualTo("3.1.0");
+    assertThat(doc.get("info").get("title").asString()).isEqualTo("Petstore");
+    assertThat(doc.get("info").get("version").asString()).isEqualTo("1.2.3");
+  }
+
+  @Test
+  void openApiDocument_pathsMatchModelOperations() {
+    JsonNode paths = openApi(FixtureSpecs.load("petstore")).get("paths");
+    assertThat(paths.propertyNames()).containsExactly("/pets", "/pets/{petId}");
+    assertThat(paths.get("/pets").propertyNames()).containsExactly("get", "post");
+    assertThat(paths.get("/pets").get("post").get("operationId").asString()).isEqualTo("createPet");
+    assertThat(paths.get("/pets/{petId}").get("get").get("operationId").asString())
+        .isEqualTo("getPetById");
+  }
+
+  @Test
+  void openApiDocument_operationsCarryTagsAndSummaries() {
+    ApiModel model = FixtureSpecs.load("multi-tag");
+    JsonNode paths = openApi(model).get("paths");
+    for (Operation op : model.operations()) {
+      JsonNode node = paths.get(op.path()).get(op.method().toLowerCase(Locale.ROOT));
+      assertThat(node.get("operationId").asString()).isEqualTo(op.operationId());
+      assertThat(node.get("tags").get(0).asString()).isEqualTo(op.tag());
+    }
+  }
+
+  @Test
+  void openApiDocument_topLevelRefStaysAReference() {
+    JsonNode schema =
+        openApi(FixtureSpecs.load("petstore"))
+            .get("paths")
+            .get("/pets/{petId}")
+            .get("get")
+            .get("responses")
+            .get("200")
+            .get("content")
+            .get("application/json")
+            .get("schema");
+    assertThat(schema).isEqualTo(JSON.readTree("{\"$ref\": \"#/components/schemas/Pet\"}"));
+  }
+
+  @Test
+  void openApiDocument_refNamesAreJsonPointerEscaped() {
+    ApiModel base = FixtureSpecs.load("petstore");
+    Map<String, Schema> schemas = new LinkedHashMap<>(base.schemas());
+    schemas.put("a/b~c", new PrimitiveSchema(PrimitiveType.STRING, null, false, null));
+    ApiModel model =
+        withOperation(
+            withSchemas(base, schemas),
+            "getPetById",
+            op ->
+                withResponse(
+                    op, "200", new Response("200", "ok", new RefSchema("a/b~c", false, null))));
+
+    JsonNode doc = openApi(model);
+    assertThat(doc.get("components").get("schemas").has("a/b~c")).isTrue();
+    JsonNode ref =
+        doc.get("paths")
+            .get("/pets/{petId}")
+            .get("get")
+            .get("responses")
+            .get("200")
+            .get("content")
+            .get("application/json")
+            .get("schema");
+    assertThat(ref.get("$ref").asString()).isEqualTo("#/components/schemas/a~1b~0c");
+  }
+
+  @Test
+  void openApiDocument_embedsExamples() {
+    JsonNode createPet =
+        openApi(FixtureSpecs.load("petstore")).get("paths").get("/pets").get("post");
+    assertThat(createPet.get("requestBody").get("content").get("application/json").get("example"))
+        .isEqualTo(JSON.readTree("{\"id\": 1, \"name\": \"string\", \"tag\": \"string\"}"));
+  }
+
+  @Test
+  void openApiDocument_specExampleOverridesSynthesizedParameterExample() {
+    ApiModel base = FixtureSpecs.load("petstore");
+    Parameter limit = op(base, "listPets").parameters().getFirst();
+    Parameter withExample =
+        new Parameter(
+            limit.name(), limit.in(), limit.required(), limit.schema(), limit.description(), 25);
+    ApiModel model =
+        withOperation(
+            base,
+            "listPets",
+            op -> copy(op, List.of(withExample), op.responses(), op.securityRequirements()));
+
+    JsonNode parameter =
+        openApi(model).get("paths").get("/pets").get("get").get("parameters").get(0);
+    assertThat(parameter.get("example").asInt()).isEqualTo(25);
+  }
+
+  @Test
+  void openApiDocument_nullExamplesAreOmitted() {
+    // An enum with no values synthesizes null, so no example key may be written.
+    Schema empty = new EnumSchema(PrimitiveType.STRING, List.of(), false, null);
+    ApiModel base = FixtureSpecs.load("petstore");
+    ApiModel model =
+        withOperation(
+            base,
+            "getPetById",
+            op ->
+                copy(
+                    op,
+                    List.of(new Parameter("petId", ParamLocation.PATH, true, empty, null)),
+                    Map.of("200", new Response("200", "ok", empty)),
+                    op.securityRequirements()));
+    model =
+        withOperation(
+            model,
+            "createPet",
+            op ->
+                copy(
+                    op,
+                    op.parameters(),
+                    op.responses(),
+                    op.securityRequirements(),
+                    new RequestBody(true, "application/json", empty)));
+
+    JsonNode doc = openApi(model);
+    JsonNode get = doc.get("paths").get("/pets/{petId}").get("get");
+    assertThat(get.get("parameters").get(0).has("example")).isFalse();
+    assertThat(
+            get.get("responses").get("200").get("content").get("application/json").has("example"))
+        .isFalse();
+    JsonNode post = doc.get("paths").get("/pets").get("post");
+    assertThat(post.get("requestBody").get("content").get("application/json").has("example"))
+        .isFalse();
+  }
+
+  @Test
+  void openApiDocument_securitySchemesAreMapped() {
+    JsonNode schemes = openApi(FixtureSpecs.load("auth-schemes")).get("components");
+    JsonNode securitySchemes = schemes.get("securitySchemes");
+    assertThat(securitySchemes.get("headerKey"))
+        .isEqualTo(
+            JSON.readTree("{\"type\": \"apiKey\", \"in\": \"header\", \"name\": \"X-API-Key\"}"));
+    assertThat(securitySchemes.get("queryKey"))
+        .isEqualTo(
+            JSON.readTree("{\"type\": \"apiKey\", \"in\": \"query\", \"name\": \"api_key\"}"));
+    assertThat(securitySchemes.get("bearerAuth"))
+        .isEqualTo(JSON.readTree("{\"type\": \"http\", \"scheme\": \"bearer\"}"));
+    assertThat(securitySchemes.get("basicAuth"))
+        .isEqualTo(JSON.readTree("{\"type\": \"http\", \"scheme\": \"basic\"}"));
+    // The model keeps no flows, so OAuth2 is written as a bearer token.
+    assertThat(securitySchemes.get("oauth"))
+        .isEqualTo(JSON.readTree("{\"type\": \"http\", \"scheme\": \"bearer\"}"));
+  }
+
+  @Test
+  void openApiDocument_securityRequirementsPerOperation() {
+    JsonNode paths = openApi(FixtureSpecs.load("auth-schemes")).get("paths");
+    assertThat(paths.get("/header-key").get("get").get("security"))
+        .isEqualTo(JSON.readTree("[{\"headerKey\": []}]"));
+    assertThat(paths.get("/inherited").get("get").get("security"))
+        .isEqualTo(JSON.readTree("[{\"bearerAuth\": []}]"));
+    // An operation that declares no requirements at all omits the key.
+    assertThat(paths.get("/public").get("get").has("security")).isFalse();
+  }
+
+  @Test
+  void openApiDocument_emptyAlternativeIsAnEmptyObject() {
+    ApiModel base = FixtureSpecs.load("auth-schemes");
+    ApiModel model =
+        withOperation(
+            base,
+            "getWithHeaderKey",
+            op ->
+                copy(
+                    op, op.parameters(), op.responses(), List.of(List.of(), List.of("headerKey"))));
+
+    JsonNode security = openApi(model).get("paths").get("/header-key").get("get").get("security");
+    assertThat(security).isEqualTo(JSON.readTree("[{}, {\"headerKey\": []}]"));
+  }
+
+  @Test
+  void openApiDocument_isByteStable() {
+    ApiModel model = FixtureSpecs.load("petstore");
+    assertThat(generator.generate(model, ctx(".emitkit/", "/")))
+        .isEqualTo(generator.generate(model, ctx(".emitkit/", "/")));
+  }
+
+  @Test
+  void outputDirTrailingSlashesAreNormalised() {
+    List<GeneratedFile> files =
+        generator.generate(FixtureSpecs.load("petstore"), ctx(".emitkit//", "/"));
+    assertThat(files).extracting(GeneratedFile::path).containsExactly(OPENAPI);
+  }
+
+  @Test
+  void basePath_nullOrBlank_isSlash() {
+    assertThat(DocsSiteGenerator.base(null)).isEqualTo("/");
+    assertThat(DocsSiteGenerator.base("  ")).isEqualTo("/");
+  }
+
+  @Test
+  void basePath_isNormalised() {
+    assertThat(DocsSiteGenerator.base("emitkit")).isEqualTo("/emitkit/");
+    assertThat(DocsSiteGenerator.base("/a/b//")).isEqualTo("/a/b/");
+    assertThat(DocsSiteGenerator.base("/")).isEqualTo("/");
+  }
+
+  private JsonNode openApi(ApiModel model) {
+    List<GeneratedFile> files = generator.generate(model, ctx(".emitkit/", "/"));
+    GeneratedFile openApi =
+        files.stream()
+            .filter(file -> file.path().equals(OPENAPI))
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("no " + OPENAPI + " in " + files));
+    return JSON.readTree(openApi.content());
+  }
+
+  private static GeneratorContext ctx(String outputDir, @Nullable String basePath) {
+    return new GeneratorContext(
+            outputDir,
+            "1.2.3",
+            new PackageNames(null, "docs-site", null, null, null),
+            List.of(),
+            Optional.empty())
+        .withOptions(new GeneratorOptions(basePath, false));
+  }
+
+  private static Operation op(ApiModel model, String operationId) {
+    return model.operations().stream()
+        .filter(op -> op.operationId().equals(operationId))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private static ApiModel withSchemas(ApiModel model, Map<String, Schema> schemas) {
+    return new ApiModel(
+        model.info(),
+        model.servers(),
+        model.securitySchemes(),
+        model.tags(),
+        model.operations(),
+        schemas);
+  }
+
+  private static ApiModel withOperation(
+      ApiModel model, String operationId, UnaryOperator<Operation> change) {
+    List<Operation> operations =
+        model.operations().stream()
+            .map(op -> op.operationId().equals(operationId) ? change.apply(op) : op)
+            .toList();
+    return new ApiModel(
+        model.info(),
+        model.servers(),
+        model.securitySchemes(),
+        model.tags(),
+        operations,
+        model.schemas());
+  }
+
+  private static Operation withResponse(Operation op, String status, Response response) {
+    Map<String, Response> responses = new LinkedHashMap<>(op.responses());
+    responses.put(status, response);
+    return copy(op, op.parameters(), responses, op.securityRequirements());
+  }
+
+  /** A copy of {@code op} with the given parameters, responses and requirements. */
+  private static Operation copy(
+      Operation op,
+      List<Parameter> parameters,
+      Map<String, Response> responses,
+      List<List<String>> requirements) {
+    return copy(op, parameters, responses, requirements, op.requestBody());
+  }
+
+  /** A copy of {@code op} with the given parameters, responses, requirements and body. */
+  private static Operation copy(
+      Operation op,
+      List<Parameter> parameters,
+      Map<String, Response> responses,
+      List<List<String>> requirements,
+      @Nullable RequestBody body) {
+    return new Operation(
+        op.operationId(),
+        op.operationIdSynthesized(),
+        op.method(),
+        op.path(),
+        op.tag(),
+        op.summary(),
+        op.description(),
+        parameters,
+        body,
+        responses,
+        op.security(),
+        op.deprecated(),
+        requirements);
+  }
+}
