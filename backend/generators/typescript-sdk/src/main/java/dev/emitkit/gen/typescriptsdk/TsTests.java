@@ -29,10 +29,10 @@ import org.jspecify.annotations.Nullable;
  * request leaves the machine. Example values come from {@link TestExamples}; the call plan comes
  * from {@link TsResources#calls}.
  */
-final class TsTests {
+public final class TsTests {
 
   /** The vitest version. GEN-29's toolchain image installs this same version. */
-  static final String VITEST_VERSION = "3.2.4";
+  public static final String VITEST_VERSION = "3.2.4";
 
   private static final Pattern PATH_TOKEN = Pattern.compile("\\{([^}]*)}");
   private static final String BASE_URL = "https://api.example.test";
