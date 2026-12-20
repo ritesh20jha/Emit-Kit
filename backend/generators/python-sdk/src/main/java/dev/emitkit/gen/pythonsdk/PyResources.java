@@ -26,6 +26,7 @@ import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The resource modules, {@code {pkg}/resources/{tag}.py}: one module per tag, each with a sync
@@ -73,24 +74,58 @@ final class PyResources {
       List<Method> syncMethods,
       List<Method> asyncMethods) {}
 
+  /**
+   * One argument of a resource method: the keyword name, the parameter it carries (null for the
+   * body), whether it is the body, and the bare annotation the signature gives it.
+   */
+  record Arg(String pyName, @Nullable Parameter param, boolean isBody, String type) {}
+
+  /**
+   * One operation as its resource method is called: the method name, its arguments in signature
+   * order, and the names the argument annotations use (imports, and models of the models module).
+   */
+  record Call(
+      Operation op, String method, List<Arg> args, Set<String> imports, Set<String> models) {}
+
   /** A method before its sync or async form is chosen. */
   private record Plan(
+      Operation op,
       String name,
       List<String> args,
+      List<Arg> kwargs,
       String returnType,
       String adapter,
       String doc,
-      List<String> request) {}
+      List<String> request,
+      Set<String> imports,
+      Set<String> models) {}
 
-  static List<GeneratedFile> files(
-      ApiModel model, PyTypeRenderer types, PyClientView view, String pkg, Templates templates) {
+  /** The operations of each resource module, keyed by module file stem, in model order. */
+  static Map<String, List<Operation>> modules(ApiModel model) {
     NameStrategy names = NameStrategy.forLanguage(Language.PYTHON);
     Map<String, List<Operation>> byModule = new LinkedHashMap<>();
     for (Operation op : model.operations()) {
       byModule.computeIfAbsent(names.file(op.tag()), k -> new ArrayList<>()).add(op);
     }
+    return byModule;
+  }
+
+  /**
+   * The call plan of one module's operations, in method order: how each resource method is called.
+   * It is built by the same code as the methods, so the names cannot drift.
+   */
+  static List<Call> calls(List<Operation> ops, PyTypeRenderer types) {
+    NameStrategy names = NameStrategy.forLanguage(Language.PYTHON);
+    return plans(ops, types, names).stream()
+        .map(p -> new Call(p.op(), p.name(), p.kwargs(), p.imports(), p.models()))
+        .toList();
+  }
+
+  static List<GeneratedFile> files(
+      ApiModel model, PyTypeRenderer types, PyClientView view, String pkg, Templates templates) {
+    NameStrategy names = NameStrategy.forLanguage(Language.PYTHON);
     List<GeneratedFile> files = new ArrayList<>();
-    for (var entry : byModule.entrySet()) {
+    for (var entry : modules(model).entrySet()) {
       ResourceModule module = module(entry.getValue(), types, view, names);
       files.add(
           new GeneratedFile(
@@ -106,12 +141,12 @@ final class PyResources {
       List<Operation> ops, PyTypeRenderer types, PyClientView view, NameStrategy names) {
     String tag = ops.get(0).tag();
     String className = names.type(tag) + "Resource";
+    List<Plan> plans = plans(ops, types, names);
     Set<String> imports = new TreeSet<>();
     Scope scope = Scope.complete(imports);
-    Set<String> methodNames = new HashSet<>();
-    List<Plan> plans = new ArrayList<>();
-    for (Operation op : ops) {
-      plans.add(plan(op, types, names, scope, methodNames));
+    for (Plan plan : plans) {
+      imports.addAll(plan.imports());
+      scope.names.addAll(plan.models());
     }
     return new ResourceModule(
         PyClientView.docText(tag),
@@ -125,6 +160,16 @@ final class PyResources {
         plans.stream().map(p -> method(p, true)).toList());
   }
 
+  /** The plans of one module's operations, in order, sharing one space of method names. */
+  private static List<Plan> plans(List<Operation> ops, PyTypeRenderer types, NameStrategy names) {
+    Set<String> methodNames = new HashSet<>();
+    List<Plan> plans = new ArrayList<>();
+    for (Operation op : ops) {
+      plans.add(plan(op, types, names, Scope.complete(new TreeSet<>()), methodNames));
+    }
+    return plans;
+  }
+
   private static Plan plan(
       Operation op,
       PyTypeRenderer types,
@@ -133,6 +178,7 @@ final class PyResources {
       Set<String> methodNames) {
     Set<String> argNames = new HashSet<>(ARG_SHADOWS);
     List<String> args = new ArrayList<>();
+    List<Arg> kwargs = new ArrayList<>();
     Map<String, String> pathNames = new HashMap<>();
     List<String> query = new ArrayList<>();
     List<String> headers = new ArrayList<>();
@@ -175,6 +221,7 @@ final class PyResources {
           args.add(keywordArg(py, type, p.required(), p.schema(), scope));
         }
       }
+      kwargs.add(new Arg(py, p, false, type));
     }
     List<String> request = new ArrayList<>();
     request.add(PyClientView.quote(op.method().toUpperCase(Locale.ROOT)));
@@ -195,6 +242,7 @@ final class PyResources {
       String type = types.typeOf(schema, PyTypeRenderer.hint(op, "request"), scope);
       boolean required = op.requestBody().required();
       args.add(keywordArg(py, type, required, schema, scope));
+      kwargs.add(new Arg(py, null, true, type));
       // Typed as Any: the body is only serialised, and pydantic 2.8's stubs type a union's adapter
       // as Never, which mypy --strict would reject.
       String dump =
@@ -226,7 +274,17 @@ final class PyResources {
     String adapter = response == null ? null : scope.use("TypeAdapter") + "(" + returnType + ")";
     String doc = doc(op.summary(), op.description());
     String name = PyTypeRenderer.unique(names.member(op.operationId()), methodNames);
-    return new Plan(name, args, returnType, adapter, doc, request);
+    return new Plan(
+        op,
+        name,
+        args,
+        kwargs,
+        returnType,
+        adapter,
+        doc,
+        request,
+        Set.copyOf(scope.imports),
+        Set.copyOf(scope.names));
   }
 
   /**
@@ -291,7 +349,8 @@ final class PyResources {
     return optional ? "None if " + py + " is None else " + dump : dump;
   }
 
-  private static boolean isPrimitive(Schema schema) {
+  /** Whether a schema is a primitive or an array of primitives: its value is sent as it is. */
+  static boolean isPrimitive(Schema schema) {
     return switch (schema) {
       case PrimitiveSchema p -> true;
       case ArraySchema a -> isPrimitive(a.items());

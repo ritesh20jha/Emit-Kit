@@ -6,9 +6,11 @@ import dev.emitkit.spec.model.ArraySchema;
 import dev.emitkit.spec.model.EnumSchema;
 import dev.emitkit.spec.model.ObjectSchema;
 import dev.emitkit.spec.model.OneOfSchema;
+import dev.emitkit.spec.model.Operation;
 import dev.emitkit.spec.model.PrimitiveSchema;
 import dev.emitkit.spec.model.RefSchema;
 import dev.emitkit.spec.model.Schema;
+import dev.emitkit.spec.model.SecurityScheme;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -62,6 +64,35 @@ public final class TestExamples {
     StringBuilder out = new StringBuilder();
     write(value, out);
     return out.toString();
+  }
+
+  /**
+   * The security scheme a generated test passes a credential for, or null when it passes none. An
+   * operation qualifies only when its requirement has exactly one alternative holding exactly one
+   * scheme, and that scheme is an HTTP bearer or basic scheme, or an apiKey sent in a header. The
+   * test then checks the credential reached the request. Every other operation is called without
+   * one.
+   */
+  public static @Nullable SecurityScheme credentialScheme(Operation op, ApiModel model) {
+    var requirements = op.securityRequirements();
+    if (requirements.size() != 1 || requirements.get(0).size() != 1) {
+      return null;
+    }
+    SecurityScheme scheme = model.securitySchemes().get(requirements.get(0).get(0));
+    if (scheme == null) {
+      return null;
+    }
+    if (scheme.kind() == SecurityScheme.Kind.HTTP
+        && ("bearer".equalsIgnoreCase(scheme.scheme())
+            || "basic".equalsIgnoreCase(scheme.scheme()))) {
+      return scheme;
+    }
+    if (scheme.kind() == SecurityScheme.Kind.API_KEY
+        && "header".equals(scheme.in())
+        && scheme.paramName() != null) {
+      return scheme;
+    }
+    return null;
   }
 
   private static @Nullable Object value(Schema schema, ApiModel model, Set<String> expanding) {

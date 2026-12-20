@@ -20,6 +20,8 @@ per tag, the package metadata, and a user-owned custom stub under `{packageDir}/
 | `custom__init__.py` | `{packageDir}/custom/__init__.py` |
 | `pyproject.toml` | `pyproject.toml` |
 | `README.md` | `README.md` |
+| `conftest.py` | `tests/conftest.py`, when tests are generated |
+| `test_resource.py` | `tests/test_{module}.py`, one per resource, when tests are generated |
 
 ## Context variables
 
@@ -60,7 +62,7 @@ per tag, the package metadata, and a user-owned custom stub under `{packageDir}/
 | `exampleMethod` | string | method name of the example |
 | `exampleArgs` | string | placeholder values for the example's required arguments |
 | `hasImports` | boolean | `models.py`: whether the module has imports |
-| `imports` | string | `models.py` and `resource.py`: the import block |
+| `imports` | string | `models.py`, `resource.py` and `test_resource.py`: the import block |
 | `body` | string | `models.py`: the model definitions |
 | `classDoc` | string | `resource.py`: the tag, as text for a class docstring |
 | `clientClass` | string | `resource.py`: type of the sync client the resource takes |
@@ -75,3 +77,6 @@ per tag, the package metadata, and a user-owned custom stub under `{packageDir}/
 | `hasDoc` | boolean | `syncMethods` and `asyncMethods` sections: whether the method has a docstring |
 | `doc` | string | `syncMethods` and `asyncMethods` sections: the docstring text |
 | `lines` | list | `syncMethods` and `asyncMethods` sections: the method body lines; inside each, `text` applies |
+| `generateTests` | boolean | `pyproject.toml`: whether the generated tests, their pytest extra and the pytest settings are included |
+| `pytestRequirementLiteral` | string | `pyproject.toml`: the pytest requirement as a quoted string literal |
+| `tests` | string | `test_resource.py`: the source of the module's test functions |

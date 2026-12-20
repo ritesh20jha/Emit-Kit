@@ -9,10 +9,13 @@ import dev.emitkit.spec.model.EnumSchema;
 import dev.emitkit.spec.model.Info;
 import dev.emitkit.spec.model.ObjectSchema;
 import dev.emitkit.spec.model.OneOfSchema;
+import dev.emitkit.spec.model.Operation;
 import dev.emitkit.spec.model.PrimitiveSchema;
 import dev.emitkit.spec.model.PrimitiveType;
 import dev.emitkit.spec.model.RefSchema;
 import dev.emitkit.spec.model.Schema;
+import dev.emitkit.spec.model.SecurityScheme;
+import dev.emitkit.spec.model.SecurityScheme.Kind;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -159,6 +162,54 @@ class TestExamplesTest {
     assertThat(example(prim(PrimitiveType.STRING, null, true))).isEqualTo("x");
   }
 
+  @Test
+  void credentialSchemeIsTheLoneSchemeOfALoneAlternativeWhenItIsBearerBasicOrHeaderKey() {
+    var bearer = new SecurityScheme("bearer", Kind.HTTP, null, null, "Bearer");
+    var basic = new SecurityScheme("basic", Kind.HTTP, null, null, "basic");
+    var header = new SecurityScheme("key", Kind.API_KEY, "header", "X-Key", null);
+    var model = secured(bearer, basic, header);
+    assertThat(TestExamples.credentialScheme(operation(List.of(List.of("bearer"))), model))
+        .isEqualTo(bearer);
+    assertThat(TestExamples.credentialScheme(operation(List.of(List.of("basic"))), model))
+        .isEqualTo(basic);
+    assertThat(TestExamples.credentialScheme(operation(List.of(List.of("key"))), model))
+        .isEqualTo(header);
+  }
+
+  @Test
+  void credentialSchemeIsNullForSchemesATestCannotSend() {
+    var model =
+        secured(
+            new SecurityScheme("query", Kind.API_KEY, "query", "api_key", null),
+            new SecurityScheme("cookie", Kind.API_KEY, "cookie", "sid", null),
+            new SecurityScheme("digest", Kind.HTTP, null, null, "digest"),
+            new SecurityScheme("oauth", Kind.OAUTH2, null, null, null),
+            new SecurityScheme("oidc", Kind.OPENID_CONNECT, null, null, null));
+    for (String name : List.of("query", "cookie", "digest", "oauth", "oidc")) {
+      assertThat(TestExamples.credentialScheme(operation(List.of(List.of(name))), model))
+          .as(name)
+          .isNull();
+    }
+  }
+
+  @Test
+  void credentialSchemeIsNullWithoutASingleAlternativeOfASingleScheme() {
+    var model =
+        secured(
+            new SecurityScheme("bearer", Kind.HTTP, null, null, "bearer"),
+            new SecurityScheme("basic", Kind.HTTP, null, null, "basic"));
+    assertThat(TestExamples.credentialScheme(operation(List.of()), model)).isNull();
+    assertThat(TestExamples.credentialScheme(operation(List.of(List.of())), model)).isNull();
+    assertThat(
+            TestExamples.credentialScheme(
+                operation(List.of(List.of("bearer"), List.of("basic"))), model))
+        .isNull();
+    assertThat(TestExamples.credentialScheme(operation(List.of(List.of("bearer", "basic"))), model))
+        .isNull();
+    assertThat(TestExamples.credentialScheme(operation(List.of(List.of("missing"))), model))
+        .isNull();
+  }
+
   /** A mapping in the order given, which {@code Map.of} does not keep. */
   private static Map<String, String> orderedMapping(String... pairs) {
     var mapping = new LinkedHashMap<String, String>();
@@ -166,6 +217,39 @@ class TestExamplesTest {
       mapping.put(pairs[i], pairs[i + 1]);
     }
     return mapping;
+  }
+
+  /** An operation whose effective security requirement is {@code requirements}. */
+  private static Operation operation(List<List<String>> requirements) {
+    return new Operation(
+        "listItems",
+        false,
+        "get",
+        "/items",
+        "items",
+        null,
+        null,
+        List.of(),
+        null,
+        Map.of(),
+        List.of(),
+        false,
+        requirements);
+  }
+
+  /** A model declaring {@code schemes}, keyed by their names. */
+  private static ApiModel secured(SecurityScheme... schemes) {
+    var byName = new LinkedHashMap<String, SecurityScheme>();
+    for (SecurityScheme scheme : schemes) {
+      byName.put(scheme.name(), scheme);
+    }
+    return new ApiModel(
+        new Info("Examples", "1.0.0", null, null),
+        List.of(),
+        byName,
+        List.of(),
+        List.of(),
+        Map.of());
   }
 
   private static List<String> keys(Map<?, ?> map) {

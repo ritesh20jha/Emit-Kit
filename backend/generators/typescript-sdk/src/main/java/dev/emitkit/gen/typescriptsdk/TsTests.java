@@ -256,16 +256,12 @@ public final class TsTests {
   }
 
   /**
-   * The credential a test passes to the client and the header that must then carry it. Only an
-   * operation with exactly one alternative of one scheme gets one: an HTTP bearer or basic scheme,
-   * or an apiKey scheme in a header. Anything else is called without credentials.
+   * The credential a test passes to the client and the header that must then carry it, or null when
+   * the operation is called without one. The scheme is chosen by {@link
+   * TestExamples#credentialScheme}.
    */
   private static @Nullable Credential credential(Operation op, ApiModel model) {
-    var requirements = op.securityRequirements();
-    if (requirements.size() != 1 || requirements.get(0).size() != 1) {
-      return null;
-    }
-    SecurityScheme scheme = model.securitySchemes().get(requirements.get(0).get(0));
+    SecurityScheme scheme = TestExamples.credentialScheme(op, model);
     if (scheme == null) {
       return null;
     }
@@ -276,13 +272,10 @@ public final class TsTests {
       return new Credential(
           "basic: { username: \"u\", password: \"p\" }", "authorization", "Basic dTpw");
     }
-    if (scheme.kind() == SecurityScheme.Kind.API_KEY
-        && "header".equals(scheme.in())
-        && scheme.paramName() != null) {
-      return new Credential(
-          "apiKey: \"test-key\"", scheme.paramName().toLowerCase(Locale.ROOT), "test-key");
-    }
-    return null;
+    String paramName = scheme.paramName();
+    return paramName == null
+        ? null
+        : new Credential("apiKey: \"test-key\"", paramName.toLowerCase(Locale.ROOT), "test-key");
   }
 
   /**
