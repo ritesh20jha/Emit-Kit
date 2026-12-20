@@ -6,12 +6,12 @@ import dev.emitkit.gen.core.JsonSchemaRenderer;
 import dev.emitkit.spec.model.ApiModel;
 import dev.emitkit.spec.model.Operation;
 import dev.emitkit.spec.model.Parameter;
-import dev.emitkit.spec.model.RefSchema;
 import dev.emitkit.spec.model.RequestBody;
 import dev.emitkit.spec.model.Response;
 import dev.emitkit.spec.model.Schema;
 import dev.emitkit.spec.model.SecurityScheme;
 import dev.emitkit.spec.model.Server;
+import dev.emitkit.spec.model.Tag;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,8 +20,9 @@ import java.util.Map;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Builds the OpenAPI 3.1 value tree for a model. Maps keep insertion order, so the JSON written
- * from the tree is byte-stable. Null values are left out rather than written as {@code null}.
+ * Builds the OpenAPI 3.1 value tree for a model. A reference to a named schema stays a {@code $ref}
+ * wherever it appears, nested or top-level. Maps keep insertion order, so the JSON written from the
+ * tree is byte-stable. Null values are left out rather than written as {@code null}.
  */
 final class OpenApiDocument {
 
@@ -32,7 +33,7 @@ final class OpenApiDocument {
   private OpenApiDocument(ApiModel model) {
     this.model = model;
     this.examples = new ExampleSynthesizer(model.schemas());
-    this.renderer = new JsonSchemaRenderer(model.schemas());
+    this.renderer = JsonSchemaRenderer.referencing(model.schemas(), "#/components/schemas/");
   }
 
   static Map<String, Object> of(ApiModel model, GeneratorContext ctx) {
@@ -45,8 +46,17 @@ final class OpenApiDocument {
     var info = new LinkedHashMap<String, Object>();
     info.put("title", model.info().title());
     info.put("version", version);
+    put(info, "description", model.info().description());
+    if (model.info().contactEmail() != null) {
+      var contact = new LinkedHashMap<String, Object>();
+      contact.put("email", model.info().contactEmail());
+      info.put("contact", contact);
+    }
     doc.put("info", info);
     doc.put("servers", servers());
+    if (!model.tags().isEmpty()) {
+      doc.put("tags", tags());
+    }
     doc.put("paths", paths());
     doc.put("components", components());
     return doc;
@@ -58,6 +68,18 @@ final class OpenApiDocument {
       var entry = new LinkedHashMap<String, Object>();
       entry.put("url", server.url());
       put(entry, "description", server.description());
+      out.add(entry);
+    }
+    return out;
+  }
+
+  /** One entry per model tag, in model order. */
+  private List<Object> tags() {
+    var out = new ArrayList<Object>();
+    for (Tag tag : model.tags()) {
+      var entry = new LinkedHashMap<String, Object>();
+      entry.put("name", tag.name());
+      put(entry, "description", tag.description());
       out.add(entry);
     }
     return out;
@@ -103,7 +125,7 @@ final class OpenApiDocument {
       param.put("in", p.in().name().toLowerCase(Locale.ROOT));
       param.put("required", p.required());
       put(param, "description", p.description());
-      param.put("schema", schema(p.schema()));
+      param.put("schema", renderer.render(p.schema(), null));
       put(param, "example", p.example() != null ? p.example() : examples.synthesize(p.schema()));
       out.add(param);
     }
@@ -112,7 +134,7 @@ final class OpenApiDocument {
 
   private Map<String, Object> requestBody(Operation op, RequestBody body) {
     var media = new LinkedHashMap<String, Object>();
-    media.put("schema", schema(body.schema()));
+    media.put("schema", renderer.render(body.schema(), null));
     put(media, "example", examples.requestExample(op).orElse(null));
     var content = new LinkedHashMap<String, Object>();
     content.put(body.contentType(), media);
@@ -134,7 +156,7 @@ final class OpenApiDocument {
     @Nullable Schema schema = response.schema();
     if (schema != null) {
       var media = new LinkedHashMap<String, Object>();
-      media.put("schema", schema(schema));
+      media.put("schema", renderer.render(schema, null));
       put(media, "example", examples.responseExample(op, status).orElse(null));
       var content = new LinkedHashMap<String, Object>();
       content.put("application/json", media);
@@ -158,7 +180,7 @@ final class OpenApiDocument {
 
   private Map<String, Object> components() {
     var schemas = new LinkedHashMap<String, Object>();
-    model.schemas().forEach((name, schema) -> schemas.put(name, schema(schema)));
+    model.schemas().forEach((name, schema) -> schemas.put(name, renderer.render(schema, null)));
     var securitySchemes = new LinkedHashMap<String, Object>();
     model
         .securitySchemes()
@@ -167,23 +189,6 @@ final class OpenApiDocument {
     out.put("schemas", schemas);
     out.put("securitySchemes", securitySchemes);
     return out;
-  }
-
-  /** A top-level reference stays a {@code $ref}; any other schema is rendered inline. */
-  private Map<String, Object> schema(Schema schema) {
-    if (schema instanceof RefSchema ref) {
-      var out = new LinkedHashMap<String, Object>();
-      out.put("$ref", "#/components/schemas/" + pointerToken(ref.name()));
-      return out;
-    }
-    return renderer.render(schema, null);
-  }
-
-  /**
-   * A schema name as a JSON Pointer token: {@code ~} becomes {@code ~0}, then {@code /} {@code ~1}.
-   */
-  private static String pointerToken(String name) {
-    return name.replace("~", "~0").replace("/", "~1");
   }
 
   /**

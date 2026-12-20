@@ -9,6 +9,17 @@
       "url": "/"
     }
   ],
+  "tags": [
+    {
+      "name": "pets"
+    },
+    {
+      "name": "store"
+    },
+    {
+      "name": "admin"
+    }
+  ],
   "paths": {
     "/pets/{id}/inventory": {
       "get": {

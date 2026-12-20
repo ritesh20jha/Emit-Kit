@@ -23,6 +23,8 @@ import dev.emitkit.spec.model.RefSchema;
 import dev.emitkit.spec.model.RequestBody;
 import dev.emitkit.spec.model.Response;
 import dev.emitkit.spec.model.Schema;
+import dev.emitkit.spec.model.Server;
+import dev.emitkit.spec.model.Tag;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -79,7 +81,7 @@ class DocsSiteGeneratorTest {
   }
 
   @Test
-  void openApiDocument_operationsCarryTagsAndSummaries() {
+  void openApiDocument_operationsCarryOperationIdAndTags() {
     ApiModel model = FixtureSpecs.load("multi-tag");
     JsonNode paths = openApi(model).get("paths");
     for (Operation op : model.operations()) {
@@ -102,6 +104,91 @@ class DocsSiteGeneratorTest {
             .get("application/json")
             .get("schema");
     assertThat(schema).isEqualTo(JSON.readTree("{\"$ref\": \"#/components/schemas/Pet\"}"));
+  }
+
+  @Test
+  void openApiDocument_nestedRefsStayReferences() {
+    JsonNode schema =
+        openApi(FixtureSpecs.load("petstore"))
+            .get("paths")
+            .get("/pets")
+            .get("get")
+            .get("responses")
+            .get("200")
+            .get("content")
+            .get("application/json")
+            .get("schema");
+    assertThat(schema)
+        .isEqualTo(
+            JSON.readTree(
+                "{\"type\": \"array\", \"items\": {\"$ref\": \"#/components/schemas/Pet\"}}"));
+  }
+
+  @Test
+  void openApiDocument_keepsInfoDescriptionContactAndTags() {
+    ApiModel base = FixtureSpecs.load("petstore");
+    ApiModel model =
+        new ApiModel(
+            new Info("Petstore", "1.0.0", "The pet API.", "pets@example.com"),
+            base.servers(),
+            base.securitySchemes(),
+            List.of(new Tag("pets", "Pet operations"), new Tag("store", null)),
+            base.operations(),
+            base.schemas());
+
+    JsonNode doc = openApi(model);
+    assertThat(doc.propertyNames())
+        .containsExactly("openapi", "info", "servers", "tags", "paths", "components");
+    assertThat(doc.get("info"))
+        .isEqualTo(
+            JSON.readTree(
+                "{\"title\": \"Petstore\", \"version\": \"1.2.3\", "
+                    + "\"description\": \"The pet API.\", "
+                    + "\"contact\": {\"email\": \"pets@example.com\"}}"));
+    assertThat(doc.get("tags"))
+        .isEqualTo(
+            JSON.readTree(
+                "[{\"name\": \"pets\", \"description\": \"Pet operations\"}, {\"name\": \"store\"}]"));
+  }
+
+  @Test
+  void openApiDocument_optionalFieldsAppearOnlyWhenSet() {
+    ApiModel base = FixtureSpecs.load("petstore");
+    ApiModel model =
+        new ApiModel(
+            base.info(),
+            List.of(new Server("/", "Production"), new Server("/staging", null)),
+            base.securitySchemes(),
+            base.tags(),
+            base.operations(),
+            base.schemas());
+    model = withOperation(model, "listPets", DocsSiteGeneratorTest::deprecated);
+    model =
+        withOperation(
+            model,
+            "getPetById",
+            op ->
+                copy(
+                    op,
+                    op.parameters(),
+                    Map.of("200", new Response("200", null, null)),
+                    op.securityRequirements()));
+
+    JsonNode doc = openApi(model);
+    assertThat(doc.get("servers").get(0).get("description").asString()).isEqualTo("Production");
+    assertThat(doc.get("servers").get(1).has("description")).isFalse();
+    assertThat(doc.get("paths").get("/pets").get("get").get("deprecated").asBoolean()).isTrue();
+    assertThat(doc.get("paths").get("/pets").get("post").has("deprecated")).isFalse();
+    assertThat(doc.get("paths").get("/pets/{petId}").get("get").has("deprecated")).isFalse();
+    assertThat(
+            doc.get("paths")
+                .get("/pets/{petId}")
+                .get("get")
+                .get("responses")
+                .get("200")
+                .get("description")
+                .asString())
+        .isEmpty();
   }
 
   @Test
@@ -395,6 +482,19 @@ class DocsSiteGeneratorTest {
   }
 
   @Test
+  void pagesWorkflow_uploadPathIsYamlQuoted() {
+    // A backslash cannot reach here: GeneratedFile rejects a backslash in every path.
+    assertThat(workflow("a\"b/")).contains("path: \"a\\\"b/docs-site\"\n");
+  }
+
+  @Test
+  void pagesWorkflow_explainsTheOneTimeSetup() {
+    assertThat(workflow(".emitkit/"))
+        .contains("Source: GitHub Actions")
+        .contains("add a tag rule for sdk/v*");
+  }
+
+  @Test
   void pagesWorkflow_keepsGithubExpressionsLiteral() {
     assertThat(workflow(".emitkit/")).contains("${{ steps.deployment.outputs.page_url }}");
   }
@@ -508,6 +608,23 @@ class DocsSiteGeneratorTest {
         model.tags(),
         operations,
         model.schemas());
+  }
+
+  private static Operation deprecated(Operation op) {
+    return new Operation(
+        op.operationId(),
+        op.operationIdSynthesized(),
+        op.method(),
+        op.path(),
+        op.tag(),
+        op.summary(),
+        op.description(),
+        op.parameters(),
+        op.requestBody(),
+        op.responses(),
+        op.security(),
+        true,
+        op.securityRequirements());
   }
 
   private static Operation withResponse(Operation op, String status, Response response) {

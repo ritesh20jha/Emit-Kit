@@ -8,10 +8,13 @@ Pages workflow. Templates here do not escape HTML, so the generator escapes each
 before it reaches the template. The one exception is `bodyHtml`, which is HTML already.
 
 The workflow file goes under `.github/workflows/` at the repository root, not under the output
-directory. Its `uploadPath` is the site folder relative to the repository root. The workflow template
-switches to `<% %>` delimiters on its first line, so the `${{ ... }}` expressions in it stay GitHub
-Actions syntax and are written out as they are. Its `uploadPath` variable is already a YAML string,
-quoted by the generator.
+directory. Its `uploadPath` is the site folder relative to the repository root. The workflow
+template switches to `<% %>` delimiters on its first line, so the `${{ ... }}` expressions in it
+stay GitHub Actions syntax and are written out as they are. Its `uploadPath` variable is already a
+YAML string, quoted by the generator. Before its first deploy the repository needs two one-time
+settings: Settings > Pages with Source set to GitHub Actions, and a tag rule for `sdk/v*` under
+Settings > Environments > github-pages > Deployment branches and tags, since by default only the
+default branch may deploy.
 
 ## Templates
 
