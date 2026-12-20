@@ -1,0 +1,246 @@
+package dev.emitkit.gen.javasdk;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import dev.emitkit.gen.core.GeneratedFile;
+import dev.emitkit.gen.core.GeneratorContext;
+import dev.emitkit.gen.core.GeneratorOptions;
+import dev.emitkit.gen.core.PackageNames;
+import dev.emitkit.gen.core.fixtures.FixtureSpecs;
+import dev.emitkit.gen.core.golden.GoldenFiles;
+import dev.emitkit.spec.model.ApiModel;
+import dev.emitkit.spec.parse.SpecParser;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
+import java.util.regex.Pattern;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class JavaSdkTestsTest {
+
+  private static final String TEST_ROOT = ".emitkit/sdk/java/src/test/java/com/acme/petssdk/";
+  private static final String MAIN_ROOT = ".emitkit/sdk/java/src/main/java/com/acme/petssdk/";
+  private static final Pattern TEST_METHOD =
+      Pattern.compile("^[a-z][A-Za-z0-9]*_sendsMethodPathQueryHeadersBody$");
+
+  private final JavaSdkGenerator generator = new JavaSdkGenerator();
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "petstore",
+        "auth-schemes",
+        "polymorphism",
+        "enums",
+        "pagination",
+        "no-operation-ids",
+        "reserved-words",
+        "deep-nesting",
+        "multi-tag",
+        "bookshelf"
+      })
+  void testsMatchGolden(String fixture) {
+    GoldenFiles.assertMatches(
+        Path.of("src/test/resources/golden/with-tests/" + fixture), testFiles(fixture));
+  }
+
+  @Test
+  void everyOperationHasOneTestMethod() {
+    long tests =
+        testFiles("petstore").stream()
+            .map(GeneratedFile::content)
+            .mapToLong(content -> Pattern.compile("@Test").matcher(content).results().count())
+            .sum();
+    assertThat(tests).isEqualTo(FixtureSpecs.load("petstore").operations().size());
+  }
+
+  @Test
+  void testMethodNamesStateTheCheck() {
+    List<String> names =
+        testFiles("petstore").stream()
+            .filter(f -> f.path().endsWith("ApiTest.java"))
+            .flatMap(f ->
+                Pattern.compile("void (\\w+)\\(\\) throws Exception")
+                    .matcher(f.content())
+                    .results()
+                    .map(m -> m.group(1)))
+            .toList();
+    assertThat(names).hasSize(3);
+    assertThat(names).allMatch(name -> TEST_METHOD.matcher(name).matches());
+  }
+
+  @Test
+  void callsUseTheResourceMethodNamesAndArgumentTypes() {
+    String pets = content(testFiles("petstore"), TEST_ROOT + "PetsApiTest.java");
+    assertThat(pets)
+        .contains(
+            """
+            client.pets().listPets(ex("{\\"limit\\":1}", new TypeReference<PetsApi.ListPetsOptions>() {}));\
+            """,
+            """
+            client.pets().createPet(ex("{\\"id\\":1,\\"name\\":\\"x\\"}", new TypeReference<Pet>() {}));\
+            """,
+            "client.pets().getPetById(ex(\"1\", new TypeReference<Long>() {}));");
+  }
+
+  @Test
+  void multiTagAndPaginationCallsNameMethodsThatTheResourceDeclares() {
+    for (String fixture : List.of("multi-tag", "pagination")) {
+      List<GeneratedFile> files = generate(fixture, true);
+      Pattern call = Pattern.compile("client\\.(\\w+)\\(\\)\\.(\\w+)\\(");
+      for (GeneratedFile test :
+          files.stream().filter(f -> f.path().contains("/src/test/")).toList()) {
+        if (!test.path().endsWith("ApiTest.java")) {
+          continue;
+        }
+        String resource = test.path().substring(test.path().lastIndexOf('/') + 1);
+        resource = resource.replace("Test.java", ".java");
+        String source = content(files, MAIN_ROOT + "resources/" + resource);
+        var calls = call.matcher(test.content()).results().toList();
+        assertThat(calls).as(fixture + " " + resource).isNotEmpty();
+        for (var m : calls) {
+          assertThat(Pattern.compile("public .* " + m.group(2) + "\\(").matcher(source).find())
+              .as(fixture + " " + resource + " declares " + m.group(2))
+              .isTrue();
+        }
+      }
+    }
+    String pagination = content(generate("pagination", true), TEST_ROOT + "DefaultApiTest.java");
+    assertThat(pagination).contains("new TypeReference<DefaultApi.ListItemsOptions>() {}");
+  }
+
+  @Test
+  void testsOffEmitsNoTestSourcesAndMatchesV1Golden() {
+    List<GeneratedFile> files = generate("petstore", false);
+    assertThat(files.stream().map(GeneratedFile::path)).noneMatch(p -> p.contains("/src/test/"));
+    GoldenFiles.assertMatches("petstore", files);
+  }
+
+  @Test
+  void fakeHttpClientImplementsEveryAbstractMethod() {
+    String fake = content(testFiles("petstore"), TEST_ROOT + "FakeHttpClient.java");
+    assertThat(fake).contains("sendAsync", "cookieHandler", "sslContext", "executor", "bodyOf(");
+  }
+
+  @Test
+  void testFilesAreRecognisedByTestPaths() {
+    // Stands in for TestPaths.isTestFile, which GEN-26 owns: every emitted test file lives under
+    // the SDK's src/test/ tree.
+    List<String> relative =
+        generate("petstore", true).stream()
+            .map(GeneratedFile::path)
+            .filter(p -> p.contains("/src/test/"))
+            .map(p -> p.substring(".emitkit/".length()))
+            .toList();
+    assertThat(relative).isNotEmpty();
+    assertThat(relative).allMatch(p -> p.startsWith("sdk/java/src/test/"));
+  }
+
+  @Test
+  void callPlanRecordsArgumentsInMethodOrderWithTheirKinds() {
+    ApiModel model = FixtureSpecs.load("bookshelf");
+    JavaTypeRenderer types = new JavaTypeRenderer(model, "com.acme.petssdk");
+    JavaClientView view = JavaClientView.of(model, ctx(true));
+
+    JavaResourceRenderer.Group books = group(model, "BooksApi");
+    var createBook =
+        call(JavaResourceRenderer.calls(books, types, view, model.securitySchemes()), "createBook");
+    assertThat(createBook.args())
+        .extracting(a -> a.javaType() + " " + a.kind() + " " + a.name())
+        .containsExactly("String PARAM idempotencyKey", "BookInput BODY body");
+    assertThat(createBook.args().get(0).param().name()).isEqualTo("Idempotency-Key");
+
+    JavaResourceRenderer.Group authors = group(model, "AuthorsApi");
+    var listAuthors =
+        call(
+            JavaResourceRenderer.calls(authors, types, view, model.securitySchemes()),
+            "listAuthors");
+    var options = listAuthors.args().get(0);
+    assertThat(options.kind()).isEqualTo(JavaResourceRenderer.Arg.Kind.OPTIONS);
+    assertThat(options.javaType()).isEqualTo("AuthorsApi.ListAuthorsOptions");
+    assertThat(options.components())
+        .extracting(a -> a.javaType() + " " + a.name())
+        .containsExactly("AuthorsApi.ListAuthorsSort sort");
+
+    JavaResourceRenderer.Group loans = group(model, "LoansApi");
+    var createLoan =
+        call(JavaResourceRenderer.calls(loans, types, view, model.securitySchemes()), "createLoan");
+    assertThat(createLoan.args())
+        .extracting(a -> a.javaType() + " " + a.kind() + " " + a.name())
+        .containsExactly("LoanRequest BODY body", "LoansApi.CreateLoanOptions OPTIONS options");
+    assertThat(createLoan.args().get(1).components())
+        .extracting(a -> a.javaType() + " " + a.name())
+        .containsExactly("String session");
+  }
+
+  @Test
+  void aRequiredReferenceBackToItsOwnTypeLeavesThatPropertyOut() {
+    // The SDK omits null fields, so the cyclic "parent" must not appear in the example body.
+    var spec =
+        """
+        openapi: 3.0.3
+        info: {title: Cycle, version: 1.0.0}
+        paths:
+          /nodes:
+            post:
+              operationId: createNode
+              requestBody:
+                required: true
+                content:
+                  application/json:
+                    schema: {$ref: '#/components/schemas/Node'}
+              responses: {'201': {description: created}}
+        components:
+          schemas:
+            Node:
+              type: object
+              required: [id, parent]
+              properties:
+                id: {type: integer}
+                parent: {$ref: '#/components/schemas/Node'}
+        """;
+    var result = new SpecParser().parse(spec);
+    assertThat(result.errors()).isEmpty();
+    String test =
+        content(generator.generate(result.model(), ctx(true)), TEST_ROOT + "DefaultApiTest.java");
+    assertThat(test)
+        .contains("ex(\"{\\\"id\\\":1}\", new TypeReference<Node>() {})")
+        .doesNotContain("parent");
+  }
+
+  private static JavaResourceRenderer.Group group(ApiModel model, String className) {
+    return JavaResourceRenderer.groups(model).stream()
+        .filter(g -> g.className().equals(className))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private static JavaResourceRenderer.Call call(
+      List<JavaResourceRenderer.Call> calls, String method) {
+    return calls.stream().filter(c -> c.method().equals(method)).findFirst().orElseThrow();
+  }
+
+  private List<GeneratedFile> testFiles(String fixture) {
+    return generate(fixture, true).stream().filter(f -> f.path().contains("/src/test/")).toList();
+  }
+
+  private List<GeneratedFile> generate(String fixture, boolean generateTests) {
+    return generator.generate(FixtureSpecs.load(fixture), ctx(generateTests));
+  }
+
+  private static String content(List<GeneratedFile> files, String path) {
+    return files.stream().filter(f -> f.path().equals(path)).findFirst().orElseThrow().content();
+  }
+
+  private static GeneratorContext ctx(boolean generateTests) {
+    return new GeneratorContext(
+            ".emitkit/",
+            "1.2.3",
+            new PackageNames(null, "petstore-sdk", "petstore", "com.acme", "pets-sdk"),
+            List.of("java"),
+            Optional.empty())
+        .withOptions(new GeneratorOptions(null, generateTests));
+  }
+}

@@ -131,7 +131,7 @@ record JavaClientView(
   }
 
   /** HTTP bearer, OAuth2 and OpenID Connect schemes all carry an access token as a bearer. */
-  private static boolean isBearerScheme(SecurityScheme scheme) {
+  static boolean isBearerScheme(SecurityScheme scheme) {
     return switch (scheme.kind()) {
       case HTTP -> "bearer".equalsIgnoreCase(scheme.scheme());
       case OAUTH2, OPENID_CONNECT -> true;

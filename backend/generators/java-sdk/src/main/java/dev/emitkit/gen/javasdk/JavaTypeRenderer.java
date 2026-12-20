@@ -51,7 +51,7 @@ final class JavaTypeRenderer {
   record TypeFile(String name, Set<String> imports, String body) {}
 
   /** Properties of an object schema, with allOf parts merged in. */
-  private record Props(Map<String, Schema> properties, Set<String> required) {}
+  record Props(Map<String, Schema> properties, Set<String> required) {}
 
   /** Nested types of one owner, at its indentation. Imports are shared by the whole file. */
   static final class Scope {
@@ -205,7 +205,7 @@ final class JavaTypeRenderer {
   }
 
   /** The properties of an object or allOf schema, with the parts of an allOf merged in. */
-  private Props propsOf(Schema schema) {
+  Props propsOf(Schema schema) {
     Map<String, Schema> properties = new LinkedHashMap<>();
     Set<String> required = new LinkedHashSet<>();
     collect(schema, properties, required);
@@ -373,7 +373,7 @@ final class JavaTypeRenderer {
    * to it, in document order. Without a mapping, the single value its discriminator property
    * allows, else its schema name.
    */
-  private List<String> subtypeNames(OneOfSchema union, String raw) {
+  List<String> subtypeNames(OneOfSchema union, String raw) {
     List<String> mapped =
         union.mapping().entrySet().stream()
             .filter(entry -> entry.getValue().equals(raw))

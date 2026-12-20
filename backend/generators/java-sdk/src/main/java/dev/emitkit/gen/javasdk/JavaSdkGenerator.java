@@ -72,6 +72,9 @@ public final class JavaSdkGenerator implements Generator {
     for (JavaTypeRenderer.TypeFile file : JavaResourceRenderer.files(model, types, view)) {
       files.add(typeFile(src + "resources/" + file.name() + ".java", file, resources));
     }
+    if (ctx.options().generateTests()) {
+      files.addAll(JavaTests.files(model, view, TEMPLATES, root));
+    }
     return List.copyOf(files);
   }
 
