@@ -11,10 +11,13 @@ import dev.emitkit.spec.model.PrimitiveSchema;
 import dev.emitkit.spec.model.RefSchema;
 import dev.emitkit.spec.model.Schema;
 import dev.emitkit.spec.model.SecurityScheme;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
@@ -49,6 +52,24 @@ import org.jspecify.annotations.Nullable;
  */
 public final class TestExamples {
 
+  /** The bearer token a test passes to a client, and expects in the Authorization header. */
+  public static final String TEST_TOKEN = "test-token";
+
+  /** The API key a test passes to a client, and expects in the key's header. */
+  public static final String TEST_API_KEY = "test-key";
+
+  /** The user name of the basic credentials a test passes to a client. */
+  public static final String TEST_USERNAME = "u";
+
+  /** The password of the basic credentials a test passes to a client. */
+  public static final String TEST_PASSWORD = "p";
+
+  /**
+   * A header a generated test checks a credential in: the lower-case header name and the value the
+   * request must carry.
+   */
+  public record CredentialHeader(String name, String value) {}
+
   private TestExamples() {}
 
   /** The example value of {@code schema}, resolving refs against {@code model}. */
@@ -64,6 +85,40 @@ public final class TestExamples {
     StringBuilder out = new StringBuilder();
     write(value, out);
     return out.toString();
+  }
+
+  /**
+   * The header and value a generated test expects a credential to arrive in, for a scheme that
+   * {@link #credentialScheme} returns. A bearer token and basic credentials travel in the
+   * Authorization header, and an API key in the header it names.
+   *
+   * @throws IllegalArgumentException when {@code scheme} is not one a test passes a credential for
+   */
+  public static CredentialHeader credentialHeader(SecurityScheme scheme) {
+    if (scheme.kind() == SecurityScheme.Kind.HTTP && "bearer".equalsIgnoreCase(scheme.scheme())) {
+      return new CredentialHeader("authorization", "Bearer " + TEST_TOKEN);
+    }
+    if (scheme.kind() == SecurityScheme.Kind.HTTP && "basic".equalsIgnoreCase(scheme.scheme())) {
+      String credentials = TEST_USERNAME + ":" + TEST_PASSWORD;
+      String encoded =
+          Base64.getEncoder().encodeToString(credentials.getBytes(StandardCharsets.UTF_8));
+      return new CredentialHeader("authorization", "Basic " + encoded);
+    }
+    String paramName = scheme.paramName();
+    if (scheme.kind() == SecurityScheme.Kind.API_KEY
+        && "header".equals(scheme.in())
+        && paramName != null) {
+      return new CredentialHeader(paramName.toLowerCase(Locale.ROOT), TEST_API_KEY);
+    }
+    throw new IllegalArgumentException("no test credential for scheme " + scheme.name());
+  }
+
+  /**
+   * The status code of a response, as a generated test answers with it: a three-digit status is
+   * itself, and a range such as {@code 2XX} is 200.
+   */
+  public static int statusOf(String status) {
+    return status.matches("\\d{3}") ? Integer.parseInt(status) : 200;
   }
 
   /**

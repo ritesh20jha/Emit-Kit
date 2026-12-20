@@ -147,15 +147,21 @@ public final class PyTests {
 
   /** The client option that passes {@code scheme}'s credential, and the header that carries it. */
   private static Credential credential(SecurityScheme scheme) {
+    TestExamples.CredentialHeader expected = TestExamples.credentialHeader(scheme);
+    String option;
     if (scheme.kind() == SecurityScheme.Kind.HTTP && "bearer".equalsIgnoreCase(scheme.scheme())) {
-      return new Credential("bearer_token=\"test-token\"", "authorization", "Bearer test-token");
+      option = "bearer_token=" + PyClientView.quote(TestExamples.TEST_TOKEN);
+    } else if (scheme.kind() == SecurityScheme.Kind.HTTP) {
+      option =
+          "basic=("
+              + PyClientView.quote(TestExamples.TEST_USERNAME)
+              + ", "
+              + PyClientView.quote(TestExamples.TEST_PASSWORD)
+              + ")";
+    } else {
+      option = "api_key=" + PyClientView.quote(TestExamples.TEST_API_KEY);
     }
-    if (scheme.kind() == SecurityScheme.Kind.HTTP) {
-      return new Credential("basic=(\"u\", \"p\")", "authorization", "Basic dTpw");
-    }
-    String paramName = scheme.paramName();
-    String header = paramName == null ? "" : paramName.toLowerCase(Locale.ROOT);
-    return new Credential("api_key=\"test-key\"", header, "test-key");
+    return new Credential(option, expected.name(), expected.value());
   }
 
   /**
@@ -177,7 +183,7 @@ public final class PyTests {
       }
     }
     Response chosen = withSchema != null ? withSchema : first;
-    int status = chosen == null ? 200 : statusOf(chosen.status());
+    int status = chosen == null ? 200 : TestExamples.statusOf(chosen.status());
     Schema schema = withSchema == null ? null : withSchema.schema();
     if (schema == null || status == 204) {
       return "httpx.Response(" + status + ")";
@@ -188,11 +194,6 @@ public final class PyTests {
         + ", headers={\"content-type\": \"application/json\"}, text="
         + PyClientView.quote(text)
         + ")";
-  }
-
-  /** The status code of a response, with a 2XX range answered as 200. */
-  private static int statusOf(String status) {
-    return status.matches("\\d{3}") ? Integer.parseInt(status) : 200;
   }
 
   /** The keyword arguments of the call, in signature order. */
@@ -445,7 +446,7 @@ public final class PyTests {
   }
 
   /** The text a cookie value takes in the client: _cookie_text, each item URL-encoded. */
-  private static String cookieText(Object value) {
+  static String cookieText(Object value) {
     if (value instanceof List<?> items) {
       return items.stream().map(item -> pyQuote(headerText(item))).collect(joining(","));
     }
@@ -453,7 +454,7 @@ public final class PyTests {
   }
 
   /** Python's {@code urllib.parse.quote(text, safe="")}. */
-  private static String pyQuote(String text) {
+  static String pyQuote(String text) {
     StringBuilder out = new StringBuilder();
     for (byte b : text.getBytes(StandardCharsets.UTF_8)) {
       int c = b & 0xFF;

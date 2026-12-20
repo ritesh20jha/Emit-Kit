@@ -1,6 +1,7 @@
 package dev.emitkit.gen.core;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.emitkit.spec.model.AllOfSchema;
 import dev.emitkit.spec.model.ApiModel;
@@ -208,6 +209,38 @@ class TestExamplesTest {
         .isNull();
     assertThat(TestExamples.credentialScheme(operation(List.of(List.of("missing"))), model))
         .isNull();
+  }
+
+  @Test
+  void statusOfIsThreeDigitStatusesAndATwoXXRangeIs200() {
+    assertThat(TestExamples.statusOf("201")).isEqualTo(201);
+    assertThat(TestExamples.statusOf("204")).isEqualTo(204);
+    assertThat(TestExamples.statusOf("2XX")).isEqualTo(200);
+    assertThat(TestExamples.statusOf("default")).isEqualTo(200);
+  }
+
+  @Test
+  void credentialHeaderIsTheHeaderAndValueAGeneratedTestExpects() {
+    assertThat(
+            TestExamples.credentialHeader(
+                new SecurityScheme("bearer", Kind.HTTP, null, null, "Bearer")))
+        .isEqualTo(new TestExamples.CredentialHeader("authorization", "Bearer test-token"));
+    assertThat(
+            TestExamples.credentialHeader(
+                new SecurityScheme("basic", Kind.HTTP, null, null, "basic")))
+        .isEqualTo(new TestExamples.CredentialHeader("authorization", "Basic dTpw"));
+    assertThat(
+            TestExamples.credentialHeader(
+                new SecurityScheme("key", Kind.API_KEY, "header", "X-Api-Key", null)))
+        .isEqualTo(new TestExamples.CredentialHeader("x-api-key", "test-key"));
+  }
+
+  @Test
+  void credentialHeaderRefusesASchemeNoTestPassesACredentialFor() {
+    assertThatThrownBy(() ->
+            TestExamples.credentialHeader(
+                new SecurityScheme("oauth", Kind.OAUTH2, null, null, null)))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 
   /** A mapping in the order given, which {@code Map.of} does not keep. */

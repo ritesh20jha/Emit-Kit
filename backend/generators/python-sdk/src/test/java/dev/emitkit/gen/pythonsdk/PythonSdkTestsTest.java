@@ -11,6 +11,11 @@ import dev.emitkit.gen.core.TestPaths;
 import dev.emitkit.gen.core.fixtures.FixtureSpecs;
 import dev.emitkit.gen.core.golden.GoldenFiles;
 import dev.emitkit.spec.model.ApiModel;
+import dev.emitkit.spec.parse.SpecParser;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
@@ -25,11 +30,33 @@ class PythonSdkTestsTest {
   private final PythonSdkGenerator generator = new PythonSdkGenerator();
 
   @ParameterizedTest
-  @ValueSource(strings = {"petstore", "auth-schemes", "pagination", "multi-tag"})
+  @ValueSource(
+      strings = {
+        "petstore",
+        "auth-schemes",
+        "pagination",
+        "multi-tag",
+        "apikeys",
+        "bookshelf",
+        "params"
+      })
   void testsMatchGolden(String fixture) {
     GoldenFiles.assertMatches(
-        Path.of("src/test/resources/golden/with-tests/" + fixture),
-        testFiles(FixtureSpecs.load(fixture)));
+        Path.of("src/test/resources/golden/with-tests/" + fixture), testFiles(fixture(fixture)));
+  }
+
+  @Test
+  void percentEncodingFollowsUrllibQuoteWithNoSafeCharacters() {
+    assertThat(PyTests.pyQuote("2024-01-01T00:00:00Z")).isEqualTo("2024-01-01T00%3A00%3A00Z");
+    assertThat(PyTests.pyQuote("a b/c~d_e.f-g")).isEqualTo("a%20b%2Fc~d_e.f-g");
+    assertThat(PyTests.pyQuote("é")).isEqualTo("%C3%A9");
+  }
+
+  @Test
+  void cookieValuesAreEncodedAndListsCommaJoined() {
+    assertThat(PyTests.cookieText("a b/c")).isEqualTo("a%20b%2Fc");
+    assertThat(PyTests.cookieText(List.of("x", "y z"))).isEqualTo("x,y%20z");
+    assertThat(PyTests.cookieText(true)).isEqualTo("true");
   }
 
   @Test
@@ -92,6 +119,21 @@ class PythonSdkTestsTest {
     for (GeneratedFile file : tests) {
       String relative = file.path().substring(".emitkit/".length());
       assertThat(TestPaths.isTestFile(relative)).as(relative).isTrue();
+    }
+  }
+
+  /** The named golden fixture: apikeys is a python-sdk spec of its own, the others are shared. */
+  private static ApiModel fixture(String name) {
+    return name.equals("apikeys") ? localSpec(name) : FixtureSpecs.load(name);
+  }
+
+  private static ApiModel localSpec(String name) {
+    try (InputStream in =
+        PythonSdkTestsTest.class.getResourceAsStream("/specs/" + name + ".yaml")) {
+      String raw = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+      return new SpecParser().parse(raw).model();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
     }
   }
 

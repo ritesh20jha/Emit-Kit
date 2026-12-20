@@ -1,0 +1,56 @@
+openapi: 3.1.0
+info:
+  title: Params API
+  version: 1.0.0
+  description: >-
+    Parameters whose values are not scalars: a list query, an object query with an
+    optional property, and an object path parameter. Used by generated-test goldens.
+paths:
+  /search:
+    get:
+      operationId: search
+      tags: [search]
+      parameters:
+        - name: tags
+          in: query
+          required: true
+          schema:
+            type: array
+            items:
+              type: string
+        - name: filter
+          in: query
+          schema:
+            type: object
+            required: [kind]
+            properties:
+              kind:
+                type: string
+              size:
+                type: integer
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+  /filters/{filter}:
+    get:
+      operationId: getFilter
+      tags: [search]
+      parameters:
+        - name: filter
+          in: path
+          required: true
+          schema:
+            type: object
+            required: [kind]
+            properties:
+              kind:
+                type: string
+      responses:
+        '200':
+          description: ok

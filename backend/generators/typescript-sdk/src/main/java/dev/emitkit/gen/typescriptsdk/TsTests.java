@@ -145,7 +145,7 @@ public final class TsTests {
     if (success == null) {
       return "new Response(null, { status: 200 })";
     }
-    int status = statusOf(success.status());
+    int status = TestExamples.statusOf(success.status());
     Schema schema = success.schema();
     if (schema == null || status == 204) {
       return "new Response(null, { status: " + status + " })";
@@ -156,11 +156,6 @@ public final class TsTests {
         + "), { status: "
         + status
         + ", headers: { \"content-type\": \"application/json\" } })";
-  }
-
-  /** The status code of a response, with a 2XX range answered as 200. */
-  private static int statusOf(String status) {
-    return status.matches("\\d{3}") ? Integer.parseInt(status) : 200;
   }
 
   /** The checks on the request's body and content type. */
@@ -265,17 +260,23 @@ public final class TsTests {
     if (scheme == null) {
       return null;
     }
+    TestExamples.CredentialHeader expected = TestExamples.credentialHeader(scheme);
+    return new Credential(option(scheme), expected.name(), expected.value());
+  }
+
+  /** The client option that passes the credential of {@code scheme}, in TypeScript. */
+  private static String option(SecurityScheme scheme) {
     if (scheme.kind() == SecurityScheme.Kind.HTTP && "bearer".equalsIgnoreCase(scheme.scheme())) {
-      return new Credential("bearerToken: \"test-token\"", "authorization", "Bearer test-token");
+      return "bearerToken: " + TsClientView.quote(TestExamples.TEST_TOKEN);
     }
-    if (scheme.kind() == SecurityScheme.Kind.HTTP && "basic".equalsIgnoreCase(scheme.scheme())) {
-      return new Credential(
-          "basic: { username: \"u\", password: \"p\" }", "authorization", "Basic dTpw");
+    if (scheme.kind() == SecurityScheme.Kind.HTTP) {
+      return "basic: { username: "
+          + TsClientView.quote(TestExamples.TEST_USERNAME)
+          + ", password: "
+          + TsClientView.quote(TestExamples.TEST_PASSWORD)
+          + " }";
     }
-    String paramName = scheme.paramName();
-    return paramName == null
-        ? null
-        : new Credential("apiKey: \"test-key\"", paramName.toLowerCase(Locale.ROOT), "test-key");
+    return "apiKey: " + TsClientView.quote(TestExamples.TEST_API_KEY);
   }
 
   /**

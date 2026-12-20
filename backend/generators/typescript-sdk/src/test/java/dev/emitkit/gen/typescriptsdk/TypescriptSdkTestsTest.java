@@ -36,7 +36,8 @@ class TypescriptSdkTestsTest {
   private final TypeScriptSdkGenerator generator = new TypeScriptSdkGenerator();
 
   @ParameterizedTest
-  @ValueSource(strings = {"petstore", "auth-schemes", "pagination", "multi-tag"})
+  @ValueSource(
+      strings = {"petstore", "auth-schemes", "pagination", "multi-tag", "bookshelf", "params"})
   void testsMatchGolden(String fixture) {
     GoldenFiles.assertMatches(
         Path.of("src/test/resources/golden/with-tests/" + fixture),
