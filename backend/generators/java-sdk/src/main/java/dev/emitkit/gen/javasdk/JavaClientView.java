@@ -40,7 +40,11 @@ record JavaClientView(
     List<Literal> apiKeyCredentials,
     List<Literal> bearerCredentials,
     List<Literal> basicCredentials,
-    List<Accessor> accessors) {
+    List<Accessor> accessors,
+    /** Whether generated tests are on, which adds the JUnit wiring to build.gradle.kts. */
+    boolean generateTests,
+    /** The JUnit BOM version the test dependencies use. */
+    String junitVersion) {
 
   private static final Pattern ABSOLUTE_HTTP_URL = Pattern.compile("https?://[^{}\\s]+");
   private static final Pattern JAVA_SEGMENT = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
@@ -94,7 +98,9 @@ record JavaClientView(
         apiKeys,
         bearerCredentials(schemes),
         basicCredentials(schemes),
-        accessors);
+        accessors,
+        ctx.options().generateTests(),
+        JavaTests.JUNIT);
   }
 
   /** A client method name that Object, builder() or mapper() already declares gets a _. */

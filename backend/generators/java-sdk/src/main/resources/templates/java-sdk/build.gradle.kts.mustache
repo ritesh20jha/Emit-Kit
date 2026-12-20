@@ -22,7 +22,18 @@ tasks.withType<JavaCompile>().configureEach {
 
 dependencies {
     api("com.fasterxml.jackson.core:jackson-databind:2.17.2")
+{{#generateTests}}
+    testImplementation(platform("org.junit:junit-bom:{{junitVersion}}"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+{{/generateTests}}
 }
+{{#generateTests}}
+
+tasks.test {
+    useJUnitPlatform()
+}
+{{/generateTests}}
 
 publishing {
     publications {

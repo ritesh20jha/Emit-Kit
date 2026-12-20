@@ -10,6 +10,8 @@ import dev.emitkit.gen.core.fixtures.FixtureSpecs;
 import dev.emitkit.gen.core.golden.GoldenFiles;
 import dev.emitkit.spec.model.ApiModel;
 import dev.emitkit.spec.parse.SpecParser;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
@@ -22,6 +24,7 @@ class JavaSdkTestsTest {
 
   private static final String TEST_ROOT = ".emitkit/sdk/java/src/test/java/com/acme/petssdk/";
   private static final String MAIN_ROOT = ".emitkit/sdk/java/src/main/java/com/acme/petssdk/";
+  private static final String BUILD_FILE = ".emitkit/sdk/java/build.gradle.kts";
   private static final Pattern TEST_METHOD =
       Pattern.compile("^[a-z][A-Za-z0-9]*_sendsMethodPathQueryHeadersBody$");
 
@@ -125,6 +128,23 @@ class JavaSdkTestsTest {
   }
 
   @Test
+  void buildFileDeclaresJUnitWhenTestsOn() {
+    String build = content(generate("petstore", true), BUILD_FILE);
+    assertThat(build)
+        .contains(
+            "org.junit:junit-bom:" + JavaTests.JUNIT,
+            "org.junit.jupiter:junit-jupiter\"",
+            "org.junit.platform:junit-platform-launcher\"",
+            "useJUnitPlatform()");
+  }
+
+  @Test
+  void buildFileUnchangedWhenTestsOff() throws IOException {
+    String v1 = Files.readString(Path.of("src/test/resources/golden/petstore/" + BUILD_FILE));
+    assertThat(content(generate("petstore", false), BUILD_FILE)).isEqualTo(v1);
+  }
+
+  @Test
   void testFilesAreRecognisedByTestPaths() {
     // Stands in for TestPaths.isTestFile, which GEN-26 owns: every emitted test file lives under
     // the SDK's src/test/ tree.
@@ -223,7 +243,10 @@ class JavaSdkTestsTest {
   }
 
   private List<GeneratedFile> testFiles(String fixture) {
-    return generate(fixture, true).stream().filter(f -> f.path().contains("/src/test/")).toList();
+    return generate(fixture, true).stream()
+        .filter(
+            f -> f.path().contains("/src/test/") || f.path().endsWith("/sdk/java/build.gradle.kts"))
+        .toList();
   }
 
   private List<GeneratedFile> generate(String fixture, boolean generateTests) {
