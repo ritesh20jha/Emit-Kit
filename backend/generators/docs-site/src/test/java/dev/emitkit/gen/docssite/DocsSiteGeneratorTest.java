@@ -2,6 +2,7 @@ package dev.emitkit.gen.docssite;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.emitkit.gen.core.DocsAiAssistant;
 import dev.emitkit.gen.core.GeneratedFile;
 import dev.emitkit.gen.core.GeneratorContext;
 import dev.emitkit.gen.core.GeneratorId;
@@ -9,8 +10,10 @@ import dev.emitkit.gen.core.GeneratorOptions;
 import dev.emitkit.gen.core.PackageNames;
 import dev.emitkit.gen.core.fixtures.FixtureSpecs;
 import dev.emitkit.gen.core.golden.GoldenFiles;
+import dev.emitkit.gen.docs.DocsGenerator;
 import dev.emitkit.spec.model.ApiModel;
 import dev.emitkit.spec.model.EnumSchema;
+import dev.emitkit.spec.model.Info;
 import dev.emitkit.spec.model.Operation;
 import dev.emitkit.spec.model.ParamLocation;
 import dev.emitkit.spec.model.Parameter;
@@ -25,6 +28,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
@@ -36,6 +40,7 @@ import tools.jackson.databind.json.JsonMapper;
 class DocsSiteGeneratorTest {
 
   private static final String OPENAPI = ".emitkit/docs-site/openapi.json";
+  private static final String PAGES = ".emitkit/docs-site/docs/";
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
   private final DocsSiteGenerator generator = new DocsSiteGenerator();
@@ -244,7 +249,7 @@ class DocsSiteGeneratorTest {
   void outputDirTrailingSlashesAreNormalised() {
     List<GeneratedFile> files =
         generator.generate(FixtureSpecs.load("petstore"), ctx(".emitkit//", "/"));
-    assertThat(files).extracting(GeneratedFile::path).containsExactly(OPENAPI);
+    assertThat(files).extracting(GeneratedFile::path).contains(OPENAPI, PAGES + "index.html");
   }
 
   @Test
@@ -260,6 +265,132 @@ class DocsSiteGeneratorTest {
     assertThat(DocsSiteGenerator.base("/")).isEqualTo("/");
   }
 
+  @Test
+  void everyDocsMarkdownFile_becomesAnHtmlPage() {
+    ApiModel model = FixtureSpecs.load("multi-tag");
+    List<String> expected =
+        new DocsGenerator()
+            .generate(model, ctx(".emitkit/", "/")).stream()
+                .map(file -> PAGES + stem(file.path()) + ".html")
+                .toList();
+    List<String> pages =
+        generator.generate(model, ctx(".emitkit/", "/")).stream()
+            .map(GeneratedFile::path)
+            .filter(path -> path.startsWith(PAGES))
+            .toList();
+    assertThat(pages).containsExactlyElementsOf(expected);
+  }
+
+  @Test
+  void rawHtmlInDescriptionIsEscaped() {
+    ApiModel model = withDescription(FixtureSpecs.load("petstore"), "<script>alert(1)</script>");
+    assertThat(pageHtml(model, "pets"))
+        .contains("&lt;script&gt;alert(1)&lt;/script&gt;")
+        .doesNotContain("<script>");
+  }
+
+  @Test
+  void javascriptLinkInDescriptionIsNeutralised() {
+    ApiModel model = withDescription(FixtureSpecs.load("petstore"), "[x](javascript:alert(1))");
+    assertThat(pageHtml(model, "pets"))
+        .contains("<a rel=\"nofollow\" href=\"\">x</a>")
+        .doesNotContain("javascript:");
+  }
+
+  @Test
+  void markdownLinksBetweenPages_pointToHtml() {
+    ApiModel model = FixtureSpecs.load("petstore");
+    assertThat(pageHtml(model, "index")).contains("href=\"/emitkit/docs/pets.html\"");
+    assertThat(pageHtml(model, "pets")).contains("href=\"/emitkit/docs/index.html\"");
+  }
+
+  @Test
+  void pageNav_listsEveryPage() {
+    List<GeneratedFile> files =
+        generator.generate(FixtureSpecs.load("multi-tag"), ctx(".emitkit/", "/emitkit/"));
+    List<String> pages =
+        files.stream().map(GeneratedFile::path).filter(path -> path.startsWith(PAGES)).toList();
+    assertThat(pages).hasSizeGreaterThan(1);
+    for (String page : pages) {
+      String html = pageHtml(files, page);
+      for (String target : pages) {
+        assertThat(html)
+            .contains("href=\"/emitkit/docs/" + target.substring(PAGES.length()) + "\"");
+      }
+    }
+  }
+
+  @Test
+  void apiTitleWithMarkup_isEscapedInTheHead() {
+    ApiModel model = withTitle(FixtureSpecs.load("petstore"), "<img src=x onerror=1>");
+    assertThat(pageHtml(model, "index"))
+        .contains("<title>&lt;img src=x onerror=1&gt;</title>")
+        .doesNotContain("<img");
+  }
+
+  @Test
+  void generatorDoesNotCallTheAiAssistant() {
+    var calls = new AtomicInteger();
+    DocsAiAssistant assistant =
+        (tag, ops) -> {
+          calls.incrementAndGet();
+          throw new IllegalStateException("the docs site must not ask the assistant");
+        };
+    ApiModel model = FixtureSpecs.load("petstore");
+    assertThat(generator.generate(model, ctx(".emitkit/", "/emitkit/", Optional.of(assistant))))
+        .isEqualTo(generator.generate(model, ctx(".emitkit/", "/emitkit/")));
+    assertThat(calls).hasValue(0);
+  }
+
+  private String pageHtml(ApiModel model, String stem) {
+    return pageHtml(
+        generator.generate(model, ctx(".emitkit/", "/emitkit/")), PAGES + stem + ".html");
+  }
+
+  private static String pageHtml(List<GeneratedFile> files, String path) {
+    return files.stream()
+        .filter(file -> file.path().equals(path))
+        .findFirst()
+        .orElseThrow(() -> new AssertionError("no " + path + " in " + files))
+        .content();
+  }
+
+  private static String stem(String path) {
+    return path.substring(path.lastIndexOf('/') + 1).replace(".md", "");
+  }
+
+  private static ApiModel withDescription(ApiModel model, String description) {
+    return withOperation(
+        model,
+        "listPets",
+        op ->
+            new Operation(
+                op.operationId(),
+                op.operationIdSynthesized(),
+                op.method(),
+                op.path(),
+                op.tag(),
+                op.summary(),
+                description,
+                op.parameters(),
+                op.requestBody(),
+                op.responses(),
+                op.security(),
+                op.deprecated(),
+                op.securityRequirements()));
+  }
+
+  private static ApiModel withTitle(ApiModel model, String title) {
+    Info info = model.info();
+    return new ApiModel(
+        new Info(title, info.version(), info.description(), info.contactEmail()),
+        model.servers(),
+        model.securitySchemes(),
+        model.tags(),
+        model.operations(),
+        model.schemas());
+  }
+
   private JsonNode openApi(ApiModel model) {
     List<GeneratedFile> files = generator.generate(model, ctx(".emitkit/", "/"));
     GeneratedFile openApi =
@@ -271,12 +402,17 @@ class DocsSiteGeneratorTest {
   }
 
   private static GeneratorContext ctx(String outputDir, @Nullable String basePath) {
+    return ctx(outputDir, basePath, Optional.empty());
+  }
+
+  private static GeneratorContext ctx(
+      String outputDir, @Nullable String basePath, Optional<DocsAiAssistant> ai) {
     return new GeneratorContext(
             outputDir,
             "1.2.3",
             new PackageNames(null, "docs-site", null, null, null),
             List.of(),
-            Optional.empty())
+            ai)
         .withOptions(new GeneratorOptions(basePath, false));
   }
 

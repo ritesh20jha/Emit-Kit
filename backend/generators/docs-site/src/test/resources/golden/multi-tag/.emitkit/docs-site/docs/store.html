@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>store</title>
+</head>
+<body>
+<nav>
+<a href="/emitkit/">API reference</a>
+<a href="/emitkit/docs/index.html">Multi Tag</a>
+<a href="/emitkit/docs/pets.html">pets</a>
+<a href="/emitkit/docs/store.html">store</a>
+<a href="/emitkit/docs/admin.html">admin</a>
+</nav>
+<main>
+<h1>store</h1>
+<p>Part of <a rel="nofollow" href="/emitkit/docs/index.html">Multi Tag</a>.</p>
+<h2>listStoreOrders</h2>
+<p><code>GET /store/orders</code></p>
+<h3>Responses</h3>
+<table>
+<thead>
+<tr>
+<th>Status</th>
+<th>Description</th>
+<th>Schema</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200</td>
+<td>ok</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3>Examples</h3>
+<h4>curl</h4>
+<pre><code class="language-sh">curl -X GET 'https://api.example.com/store/orders'
+</code></pre>
+<h4>TypeScript</h4>
+<pre><code class="language-ts">const response = await fetch('https://api.example.com/store/orders', {
+  method: &quot;GET&quot;,
+});
+console.log(response.status, await response.text());
+</code></pre>
+<h4>Python</h4>
+<pre><code class="language-python">import requests
+
+response = requests.request(
+    &quot;GET&quot;,
+    'https://api.example.com/store/orders',
+)
+print(response.status_code, response.text)
+</code></pre>
+<h4>Java</h4>
+<pre><code class="language-java">HttpRequest request = HttpRequest.newBuilder(URI.create(&quot;https://api.example.com/store/orders&quot;))
+    .method(&quot;GET&quot;, HttpRequest.BodyPublishers.noBody())
+    .build();
+HttpResponse&lt;String&gt; response =
+    HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+System.out.println(response.statusCode() + &quot; &quot; + response.body());
+</code></pre>
+
+</main>
+</body>
+</html>
