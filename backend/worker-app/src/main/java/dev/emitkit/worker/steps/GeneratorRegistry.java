@@ -7,6 +7,7 @@ import dev.emitkit.gen.core.Generator;
 import dev.emitkit.gen.core.GeneratorId;
 import dev.emitkit.gen.csharpsdk.CSharpSdkGenerator;
 import dev.emitkit.gen.docs.DocsGenerator;
+import dev.emitkit.gen.docssite.DocsSiteGenerator;
 import dev.emitkit.gen.gosdk.GoSdkGenerator;
 import dev.emitkit.gen.javasdk.JavaSdkGenerator;
 import dev.emitkit.gen.kotlinsdk.KotlinSdkGenerator;
@@ -37,6 +38,7 @@ public final class GeneratorRegistry {
             new CliGenerator(),
             new McpGenerator(),
             new DocsGenerator(),
+            new DocsSiteGenerator(),
             new WorkflowsGenerator(),
             new ReactQueryGenerator(),
             new MockServerGenerator(),

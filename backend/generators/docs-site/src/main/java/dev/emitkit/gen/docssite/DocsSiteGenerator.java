@@ -15,8 +15,23 @@ import java.util.Map;
 import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
-/** Emits a static docs site under {@code {outputDir}docs-site/}, starting with its OpenAPI file. */
+/**
+ * Emits a static docs site under {@code {outputDir}docs-site/}: the OpenAPI file, the Scalar
+ * reference page, the Markdown docs as HTML pages, and a GitHub Pages workflow at the repository
+ * root.
+ */
 public final class DocsSiteGenerator implements Generator {
+
+  /** The pinned Scalar release. The exact version: no range and no {@code latest}. */
+  private static final String SCALAR_VERSION = "1.87.0";
+
+  private static final String SCALAR_SRC =
+      "https://cdn.jsdelivr.net/npm/@scalar/api-reference@"
+          + SCALAR_VERSION
+          + "/dist/browser/standalone.js";
+
+  /** The Pages workflow sits at the repository root, whatever the output directory is. */
+  private static final String WORKFLOW_PATH = ".github/workflows/emitkit-docs-pages.yml";
 
   @Override
   public GeneratorId id() {
@@ -34,6 +49,15 @@ public final class DocsSiteGenerator implements Generator {
     Templates templates = Templates.forGenerator("docs-site", ctx.templateOverrides());
     List<MarkdownPages.Page> pages = pages(model, ctx, base);
     List<Map<String, String>> nav = nav(base, pages);
+    Map<String, Object> indexView =
+        Map.of(
+            "titleHtml", Html.escape(model.info().title()),
+            "dataUrlHtml", Html.escape(base + "openapi.json"),
+            "scalarSrcHtml", Html.escape(SCALAR_SRC),
+            "pages", nav);
+    files.add(
+        new GeneratedFile(
+            root + "index.html", templates.render("index.html", indexView), FileKind.GENERATED));
     for (MarkdownPages.Page page : pages) {
       Map<String, Object> view =
           Map.of(
@@ -47,6 +71,12 @@ public final class DocsSiteGenerator implements Generator {
               templates.render("page.html", view),
               FileKind.GENERATED));
     }
+    Map<String, Object> workflowView = Map.of("uploadPath", yamlString(root.replaceAll("/$", "")));
+    files.add(
+        new GeneratedFile(
+            WORKFLOW_PATH,
+            templates.render("emitkit-docs-pages.yml", workflowView),
+            FileKind.GENERATED));
     return List.copyOf(files);
   }
 
@@ -81,6 +111,36 @@ public final class DocsSiteGenerator implements Generator {
   static String siteRoot(String outputDir) {
     String base = outputDir.replaceAll("/+$", "");
     return (base.isEmpty() ? "" : base + "/") + "docs-site/";
+  }
+
+  /**
+   * Renders {@code value} as a double-quoted YAML scalar. Backslashes, quotes and control or
+   * line-break characters are escaped so no value can change the structure of the workflow. A
+   * private copy of {@code WorkflowsGenerator.yamlString}: the generator modules do not share code.
+   */
+  private static String yamlString(String value) {
+    StringBuilder out = new StringBuilder("\"");
+    for (char c : value.toCharArray()) {
+      switch (c) {
+        case '"' -> out.append("\\\"");
+        case '\\' -> out.append("\\\\");
+        case '\n' -> out.append("\\n");
+        case '\r' -> out.append("\\r");
+        case '\t' -> out.append("\\t");
+        default -> {
+          if (needsUnicodeEscape(c)) {
+            out.append(String.format("\\u%04X", (int) c));
+          } else {
+            out.append(c);
+          }
+        }
+      }
+    }
+    return out.append('"').toString();
+  }
+
+  private static boolean needsUnicodeEscape(char c) {
+    return c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0x2028 || c == 0x2029 || c == 0xFEFF;
   }
 
   /**

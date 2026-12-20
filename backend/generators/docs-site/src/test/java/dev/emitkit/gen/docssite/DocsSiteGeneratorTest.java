@@ -41,6 +41,8 @@ class DocsSiteGeneratorTest {
 
   private static final String OPENAPI = ".emitkit/docs-site/openapi.json";
   private static final String PAGES = ".emitkit/docs-site/docs/";
+  private static final String INDEX = ".emitkit/docs-site/index.html";
+  private static final String WORKFLOW = ".github/workflows/emitkit-docs-pages.yml";
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
   private final DocsSiteGenerator generator = new DocsSiteGenerator();
@@ -340,6 +342,66 @@ class DocsSiteGeneratorTest {
     assertThat(generator.generate(model, ctx(".emitkit/", "/emitkit/", Optional.of(assistant))))
         .isEqualTo(generator.generate(model, ctx(".emitkit/", "/emitkit/")));
     assertThat(calls).hasValue(0);
+  }
+
+  @Test
+  void indexHtml_loadsPinnedScalarFromJsDelivr() {
+    String index =
+        pageHtml(generator.generate(FixtureSpecs.load("petstore"), ctx(".emitkit/", "/")), INDEX);
+    assertThat(index)
+        .contains(
+            "<script src=\"https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.87.0/dist/browser/standalone.js\"></script>")
+        .doesNotContain("latest");
+  }
+
+  @Test
+  void indexHtml_dataUrlUsesBasePath() {
+    String index =
+        pageHtml(
+            generator.generate(FixtureSpecs.load("petstore"), ctx(".emitkit/", "/emitkit/")),
+            INDEX);
+    assertThat(index).contains("data-url=\"/emitkit/openapi.json\"");
+  }
+
+  @Test
+  void pagesWorkflow_isAtTheRepoRoot() {
+    List<String> workflows =
+        generator.generate(FixtureSpecs.load("petstore"), ctx(".emitkit/", "/")).stream()
+            .map(GeneratedFile::path)
+            .filter(path -> path.endsWith("emitkit-docs-pages.yml"))
+            .toList();
+    assertThat(workflows).containsExactly(WORKFLOW);
+  }
+
+  @Test
+  void pagesWorkflow_triggersOnSdkTags() {
+    assertThat(workflow(".emitkit/")).contains("on:\n  push:\n    tags:\n      - 'sdk/v*'\n");
+  }
+
+  @Test
+  void pagesWorkflow_uploadPathFollowsOutputDir() {
+    assertThat(workflow(".emitkit/")).contains("path: \".emitkit/docs-site\"");
+    assertThat(workflow("")).contains("path: \"docs-site\"");
+  }
+
+  @Test
+  void pagesWorkflow_actionsPinnedBySha() {
+    List<String> uses =
+        workflow(".emitkit/").lines().filter(line -> line.contains("uses:")).toList();
+    assertThat(uses).hasSize(4);
+    assertThat(uses)
+        .allMatch(
+            line -> line.matches(".*uses: actions/[a-z-]+@[0-9a-f]{40} # v\\d+\\.\\d+\\.\\d+$"));
+  }
+
+  @Test
+  void pagesWorkflow_keepsGithubExpressionsLiteral() {
+    assertThat(workflow(".emitkit/")).contains("${{ steps.deployment.outputs.page_url }}");
+  }
+
+  private String workflow(String outputDir) {
+    return pageHtml(
+        generator.generate(FixtureSpecs.load("petstore"), ctx(outputDir, "/")), WORKFLOW);
   }
 
   private String pageHtml(ApiModel model, String stem) {

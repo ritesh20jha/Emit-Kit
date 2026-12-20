@@ -20,6 +20,7 @@ dependencies {
     implementation(project(":generators:cli"))
     implementation(project(":generators:mcp"))
     implementation(project(":generators:docs"))
+    implementation(project(":generators:docs-site"))
     implementation(project(":generators:mock"))
     implementation(project(":generators:postman"))
 
