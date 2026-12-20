@@ -39,7 +39,7 @@ import org.jspecify.annotations.Nullable;
  * The JUnit tests of the Java SDK, emitted when generateTests is on. Each resource gets a test
  * class that calls every operation through a fake HttpClient and checks the request it sent.
  */
-final class JavaTests {
+public final class JavaTests {
 
   /** JUnit BOM version. GEN-29 vendors junit-jupiter 5.13.4 and the 1.13.4 console launcher. */
   public static final String JUNIT = "5.13.4";
@@ -106,26 +106,31 @@ final class JavaTests {
       JavaResourceRenderer.Call call,
       Map<String, SecurityScheme> schemes) {
     Operation op = call.op();
-    String bodyJson =
+    String bodyArg =
         op.requestBody() == null
             ? null
-            : example(types, op.requestBody().schema(), new HashSet<>());
+            : example(types, op.requestBody().schema(), Mode.ARGUMENT, new HashSet<>());
+    String bodyWire =
+        op.requestBody() == null
+            ? null
+            : example(types, op.requestBody().schema(), Mode.WIRE, new HashSet<>());
     Response ok = JavaResourceRenderer.successResponse(op);
     int status = 204;
     String responseJson = "";
     if (ok != null) {
       status = ok.status().matches("\\d+") ? Integer.parseInt(ok.status()) : 200;
-      responseJson = example(types, ok.schema(), new HashSet<>());
+      responseJson = example(types, ok.schema(), Mode.WIRE, new HashSet<>());
     }
 
+    Set<String> reserved = reserved(group);
     List<String> exprs = new ArrayList<>();
     for (JavaResourceRenderer.Arg arg : call.args()) {
-      String json = argJson(types, arg, bodyJson);
+      String json = argJson(types, arg, bodyArg);
       exprs.add(
           "ex("
               + JavaClientView.quote(json)
               + ", new TypeReference<"
-              + boxed(arg.javaType())
+              + typeText(types, arg.javaType(), reserved)
               + ">() {})");
     }
     String accessor = JavaClientView.accessorName(group.member());
@@ -139,14 +144,14 @@ final class JavaTests {
         JavaClientView.quote(responseJson),
         credential == null ? "" : credential.builderCall(),
         invocation,
-        checks(types, call, bodyJson, credential));
+        checks(types, call, bodyWire, credential));
   }
 
   /** The assertions on the request one operation sent, in the order the addendum gives. */
   private static List<JavaClientView.Literal> checks(
       JavaTypeRenderer types,
       JavaResourceRenderer.Call call,
-      @Nullable String bodyJson,
+      @Nullable String bodyWire,
       @Nullable Credential credential) {
     Operation op = call.op();
     List<JavaClientView.Literal> checks = new ArrayList<>();
@@ -231,7 +236,7 @@ final class JavaTests {
       checks.add(
           check(
               "assertEquals",
-              "MAPPER.readTree(" + JavaClientView.quote(Objects.requireNonNull(bodyJson)) + ")",
+              "MAPPER.readTree(" + JavaClientView.quote(Objects.requireNonNull(bodyWire)) + ")",
               "MAPPER.readTree(FakeHttpClient.bodyOf(request))"));
     }
     return checks;
@@ -256,16 +261,18 @@ final class JavaTests {
     return path;
   }
 
-  /** The example JSON an argument is built from. */
+  /** The example JSON an argument is built from, in argument mode. */
   private static String argJson(
-      JavaTypeRenderer types, JavaResourceRenderer.Arg arg, @Nullable String bodyJson) {
+      JavaTypeRenderer types, JavaResourceRenderer.Arg arg, @Nullable String bodyArg) {
     return switch (arg.kind()) {
-      case PARAM -> example(types, arg.param().schema(), new HashSet<>());
-      case BODY -> Objects.requireNonNull(bodyJson);
+      case PARAM -> example(types, arg.param().schema(), Mode.ARGUMENT, new HashSet<>());
+      case BODY -> Objects.requireNonNull(bodyArg);
       case OPTIONS ->
           arg.components().stream()
               .map(c ->
-                  jsonString(c.name()) + ":" + example(types, c.param().schema(), new HashSet<>()))
+                  jsonString(c.name())
+                      + ":"
+                      + example(types, c.param().schema(), Mode.ARGUMENT, new HashSet<>()))
               .collect(Collectors.joining(",", "{", "}"));
     };
   }
@@ -294,7 +301,8 @@ final class JavaTests {
 
   /**
    * The imports of a test class: its resource, the Jackson and JUnit types it uses, and each model
-   * or collection type that an argument names.
+   * or collection type that a top-level argument names. Options components are JSON only, so they
+   * name no import.
    */
   private static Set<String> imports(
       JavaTypeRenderer types,
@@ -311,10 +319,10 @@ final class JavaTests {
                 "org.junit.jupiter.api.Test",
                 view.packageName() + ".resources." + group.className()));
     Set<String> named = types.namedTypes();
+    Set<String> reserved = reserved(group);
     List<String> javaTypes =
         calls.stream()
             .flatMap(call -> call.args().stream())
-            .flatMap(JavaTests::withComponents)
             .map(JavaResourceRenderer.Arg::javaType)
             .toList();
     for (String javaType : javaTypes) {
@@ -326,7 +334,7 @@ final class JavaTests {
           case "Map" -> imports.add("java.util.Map");
           case "JsonNode" -> imports.add("com.fasterxml.jackson.databind.JsonNode");
           default -> {
-            if (named.contains(name)) {
+            if (named.contains(name) && !reserved.contains(name)) {
               imports.add(types.modelPackage() + "." + name);
             }
           }
@@ -334,6 +342,41 @@ final class JavaTests {
       }
     }
     return imports;
+  }
+
+  /**
+   * The simple names the test file uses itself. A model with one of these names is written fully
+   * qualified in the test, never imported, or it would clash with the name the test file uses.
+   */
+  private static Set<String> reserved(JavaResourceRenderer.Group group) {
+    return Set.of(
+        "Test",
+        "ObjectMapper",
+        "HttpRequest",
+        "TypeReference",
+        "JsonProcessingException",
+        "FakeHttpClient",
+        group.className() + "Test");
+  }
+
+  /**
+   * The Java type an argument takes in its type reference: a primitive boxed, and each reserved
+   * model name written with its model package.
+   */
+  private static String typeText(JavaTypeRenderer types, String javaType, Set<String> reserved) {
+    Set<String> named = types.namedTypes();
+    Matcher token = IDENTIFIER.matcher(boxed(javaType));
+    StringBuilder text = new StringBuilder();
+    while (token.find()) {
+      String name = token.group();
+      String written =
+          named.contains(name) && reserved.contains(name)
+              ? types.modelPackage() + "." + name
+              : name;
+      token.appendReplacement(text, Matcher.quoteReplacement(written));
+    }
+    token.appendTail(text);
+    return text.toString();
   }
 
   /** The Java type of a boxed primitive argument, as a type reference needs it. */
@@ -407,29 +450,40 @@ final class JavaTests {
   }
 
   /**
-   * The compact JSON of an example value of {@code schema}. {@code expanding} holds the references
-   * being expanded on the current path, which a cycle stops at.
+   * Which JSON an example is written as: {@code ARGUMENT} is the JSON a test passes to the SDK's
+   * mapper, {@code WIRE} is the JSON the SDK writes or a server sends.
    */
-  private static String example(JavaTypeRenderer types, Schema schema, Set<String> expanding) {
+  private enum Mode {
+    ARGUMENT,
+    WIRE
+  }
+
+  /**
+   * The compact JSON of an example value of {@code schema}, in {@code mode}. {@code expanding}
+   * holds the references being expanded on the current path, which a cycle stops at.
+   */
+  private static String example(
+      JavaTypeRenderer types, Schema schema, Mode mode, Set<String> expanding) {
     return switch (schema) {
-      case RefSchema r -> referenced(types, r.name(), expanding);
+      case RefSchema r -> referenced(types, r.name(), mode, expanding);
       case PrimitiveSchema p ->
           p.type() == PrimitiveType.STRING ? jsonString(sampleText(p)) : sampleText(p);
-      case EnumSchema e -> e.values().isEmpty() ? "null" : enumJson(e);
-      case ArraySchema a -> "[" + example(types, a.items(), expanding) + "]";
-      case ObjectSchema o -> object(types, o, expanding, null, null);
-      case AllOfSchema a -> object(types, a, expanding, null, null);
-      case OneOfSchema u -> oneOf(types, u, expanding);
+      case EnumSchema e -> e.values().isEmpty() ? "null" : enumJson(e, mode);
+      case ArraySchema a -> "[" + example(types, a.items(), mode, expanding) + "]";
+      case ObjectSchema o -> object(types, o, mode, expanding, null, null);
+      case AllOfSchema a -> object(types, a, mode, expanding, null, null);
+      case OneOfSchema u -> oneOf(types, u, mode, expanding);
     };
   }
 
   /** The example of a referenced schema, or null when the reference is already being expanded. */
-  private static String referenced(JavaTypeRenderer types, String name, Set<String> expanding) {
+  private static String referenced(
+      JavaTypeRenderer types, String name, Mode mode, Set<String> expanding) {
     if (!expanding.add(name)) {
       return "null";
     }
     try {
-      return example(types, types.target(name), expanding);
+      return example(types, types.target(name), mode, expanding);
     } finally {
       expanding.remove(name);
     }
@@ -439,7 +493,8 @@ final class JavaTests {
    * The first option. When the union has a discriminator and that option is a record, the object
    * always carries the discriminator value that names the option.
    */
-  private static String oneOf(JavaTypeRenderer types, OneOfSchema union, Set<String> expanding) {
+  private static String oneOf(
+      JavaTypeRenderer types, OneOfSchema union, Mode mode, Set<String> expanding) {
     if (union.options().isEmpty()) {
       return "null";
     }
@@ -447,14 +502,14 @@ final class JavaTests {
     if (union.discriminator() == null
         || !(first instanceof RefSchema r)
         || !types.isRecord(types.target(r.name()))) {
-      return example(types, first, expanding);
+      return example(types, first, mode, expanding);
     }
     String value = types.subtypeNames(union, r.name()).get(0);
     if (!expanding.add(r.name())) {
       return "null";
     }
     try {
-      return object(types, types.target(r.name()), expanding, union.discriminator(), value);
+      return object(types, types.target(r.name()), mode, expanding, union.discriminator(), value);
     } finally {
       expanding.remove(r.name());
     }
@@ -468,6 +523,7 @@ final class JavaTests {
   private static String object(
       JavaTypeRenderer types,
       Schema schema,
+      Mode mode,
       Set<String> expanding,
       @Nullable String key,
       @Nullable String value) {
@@ -475,7 +531,7 @@ final class JavaTests {
     Map<String, String> fields = new LinkedHashMap<>();
     for (Map.Entry<String, Schema> property : props.properties().entrySet()) {
       if (props.required().contains(property.getKey())) {
-        String json = example(types, property.getValue(), expanding);
+        String json = example(types, property.getValue(), mode, expanding);
         if (!json.equals("null")) {
           fields.put(property.getKey(), json);
         }
@@ -489,9 +545,15 @@ final class JavaTests {
         .collect(Collectors.joining(",", "{", "}"));
   }
 
-  /** The JSON of an enum's first value: a string when the enum is one, else its number. */
-  private static String enumJson(EnumSchema e) {
-    return e.type() == PrimitiveType.STRING ? jsonString(enumText(e)) : enumText(e);
+  /**
+   * The JSON of an enum's first value. A string enum is a string. A number enum is a string in an
+   * argument, because Jackson reads a number enum only from a string, and a number on the wire.
+   */
+  private static String enumJson(EnumSchema e, Mode mode) {
+    boolean quoted =
+        e.type() == PrimitiveType.STRING
+            || (e.type() == PrimitiveType.NUMBER && mode == Mode.ARGUMENT);
+    return quoted ? jsonString(enumText(e)) : enumText(e);
   }
 
   /** The first value of an enum as the SDK writes it: a string raw, a number as Java prints it. */

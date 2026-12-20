@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.acme.petssdk.model.BookInput;
 import com.acme.petssdk.model.BookPatch;
-import com.acme.petssdk.model.Genre;
 import com.acme.petssdk.resources.BooksApi;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;

@@ -57,7 +57,7 @@ custom package stub under `src/main/java/{packagePath}/custom/`. Paths in the ta
 | `call` | string | `tests` section: the Java statement that calls the operation through the client, at four spaces of indent |
 | `assertions` | list | `tests` section: one item per check on the recorded request, in order; inside it `text` applies |
 | `tags` | string | `accessors` section: the comma-separated tag names the resource covers, as javadoc text |
-| `generateTests` | boolean | whether generated tests are on; `build.gradle.kts` adds the JUnit dependencies and `useJUnitPlatform()` only then |
+| `generateTests` | boolean | whether generated tests are on; `build.gradle.kts` adds the JUnit dependencies and `useJUnitPlatform()` only then, so a repository override of `build.gradle.kts` must keep the `{{#generateTests}}` JUnit block or the generated tests have no JUnit on their classpath |
 | `junitVersion` | string | the JUnit BOM version for the test dependencies in `build.gradle.kts` |
 | `name` | string | `exception-subclass.java`: the exception class name, such as `NotFoundException` |
 | `summary` | string | `exception-subclass.java`: the javadoc summary of the status family, such as `404 Not Found.` |

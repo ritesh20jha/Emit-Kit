@@ -230,6 +230,102 @@ class JavaSdkTestsTest {
         .doesNotContain("parent");
   }
 
+  @Test
+  void aModelNamedLikeAFixedImportIsQualifiedAndNotImported() {
+    // Test is a name the test file imports (org.junit.jupiter.api.Test) and uses for @Test.
+    var spec =
+        """
+        openapi: 3.0.3
+        info: {title: Clash, version: 1.0.0}
+        paths:
+          /tests:
+            post:
+              operationId: runTests
+              parameters:
+                - name: items
+                  in: query
+                  required: true
+                  schema:
+                    type: array
+                    items: {$ref: '#/components/schemas/Test'}
+              requestBody:
+                required: true
+                content:
+                  application/json:
+                    schema: {$ref: '#/components/schemas/Test'}
+              responses: {'204': {description: done}}
+        components:
+          schemas:
+            Test:
+              type: object
+              required: [id]
+              properties:
+                id: {type: integer}
+        """;
+    var result = new SpecParser().parse(spec);
+    assertThat(result.errors()).isEmpty();
+    String test =
+        content(generator.generate(result.model(), ctx(true)), TEST_ROOT + "DefaultApiTest.java");
+    assertThat(test)
+        .contains(
+            "new TypeReference<com.acme.petssdk.model.Test>() {}",
+            "new TypeReference<List<com.acme.petssdk.model.Test>>() {}")
+        .doesNotContain("import com.acme.petssdk.model.Test;");
+  }
+
+  @Test
+  void importsNameOnlyTheTypesTheTestCodeUses() {
+    // Genre and Color appear only inside an options record's JSON, never in the Java source.
+    assertThat(content(testFiles("bookshelf"), TEST_ROOT + "BooksApiTest.java"))
+        .doesNotContain("import com.acme.petssdk.model.Genre;");
+    assertThat(content(testFiles("enums"), TEST_ROOT + "DefaultApiTest.java"))
+        .doesNotContain("import com.acme.petssdk.model.Color;");
+  }
+
+  @Test
+  void numberEnumsAreWrittenAsStringsInArgumentsAndAsNumbersOnTheWire() {
+    // Jackson reads a number enum from a JSON string but not from a JSON number.
+    var spec =
+        """
+        openapi: 3.0.3
+        info: {title: Rates, version: 1.0.0}
+        paths:
+          /rates:
+            post:
+              operationId: setRate
+              parameters:
+                - name: rate
+                  in: query
+                  required: true
+                  schema: {$ref: '#/components/schemas/Rate'}
+              requestBody:
+                required: true
+                content:
+                  application/json:
+                    schema:
+                      type: object
+                      required: [level]
+                      properties:
+                        level: {type: number, enum: [1, 2.5]}
+              responses: {'204': {description: done}}
+        components:
+          schemas:
+            Rate:
+              type: number
+              enum: [1, 2.5]
+        """;
+    var result = new SpecParser().parse(spec);
+    assertThat(result.errors()).isEmpty();
+    String test =
+        content(generator.generate(result.model(), ctx(true)), TEST_ROOT + "DefaultApiTest.java");
+    assertThat(test)
+        .contains(
+            "ex(\"\\\"1.0\\\"\", new TypeReference<Rate>() {})",
+            "\"{\\\"level\\\":\\\"1.0\\\"}\"",
+            "MAPPER.readTree(\"{\\\"level\\\":1.0}\")",
+            "\"&rate=1.0&\"");
+  }
+
   private static JavaResourceRenderer.Group group(ApiModel model, String className) {
     return JavaResourceRenderer.groups(model).stream()
         .filter(g -> g.className().equals(className))
