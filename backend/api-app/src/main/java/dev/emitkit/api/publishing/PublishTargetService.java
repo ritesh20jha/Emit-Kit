@@ -89,8 +89,7 @@ public class PublishTargetService {
   @Transactional
   public PublishTargetList replace(String projectId, PublishTargetRequest request) {
     Project project = projectAccess.require(projectId, Permission.CONFIG_EDIT);
-    // The project row is locked before any target is read. Two replaces cannot interleave, and
-    // a publish job that is inserted meanwhile waits for this transaction.
+    // The project lock only serialises replaces with each other.
     projects
         .findByIdForUpdate(projectId)
         .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "project not found"));
@@ -99,8 +98,8 @@ public class PublishTargetService {
     checkSources(projectId, entries);
     checkCredentials(project.getOrgId(), entries);
 
-    // Locked here, after the project lock: a job insert takes a key-share lock on its target, so
-    // the job-existence check below cannot race with a job that is about to be inserted.
+    // A job insert takes a key-share lock on its target, and this lock waits for it. So the
+    // job-existence check below cannot miss a job that is being inserted.
     List<ProjectPublishTarget> current = targets.findByProjectIdForUpdate(projectId);
     Set<Key> requested = new HashSet<>();
     for (PublishTargetEntry entry : entries) {

@@ -56,7 +56,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -73,6 +78,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -110,6 +117,10 @@ class PUB02TargetsIT {
   private static final String TARGETS = "/api/v1/projects/{id}/publish-targets";
   private static final String PROJECT_NOT_FOUND = "project not found";
   private static final String SOURCE_NOT_FOUND = "spec source not found";
+
+  /** Upper bound on every wait in the concurrency tests. Reaching it fails the test. */
+  private static final long WAIT_SECONDS = 15;
+
   private static final String CREDENTIAL_UNKNOWN =
       "targets[0].credentialId does not name a publish credential of this organization";
 
@@ -129,6 +140,7 @@ class PUB02TargetsIT {
   @Autowired private PublishCredentialRepository credentials;
   @Autowired private ProjectPublishTargetRepository targets;
   @Autowired private PublishJobRecordRepository jobs;
+  @Autowired private PlatformTransactionManager transactions;
 
   @BeforeEach
   void setUp() {
@@ -212,8 +224,8 @@ class PUB02TargetsIT {
         new ProjectPublishTarget(null, project.getId(), sourceId, generator, credentialId, mode));
   }
 
-  /** Gives the target one queued publish job, in a new run of the project. */
-  private void addJob(Fixture f, Project project, ProjectPublishTarget target) {
+  /** A new run of the project, committed, so a job can reference it. */
+  private GenerationRun newRun(Fixture f, Project project) {
     ProjectConfig config =
         configs
             .findLatest(project.getId())
@@ -225,11 +237,14 @@ class PUB02TargetsIT {
                         1,
                         VersionStrategy.EMITKIT_MANAGED,
                         f.admin().getId())));
-    GenerationRun run =
-        runs.saveAndFlush(
-            new GenerationRun(
-                null, project.getId(), config.getId(), RunTrigger.MANUAL, false, Instant.now()));
-    jobs.saveAndFlush(new PublishJobRecord(null, run.getId(), target.getId()));
+    return runs.saveAndFlush(
+        new GenerationRun(
+            null, project.getId(), config.getId(), RunTrigger.MANUAL, false, Instant.now()));
+  }
+
+  /** Gives the target one queued publish job, in a new run of the project. */
+  private void addJob(Fixture f, Project project, ProjectPublishTarget target) {
+    jobs.saveAndFlush(new PublishJobRecord(null, newRun(f, project).getId(), target.getId()));
   }
 
   // ---- read and replace --------------------------------------------------------------------
@@ -575,8 +590,8 @@ class PUB02TargetsIT {
         target(p, src, PublishGenerator.TYPESCRIPT, npm, PublishMode.ON_MERGE);
     ProjectPublishTarget py = target(p, src, PublishGenerator.PYTHON, pypi, PublishMode.ON_MERGE);
 
-    // The first entry is a valid change, the second is valid, the third names a registry
-    // mismatch. The valid edit and the valid removal must not reach the database.
+    // A valid TYPESCRIPT edit and a JAVA entry whose credential is an NPM one. The PYTHON row is
+    // left out, so it would be removed; the refused request must leave it in place.
     replace(
             p,
             f.admin(),
@@ -589,6 +604,134 @@ class PUB02TargetsIT {
     assertThat(rowOf(ts.getId()).get("mode")).isEqualTo("ON_MERGE");
     assertThat(rowOf(py.getId())).isNotNull();
     assertThat(rowCount(p)).isEqualTo(2);
+  }
+
+  // ---- concurrency -------------------------------------------------------------------------
+
+  @Test
+  void jobInsertRacingRemoval_waitsAndKeepsTheJob() throws Exception {
+    Fixture f = newOrg();
+    Project p = newProject(f);
+    String src = defaultSource(p);
+    String npm = credential(f, PublishRegistry.NPM).getId();
+    ProjectPublishTarget t = target(p, src, PublishGenerator.TYPESCRIPT, npm, PublishMode.ON_MERGE);
+    GenerationRun run = newRun(f, p);
+    CountDownLatch inserted = new CountDownLatch(1);
+    CountDownLatch commit = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      // Transaction A inserts a publish job for the target and stays open until released.
+      Future<?> jobTx =
+          pool.submit(() ->
+              new TransactionTemplate(transactions)
+                  .executeWithoutResult(status -> {
+                    jobs.saveAndFlush(new PublishJobRecord(null, run.getId(), t.getId()));
+                    inserted.countDown();
+                    await(commit);
+                  }));
+      await(inserted);
+      // The PUT removes the target. It must wait for A rather than delete the target under it.
+      Future<MvcResult> put = pool.submit(() -> replace(p, f.admin(), body()).andReturn());
+      awaitWaitingOn("project_publish_targets");
+      assertThat(put.isDone()).isFalse();
+
+      commit.countDown();
+      jobTx.get(WAIT_SECONDS, TimeUnit.SECONDS);
+      MvcResult result = put.get(WAIT_SECONDS, TimeUnit.SECONDS);
+
+      assertThat(result.getResponse().getStatus()).isEqualTo(200);
+      JsonNode body = json(result);
+      assertThat(body.get("targets").size()).isEqualTo(1);
+      assertThat(body.get("targets").get(0).get("id").asString()).isEqualTo(t.getId());
+      assertThat(body.get("targets").get(0).get("enabled").asBoolean()).isFalse();
+    } finally {
+      commit.countDown();
+      shutdown(pool);
+    }
+    assertThat(rowOf(t.getId()).get("enabled")).isEqualTo(false);
+    assertThat(jobCount(t.getId())).isEqualTo(1);
+  }
+
+  @Test
+  void concurrentPut_waitsForTheProjectLock() throws Exception {
+    Fixture f = newOrg();
+    Project p = newProject(f);
+    CountDownLatch locked = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      Future<?> holder =
+          pool.submit(() ->
+              new TransactionTemplate(transactions)
+                  .executeWithoutResult(status -> {
+                    projects.findByIdForUpdate(p.getId());
+                    locked.countDown();
+                    await(release);
+                  }));
+      await(locked);
+      Future<MvcResult> put = pool.submit(() -> replace(p, f.admin(), body()).andReturn());
+      awaitWaitingOn("from projects");
+      assertThat(put.isDone()).isFalse();
+
+      release.countDown();
+      holder.get(WAIT_SECONDS, TimeUnit.SECONDS);
+      assertThat(put.get(WAIT_SECONDS, TimeUnit.SECONDS).getResponse().getStatus()).isEqualTo(200);
+    } finally {
+      release.countDown();
+      shutdown(pool);
+    }
+  }
+
+  @Test
+  void credentialDeletedByConcurrentRequest_409AndRollsBack() throws Exception {
+    Fixture f = newOrg();
+    Project p = newProject(f);
+    String src = defaultSource(p);
+    String npm = credential(f, PublishRegistry.NPM).getId();
+    String pypi = credential(f, PublishRegistry.PYPI).getId();
+    ProjectPublishTarget ts =
+        target(p, src, PublishGenerator.TYPESCRIPT, npm, PublishMode.ON_MERGE);
+    CountDownLatch deleted = new CountDownLatch(1);
+    CountDownLatch commit = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      // Transaction A deletes the PYPI credential and stays open until released.
+      Future<?> deleter =
+          pool.submit(() ->
+              new TransactionTemplate(transactions)
+                  .executeWithoutResult(status -> {
+                    jdbc.update("DELETE FROM publish_credentials WHERE id = ?", pypi);
+                    deleted.countDown();
+                    await(commit);
+                  }));
+      await(deleted);
+      // The PUT still sees the credential, so its checks pass. It updates the TYPESCRIPT row,
+      // then inserts a PYTHON row that references the credential, and blocks on the foreign key.
+      Future<MvcResult> put =
+          pool.submit(() ->
+              replace(
+                      p,
+                      f.admin(),
+                      body(
+                          entry(src, "TYPESCRIPT", npm, "MANUAL", true),
+                          entry(src, "PYTHON", pypi, "ON_MERGE", true)))
+                  .andReturn());
+      awaitWaitingOn("project_publish_targets");
+      assertThat(put.isDone()).isFalse();
+
+      commit.countDown();
+      deleter.get(WAIT_SECONDS, TimeUnit.SECONDS);
+      MvcResult result = put.get(WAIT_SECONDS, TimeUnit.SECONDS);
+
+      assertThat(result.getResponse().getStatus()).isEqualTo(409);
+      assertThat(json(result).get("code").asString()).isEqualTo("CONFLICT");
+    } finally {
+      commit.countDown();
+      shutdown(pool);
+    }
+    // Nothing from the failed request is kept: the TYPESCRIPT row is as it was, no PYTHON row.
+    assertThat(rowOf(ts.getId()).get("mode")).isEqualTo("ON_MERGE");
+    assertThat(rowCount(p)).isEqualTo(1);
   }
 
   // ---- authorization, flag and isolation ---------------------------------------------------
@@ -752,6 +895,45 @@ class PUB02TargetsIT {
   private int auditCount(Fixture f) {
     return jdbc.queryForObject(
         "select count(*) from audit_events where org_id = ?", Integer.class, f.org().getId());
+  }
+
+  /**
+   * Waits, bounded, until a backend is blocked on a lock while it runs a statement on the table.
+   */
+  private void awaitWaitingOn(String table) throws InterruptedException {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+    while (jdbc.queryForObject(
+            "select count(*) from pg_stat_activity where wait_event_type = 'Lock'"
+                + " and query ilike ?",
+            Integer.class,
+            "%" + table + "%")
+        == 0) {
+      if (System.nanoTime() > deadline) {
+        throw new AssertionError("no backend waited on " + table + " within " + WAIT_SECONDS + "s");
+      }
+      Thread.sleep(20);
+    }
+  }
+
+  /** Waits for a latch with a bound. A timeout fails the test instead of hanging it. */
+  private static void await(CountDownLatch latch) {
+    try {
+      if (!latch.await(WAIT_SECONDS, TimeUnit.SECONDS)) {
+        throw new IllegalStateException("latch not released within " + WAIT_SECONDS + "s");
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private static void shutdown(ExecutorService pool) {
+    pool.shutdownNow();
+    try {
+      pool.awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
   }
 
   private static RequestPostProcessor signedInAs(User user) {
