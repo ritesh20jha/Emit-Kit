@@ -176,6 +176,7 @@ class OpenApiSnapshotTest {
             "/projects/{id}/spec/snapshots",
             "/projects/{id}/spec/diff",
             "/projects/{id}/spec-sources",
+            "/projects/{id}/publish-targets",
             "/spec-sources/{sid}",
             "/spec-sources/{sid}/usage",
             "/spec-sources/{sid}/schedule",

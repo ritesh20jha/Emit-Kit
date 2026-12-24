@@ -12,6 +12,8 @@ import dev.emitkit.domain.FeatureFlags;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
+import dev.emitkit.domain.ProjectPublishTargetRepository;
+import dev.emitkit.domain.PublishGenerator;
 import dev.emitkit.domain.SpecSnapshot;
 import dev.emitkit.domain.SpecSnapshotRepository;
 import dev.emitkit.domain.StepName;
@@ -35,9 +37,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -58,6 +62,7 @@ public final class RunGeneratorsStep implements PipelineStep {
   private final SecretCipher cipher;
   private final ChatModelFactory chatModels;
   private final FeatureFlags flags;
+  private final ProjectPublishTargetRepository targets;
 
   @Autowired
   public RunGeneratorsStep(
@@ -66,13 +71,15 @@ public final class RunGeneratorsStep implements PipelineStep {
       WorkDir workDir,
       SecretCipher cipher,
       ChatModelFactory chatModels,
-      FeatureFlags flags) {
+      FeatureFlags flags,
+      ProjectPublishTargetRepository targets) {
     this.registry = registry;
     this.snapshots = snapshots;
     this.workDir = workDir;
     this.cipher = cipher;
     this.chatModels = chatModels;
     this.flags = flags;
+    this.targets = targets;
   }
 
   @Override
@@ -96,7 +103,7 @@ public final class RunGeneratorsStep implements PipelineStep {
                 names(ctx.project(), config),
                 config.getSdkLanguages(),
                 ai)
-            .withOptions(options(ctx.project(), config));
+            .withOptions(options(ctx.project(), config, run));
     List<GeneratedFile> files = generate(selected, model, generatorCtx, ctx);
     String generationId = Ids.newUlid();
     workDir.write(run.getId(), generationId, files);
@@ -147,11 +154,44 @@ public final class RunGeneratorsStep implements PipelineStep {
         config.getKotlinArtifactId());
   }
 
-  /** Test generation also needs the SDK_TESTS flag on for the project's org. */
-  private GeneratorOptions options(Project project, ProjectConfig config) {
+  /**
+   * Test generation also needs the SDK_TESTS flag on for the project's org. The direct-publish set
+   * comes from the enabled targets of the run's spec source.
+   */
+  private GeneratorOptions options(Project project, ProjectConfig config, GenerationRun run) {
     boolean generateTests =
         config.isGenerateTests() && flags.isEnabled(FeatureFlag.SDK_TESTS, project.getOrgId());
-    return new GeneratorOptions(config.getDocsSiteBasePath(), generateTests);
+    return new GeneratorOptions(
+        config.getDocsSiteBasePath(), generateTests, directPublishGenerators(project, run));
+  }
+
+  /**
+   * The generators the run publishes directly: those of the enabled targets of its spec source, in
+   * any mode. Empty when the run has no spec source (before SRC-04) or when DIRECT_PUBLISH is off
+   * for the org, so turning the flag off brings the workflow files back.
+   */
+  private Set<GeneratorId> directPublishGenerators(Project project, GenerationRun run) {
+    String specSourceId = run.getSpecSourceId();
+    if (specSourceId == null || !flags.isEnabled(FeatureFlag.DIRECT_PUBLISH, project.getOrgId())) {
+      return Set.of();
+    }
+    return targets.findBySpecSourceIdAndEnabledTrue(specSourceId).stream()
+        .map(target -> directPublishOf(target.getGenerator()))
+        .flatMap(Optional::stream)
+        .collect(Collectors.toUnmodifiableSet());
+  }
+
+  /**
+   * The workflow-emitting generator a publish target replaces, if any. KOTLIN maps to nothing: v1
+   * has no Kotlin publish workflow, so there is nothing to omit.
+   */
+  private static Optional<GeneratorId> directPublishOf(PublishGenerator generator) {
+    return switch (generator) {
+      case TYPESCRIPT -> Optional.of(GeneratorId.TS_SDK);
+      case PYTHON -> Optional.of(GeneratorId.PY_SDK);
+      case JAVA -> Optional.of(GeneratorId.JAVA_SDK);
+      case KOTLIN -> Optional.empty();
+    };
   }
 
   private static String npmName(String repoName) {

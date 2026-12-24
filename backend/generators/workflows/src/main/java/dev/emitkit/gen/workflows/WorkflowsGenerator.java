@@ -13,9 +13,10 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Emits one GitHub Actions publish workflow per requested SDK language. Workflows live at the
- * repository root, so their paths ignore {@code outputDir}; only the working directory inside each
- * job follows it.
+ * Emits one GitHub Actions publish workflow per requested SDK language. A language whose SDK
+ * generator is in {@code directPublishGenerators} gets no workflow; its SDK is still generated.
+ * Workflows live at the repository root, so their paths ignore {@code outputDir}; only the working
+ * directory inside each job follows it.
  *
  * <p>Output order is fixed (TypeScript, Python, Java) and unknown languages are ignored.
  */
@@ -26,9 +27,9 @@ public final class WorkflowsGenerator implements Generator {
 
   private static final List<Target> TARGETS =
       List.of(
-          new Target("typescript", "TypeScript", "npm", "publish-npm.yml"),
-          new Target("python", "Python", "pypi", "publish-pypi.yml"),
-          new Target("java", "Java", "maven", "publish-maven.yml"));
+          new Target("typescript", GeneratorId.TS_SDK, "TypeScript", "npm", "publish-npm.yml"),
+          new Target("python", GeneratorId.PY_SDK, "Python", "pypi", "publish-pypi.yml"),
+          new Target("java", GeneratorId.JAVA_SDK, "Java", "maven", "publish-maven.yml"));
 
   @Override
   public GeneratorId id() {
@@ -39,8 +40,9 @@ public final class WorkflowsGenerator implements Generator {
   public List<GeneratedFile> generate(ApiModel model, GeneratorContext ctx) {
     Set<String> requested = Set.copyOf(ctx.sdkLanguages());
     List<GeneratedFile> files = new ArrayList<>();
+    Set<GeneratorId> directPublished = ctx.options().directPublishGenerators();
     for (Target target : TARGETS) {
-      if (!requested.contains(target.language())) {
+      if (!requested.contains(target.language()) || directPublished.contains(target.generator())) {
         continue;
       }
       Map<String, Object> context =
@@ -96,8 +98,14 @@ public final class WorkflowsGenerator implements Generator {
   }
 
   /**
-   * One supported language: its SDK language key, the name shown in the workflow name, the package
-   * ecosystem used in the file name, and the template that renders it.
+   * One supported language: its SDK language key, the SDK generator that produces it, the name
+   * shown in the workflow name, the package ecosystem used in the file name, and the template that
+   * renders it.
    */
-  private record Target(String language, String displayName, String ecosystem, String template) {}
+  private record Target(
+      String language,
+      GeneratorId generator,
+      String displayName,
+      String ecosystem,
+      String template) {}
 }

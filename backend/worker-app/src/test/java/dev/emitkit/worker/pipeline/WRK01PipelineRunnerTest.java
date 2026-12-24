@@ -37,6 +37,7 @@ import dev.emitkit.domain.OutputMode;
 import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
 import dev.emitkit.domain.ProjectConfigRepository;
+import dev.emitkit.domain.ProjectPublishTargetRepository;
 import dev.emitkit.domain.ProjectRepository;
 import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
@@ -129,6 +130,7 @@ class WRK01PipelineRunnerTest {
   @Autowired private PlatformTransactionManager transactions;
   @Autowired private SpecSnapshotRepository snapshots;
   @Autowired private SecretCipher cipher;
+  @Autowired private ProjectPublishTargetRepository targets;
   @Autowired private JdbcTemplate jdbc;
 
   @TempDir Path workRoot;
@@ -809,7 +811,8 @@ class WRK01PipelineRunnerTest {
               new WorkDir(workRoot),
               cipher,
               new ChatModelFactory(new AiProperties(defaultModel, Duration.ofSeconds(30), 1)),
-              flags));
+              flags,
+              targets));
       return runnerWith(pipeline);
     }
 

@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.emitkit.gen.core.GeneratedFile;
 import dev.emitkit.gen.core.GeneratorContext;
+import dev.emitkit.gen.core.GeneratorId;
+import dev.emitkit.gen.core.GeneratorOptions;
 import dev.emitkit.gen.core.PackageNames;
 import dev.emitkit.gen.core.golden.GoldenFiles;
 import dev.emitkit.spec.model.ApiModel;
@@ -11,8 +13,10 @@ import dev.emitkit.spec.model.Info;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.yaml.snakeyaml.Yaml;
 
@@ -36,6 +40,58 @@ class WorkflowsGeneratorTest {
     assertThat(gen("Pets", ".emitkit/", List.of("python")))
         .extracting(GeneratedFile::path)
         .containsExactly(PYPI);
+  }
+
+  @Test
+  void directPublishTypescript_omitsNpmWorkflowOnly() {
+    List<GeneratedFile> files =
+        gen(
+            "Pets",
+            ".emitkit/",
+            List.of("typescript", "python", "java"),
+            new GeneratorOptions(null, false, Set.of(GeneratorId.TS_SDK)));
+    assertThat(files).extracting(GeneratedFile::path).containsExactly(PYPI, MAVEN);
+    GoldenFiles.assertMatches("direct-publish-typescript", files);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"TS_SDK,npm", "PY_SDK,pypi", "JAVA_SDK,maven"})
+  void directPublish_omitsExactlyThatWorkflow(GeneratorId generator, String omitted) {
+    String omittedPath = ".github/workflows/emitkit-publish-" + omitted + ".yml";
+    List<String> kept =
+        List.of(NPM, PYPI, MAVEN).stream().filter(path -> !path.equals(omittedPath)).toList();
+    assertThat(
+            gen(
+                "Pets",
+                ".emitkit/",
+                List.of("typescript", "python", "java"),
+                new GeneratorOptions(null, false, Set.of(generator))))
+        .extracting(GeneratedFile::path)
+        .containsExactlyElementsOf(kept);
+  }
+
+  @Test
+  void directPublishNone_emitsAllWorkflows() {
+    assertThat(
+            gen(
+                "Pets",
+                ".emitkit/",
+                List.of("typescript", "python", "java"),
+                new GeneratorOptions(null, false, Set.of())))
+        .extracting(GeneratedFile::path)
+        .containsExactly(NPM, PYPI, MAVEN);
+  }
+
+  @Test
+  void directPublishKotlinOnly_changesNothing() {
+    List<String> langs = List.of("typescript", "python", "java");
+    assertThat(
+            gen(
+                "Pets",
+                ".emitkit/",
+                langs,
+                new GeneratorOptions(null, false, Set.of(GeneratorId.KOTLIN_SDK))))
+        .isEqualTo(gen("Pets", ".emitkit/", langs));
   }
 
   @Test
@@ -162,6 +218,11 @@ class WorkflowsGeneratorTest {
   }
 
   static List<GeneratedFile> gen(String title, String outputDir, List<String> langs) {
+    return gen(title, outputDir, langs, GeneratorOptions.DEFAULTS);
+  }
+
+  static List<GeneratedFile> gen(
+      String title, String outputDir, List<String> langs, GeneratorOptions options) {
     return new WorkflowsGenerator()
         .generate(
             new ApiModel(
@@ -172,10 +233,11 @@ class WorkflowsGeneratorTest {
                 List.of(),
                 Map.of()),
             new GeneratorContext(
-                outputDir,
-                "1.0.0",
-                new PackageNames("@acme", "pets", "pets", "dev.acme", "pets"),
-                langs,
-                Optional.empty()));
+                    outputDir,
+                    "1.0.0",
+                    new PackageNames("@acme", "pets", "pets", "dev.acme", "pets"),
+                    langs,
+                    Optional.empty())
+                .withOptions(options));
   }
 }
