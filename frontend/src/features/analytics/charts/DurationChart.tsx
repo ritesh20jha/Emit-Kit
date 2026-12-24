@@ -12,6 +12,7 @@ import {
   gridProps,
   legendProps,
   lineCursor,
+  lineActiveDot,
   lineDot,
   tooltipBase,
 } from "./shared";
@@ -31,8 +32,8 @@ export function DurationChart(props: ChartProps) {
             <YAxis {...axisStyle} tickFormatter={formatSecondsTick} />
             <Tooltip {...tooltipBase} cursor={lineCursor} labelFormatter={dayLabel} formatter={(value) => formatSeconds(Number(value))} />
             <Legend {...legendProps} />
-            <Line dataKey="p50" name="Median (p50)" stroke={seriesColor(0)} dot={lineDot(seriesColor(0))} connectNulls={false} isAnimationActive={false} />
-            <Line dataKey="p95" name="p95" stroke={seriesColor(1)} dot={lineDot(seriesColor(1))} connectNulls={false} isAnimationActive={false} />
+            <Line dataKey="p50" name="Median (p50)" stroke={seriesColor(0)} dot={lineDot(seriesColor(0))} activeDot={lineActiveDot(seriesColor(0))} connectNulls={false} isAnimationActive={false} />
+            <Line dataKey="p95" name="p95" stroke={seriesColor(1)} dot={lineDot(seriesColor(1))} activeDot={lineActiveDot(seriesColor(1))} connectNulls={false} isAnimationActive={false} />
           </LineChart>
         </ResponsiveContainer>
       }

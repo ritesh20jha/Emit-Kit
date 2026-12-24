@@ -62,7 +62,10 @@ export const dayAxisProps = { ...axisStyle, dataKey: "day", tickFormatter: forma
 export const countAxisProps = { ...axisStyle, allowDecimals: false };
 export const gridProps = { vertical: false, stroke: "var(--color-border)" };
 
-/** Tooltip box and text in tokens, so dark mode reads. */
+/** A constant sort key. Recharts sorts stably, so rows keep the order the series were drawn in. */
+const keepSeriesOrder = () => 0;
+
+/** Tooltip box and text in tokens, compact rows, above the legend, rows in series order. */
 export const tooltipBase = {
   contentStyle: {
     backgroundColor: "var(--color-surface)",
@@ -70,9 +73,12 @@ export const tooltipBase = {
     borderRadius: "var(--radius-control)",
     color: "var(--color-fg)",
     fontSize: 12,
+    padding: "6px 8px",
   },
+  wrapperStyle: { zIndex: 10 },
   labelStyle: { color: "var(--color-fg-muted)" },
-  itemStyle: { color: "var(--color-fg)" },
+  itemStyle: { color: "var(--color-fg)", padding: 0, lineHeight: "1.4" },
+  itemSorter: keepSeriesOrder,
 };
 /** Bars are hovered with a band behind them, not Recharts' hard-coded grey. */
 export const barCursor = { fill: "var(--color-bg-muted)" };
@@ -90,6 +96,11 @@ export const legendProps = {
 /** A line's dot filled with its series colour, so a lone day between two gaps still shows. */
 export function lineDot(color: string) {
   return { r: 2, fill: color, strokeWidth: 0 };
+}
+
+/** The dot under the pointer: series colour, with a surface ring instead of Recharts' white one. */
+export function lineActiveDot(color: string) {
+  return { r: 4, fill: color, stroke: "var(--color-surface)", strokeWidth: 2 };
 }
 
 /** The ChartCard props every chart shares. */

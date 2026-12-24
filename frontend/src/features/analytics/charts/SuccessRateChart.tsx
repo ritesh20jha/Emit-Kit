@@ -10,6 +10,7 @@ import {
   formatPercent,
   gridProps,
   lineCursor,
+  lineActiveDot,
   lineDot,
   tooltipBase,
 } from "./shared";
@@ -33,6 +34,7 @@ export function SuccessRateChart(props: ChartProps) {
               name="Success rate"
               stroke={seriesColor(0)}
               dot={lineDot(seriesColor(0))}
+              activeDot={lineActiveDot(seriesColor(0))}
               connectNulls={false}
               isAnimationActive={false}
             />
