@@ -30,6 +30,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
 
 /**
  * One {@code {Tag}Api} class per resolved tag. Methods take the required parameters, then the body,
@@ -63,6 +64,24 @@ final class JavaResourceRenderer {
   /** One resource: its class name, the client accessor name, the tags it groups, and operations. */
   record Group(String className, String member, List<String> tags, List<Operation> operations) {}
 
+  /** How a test calls one operation: the resource method and its arguments, in order. */
+  record Call(Operation op, String method, List<Arg> args) {}
+
+  /**
+   * One argument of a resource method. {@code javaType} is usable outside the resource class: a
+   * type the class declares for this argument is written {@code {Resource}.{Name}}. An OPTIONS
+   * argument lists the options record's components, each a PARAM; {@code param} is null for BODY
+   * and OPTIONS.
+   */
+  record Arg(
+      String javaType, Kind kind, @Nullable Parameter param, String name, List<Arg> components) {
+    enum Kind {
+      PARAM,
+      BODY,
+      OPTIONS
+    }
+  }
+
   private JavaResourceRenderer() {}
 
   /** The resource groups of the API, in order of first appearance. */
@@ -91,6 +110,26 @@ final class JavaResourceRenderer {
   }
 
   private static TypeFile file(
+      Group group,
+      JavaTypeRenderer types,
+      JavaClientView view,
+      Map<String, SecurityScheme> schemes) {
+    return render(group, types, view, schemes).file();
+  }
+
+  /** The call plan of each operation of {@code group}, in method order. */
+  static List<Call> calls(
+      Group group,
+      JavaTypeRenderer types,
+      JavaClientView view,
+      Map<String, SecurityScheme> schemes) {
+    return render(group, types, view, schemes).calls();
+  }
+
+  /** A resource class file, and the call plan of each operation it declares. */
+  private record Rendered(TypeFile file, List<Call> calls) {}
+
+  private static Rendered render(
       Group group,
       JavaTypeRenderer types,
       JavaClientView view,
@@ -138,13 +177,14 @@ final class JavaResourceRenderer {
       taken.add(base(op) + "Options");
       taken.add(base(op) + "Response");
     }
-    Ctx ctx = new Ctx(types, schemes, models, taken);
+    Ctx ctx = new Ctx(types, group.className(), schemes, models, taken);
+    List<Call> calls = new ArrayList<>();
     StringBuilder methods = new StringBuilder();
     Map<String, String> methodNames = new HashMap<>();
     for (Operation op : ops) {
       String detail = "operations of " + group.className();
       JavaTypeRenderer.claim(methodNames, javaMethodName(op), op.operationId(), detail);
-      methods.append(method(op, ctx, api));
+      methods.append(method(op, ctx, api, calls));
     }
     StringBuilder out = new StringBuilder();
     out.append("/** Operations tagged ")
@@ -166,7 +206,8 @@ final class JavaResourceRenderer {
     for (String nested : api.nested) {
       out.append('\n').append(nested);
     }
-    return new TypeFile(group.className(), imports, out.append("}\n").toString());
+    TypeFile file = new TypeFile(group.className(), imports, out.append("}\n").toString());
+    return new Rendered(file, calls);
   }
 
   /** Header names that OpenAPI says clients ignore. A header parameter with one is not sent. */
@@ -186,28 +227,34 @@ final class JavaResourceRenderer {
   /** What a method needs from its resource class: the type renderer, the schemes and the names. */
   private record Ctx(
       JavaTypeRenderer types,
+      /** The resource class name, which qualifies the nested types it declares. */
+      String resource,
       Map<String, SecurityScheme> schemes,
       /** Java names of the model types, which a nested type must not shadow. */
       Set<String> models,
       /** Names the resource class's nested types and members already use. */
       Set<String> taken) {}
 
-  private static String method(Operation op, Ctx ctx, Scope api) {
+  private static String method(Operation op, Ctx ctx, Scope api, List<Call> calls) {
     JavaTypeRenderer types = ctx.types();
     String base = base(op);
     String methodName = javaMethodName(op);
     List<String> args = new ArrayList<>();
+    List<Arg> plan = new ArrayList<>();
     Map<String, String> pathValues = new LinkedHashMap<>();
     Set<String> names = new HashSet<>();
     StringBuilder sendLines = new StringBuilder();
     List<String> optionComps = new ArrayList<>();
+    List<Arg> optionArgs = new ArrayList<>();
     Scope options = api.nestedScope();
     boolean arrayQuery = false;
     for (Parameter p : params(op)) {
       String name = paramName(p, names);
       boolean required = p.required() || p.in() == ParamLocation.PATH;
       if (required) {
-        args.add(paramType(ctx, p.schema(), true, base, api, p.name()) + " " + name);
+        Declared type = paramType(ctx, api, p.schema(), true, base, p.name());
+        args.add(type.type() + " " + name);
+        plan.add(new Arg(type.qualified(), Arg.Kind.PARAM, p, name, List.of()));
       }
       if (p.in() == ParamLocation.PATH) {
         pathValues.put(p.name(), wire(types, p.schema(), name));
@@ -218,7 +265,9 @@ final class JavaResourceRenderer {
         String send = send(p.in(), p.name(), wire(types, p.schema(), name));
         sendLines.append("    ").append(send).append('\n');
       } else {
-        optionComps.add(paramType(ctx, p.schema(), false, base, api, p.name()) + " " + name);
+        Declared type = paramType(ctx, api, p.schema(), false, base, p.name());
+        optionComps.add(type.type() + " " + name);
+        optionArgs.add(new Arg(type.qualified(), Arg.Kind.PARAM, p, name, List.of()));
         String send = send(p.in(), p.name(), wire(types, p.schema(), "options." + name + "()"));
         sendLines.append("    if (options != null && options.").append(name);
         sendLines.append("() != null) {\n");
@@ -228,7 +277,10 @@ final class JavaResourceRenderer {
     }
     RequestBody body = op.requestBody();
     if (body != null) {
-      args.add(types.type(body.schema(), body.required(), base + "Request", api) + " body");
+      Declared type =
+          declare(types, api, ctx.resource(), body.schema(), body.required(), base + "Request");
+      args.add(type.type() + " body");
+      plan.add(new Arg(type.qualified(), Arg.Kind.BODY, null, "body", List.of()));
     }
     if (!optionComps.isEmpty()) {
       if (ctx.models().contains(base + "Options")) {
@@ -238,6 +290,8 @@ final class JavaResourceRenderer {
       }
       api.nested.add(types.record(options, base + "Options", null, optionComps, ""));
       args.add(base + "Options options");
+      String optionsType = ctx.resource() + "." + base + "Options";
+      plan.add(new Arg(optionsType, Arg.Kind.OPTIONS, null, "options", optionArgs));
     }
     Response response = successResponse(op);
     String ret =
@@ -269,6 +323,7 @@ final class JavaResourceRenderer {
       paragraphs.add("<p>Array query parameters are sent comma-separated.");
     }
 
+    calls.add(new Call(op, methodName, plan));
     StringBuilder out = new StringBuilder();
     out.append('\n');
     out.append(javadoc(paragraphs));
@@ -304,18 +359,43 @@ final class JavaResourceRenderer {
     };
   }
 
+  /** A type as the resource class declares it, and as a class outside the resource names it. */
+  private record Declared(String type, String qualified) {}
+
   /**
    * The Java type of a parameter. An inline enum, or an array of one, is declared in the resource
    * class as {@code {Op}{Param}}, so the options record and the methods can both name it.
    */
-  private static String paramType(
-      Ctx ctx, Schema schema, boolean required, String base, Scope api, String paramName) {
+  private static Declared paramType(
+      Ctx ctx, Scope api, Schema schema, boolean required, String base, String paramName) {
     String hint = null;
     if (isInlineEnum(schema)) {
       String candidate = base + NameStrategy.forLanguage(Language.JAVA).type(paramName);
       hint = claimName(candidate, ctx.taken());
     }
-    return ctx.types().type(schema, required, hint, api);
+    return declare(ctx.types(), api, ctx.resource(), schema, required, hint);
+  }
+
+  /**
+   * Declares the type of {@code schema} in {@code api}. When that declares a nested type named
+   * {@code hint}, the qualified form names it as {@code {resource}.{hint}}.
+   */
+  private static Declared declare(
+      JavaTypeRenderer types,
+      Scope api,
+      String resource,
+      Schema schema,
+      boolean required,
+      String hint) {
+    int before = api.nested.size();
+    String type = types.type(schema, required, hint, api);
+    if (api.nested.size() == before) {
+      return new Declared(type, type);
+    }
+    String qualified =
+        type.replaceAll(
+            "\\b" + Pattern.quote(hint) + "\\b", Matcher.quoteReplacement(resource + "." + hint));
+    return new Declared(type, qualified);
   }
 
   /**
@@ -487,7 +567,7 @@ final class JavaResourceRenderer {
   }
 
   /** The 2xx response that carries a body, the first in document order, or null. */
-  private static Response successResponse(Operation op) {
+  static Response successResponse(Operation op) {
     return op.responses().values().stream()
         .filter(r -> r.status().startsWith("2") && r.schema() != null)
         .findFirst()
