@@ -14,6 +14,11 @@ export interface ChartProps {
 
 export const NO_RUNS_MESSAGE = "No runs in this range.";
 
+/** True when no day in the range has a run. */
+export function noRunsIn(days: AnalyticsDay[]): boolean {
+  return days.every((day) => day.runs === 0);
+}
+
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** "2026-11-27" -> "Nov 27". Reads the string only, so no time zone can shift the day. */
@@ -28,10 +33,20 @@ export function formatSeconds(ms: number | string | null): string {
   return `${(Number(ms) / 1000).toFixed(1)} s`;
 }
 
+/** An axis tick in seconds. Whole values drop the decimal: 35000 -> "35 s". */
+export function formatSecondsTick(ms: number): string {
+  return `${Number((ms / 1000).toFixed(1))} s`;
+}
+
 /** A percentage (0-100) with one decimal, e.g. "66.7%". Null is a dash. */
 export function formatPercent(value: number | string | null): string {
   if (value === null) return "–";
   return `${Number(value).toFixed(1)}%`;
+}
+
+/** A colour mixed into the surface: a lighter tint that reads as its own series. */
+export function tint(color: string, percent = 45): string {
+  return `color-mix(in srgb, ${color} ${percent}%, var(--color-surface))`;
 }
 
 /** Tick and line styling for both axes. */
@@ -46,7 +61,9 @@ export const dayAxisProps = { ...axisStyle, dataKey: "day", tickFormatter: forma
 /** Count axis: whole numbers only. */
 export const countAxisProps = { ...axisStyle, allowDecimals: false };
 export const gridProps = { vertical: false, stroke: "var(--color-border)" };
-export const tooltipProps = {
+
+/** Tooltip box and text in tokens, so dark mode reads. */
+export const tooltipBase = {
   contentStyle: {
     backgroundColor: "var(--color-surface)",
     border: "1px solid var(--color-border)",
@@ -54,9 +71,26 @@ export const tooltipProps = {
     color: "var(--color-fg)",
     fontSize: 12,
   },
+  labelStyle: { color: "var(--color-fg-muted)" },
+  itemStyle: { color: "var(--color-fg)" },
 };
-/** The tooltip for a day chart: the label is the formatted day. */
-export const dayTooltipProps = { ...tooltipProps, labelFormatter: (label: unknown) => formatDay(String(label)) };
+/** Bars are hovered with a band behind them, not Recharts' hard-coded grey. */
+export const barCursor = { fill: "var(--color-bg-muted)" };
+/** Lines are hovered with a rule, not Recharts' hard-coded grey. */
+export const lineCursor = { stroke: "var(--color-border-strong)" };
+/** The tooltip label for a day chart. */
+export const dayLabel = (label: unknown) => formatDay(String(label));
+
+/** Legend entries keep the series swatch, and the text uses the foreground token. */
+export const legendProps = {
+  itemSorter: null,
+  formatter: (value: string) => <span className="text-fg-muted">{value}</span>,
+};
+
+/** A line's dot filled with its series colour, so a lone day between two gaps still shows. */
+export function lineDot(color: string) {
+  return { r: 2, fill: color, strokeWidth: 0 };
+}
 
 /** The ChartCard props every chart shares. */
 export function cardProps({ state, error, onRetry }: ChartProps, emptyMessage = NO_RUNS_MESSAGE) {
@@ -89,7 +123,7 @@ export function DailyCountChart({
             <CartesianGrid {...gridProps} />
             <XAxis {...dayAxisProps} />
             <YAxis {...countAxisProps} />
-            <Tooltip {...dayTooltipProps} />
+            <Tooltip {...tooltipBase} cursor={barCursor} labelFormatter={dayLabel} />
             <Bar dataKey="count" name={label} fill={seriesColor(0)} isAnimationActive={false} />
           </BarChart>
         </ResponsiveContainer>

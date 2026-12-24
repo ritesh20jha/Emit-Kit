@@ -1,6 +1,20 @@
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ChartCard, seriesColor } from "@/ui";
-import { axisStyle, cardProps, type ChartProps, DAY_COLUMN, dayAxisProps, dayTooltipProps, formatSeconds, gridProps } from "./shared";
+import {
+  axisStyle,
+  cardProps,
+  type ChartProps,
+  DAY_COLUMN,
+  dayAxisProps,
+  dayLabel,
+  formatSeconds,
+  formatSecondsTick,
+  gridProps,
+  legendProps,
+  lineCursor,
+  lineDot,
+  tooltipBase,
+} from "./shared";
 
 export function DurationChart(props: ChartProps) {
   const rows = props.days.map((day) => ({ day: day.day, p50: day.p50Ms, p95: day.p95Ms }));
@@ -14,11 +28,11 @@ export function DurationChart(props: ChartProps) {
           <LineChart data={rows} accessibilityLayer={false}>
             <CartesianGrid {...gridProps} />
             <XAxis {...dayAxisProps} />
-            <YAxis {...axisStyle} tickFormatter={formatSeconds} />
-            <Tooltip {...dayTooltipProps} formatter={(value) => formatSeconds(Number(value))} />
-            <Legend itemSorter={null} />
-            <Line dataKey="p50" name="Median (p50)" stroke={seriesColor(0)} dot={{ r: 3 }} connectNulls={false} isAnimationActive={false} />
-            <Line dataKey="p95" name="p95" stroke={seriesColor(1)} dot={{ r: 3 }} connectNulls={false} isAnimationActive={false} />
+            <YAxis {...axisStyle} tickFormatter={formatSecondsTick} />
+            <Tooltip {...tooltipBase} cursor={lineCursor} labelFormatter={dayLabel} formatter={(value) => formatSeconds(Number(value))} />
+            <Legend {...legendProps} />
+            <Line dataKey="p50" name="Median (p50)" stroke={seriesColor(0)} dot={lineDot(seriesColor(0))} connectNulls={false} isAnimationActive={false} />
+            <Line dataKey="p95" name="p95" stroke={seriesColor(1)} dot={lineDot(seriesColor(1))} connectNulls={false} isAnimationActive={false} />
           </LineChart>
         </ResponsiveContainer>
       }

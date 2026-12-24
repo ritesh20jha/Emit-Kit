@@ -1,22 +1,32 @@
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { ChartCard, type RunStatus, runStatusColor } from "@/ui";
-import { cardProps, type ChartProps, countAxisProps, dayAxisProps, dayTooltipProps, DAY_COLUMN, gridProps } from "./shared";
+import { ChartCard, type RunStatus, runStatusColor, runStatusLabel } from "@/ui";
+import {
+  barCursor,
+  cardProps,
+  type ChartProps,
+  countAxisProps,
+  dayAxisProps,
+  dayLabel,
+  DAY_COLUMN,
+  gridProps,
+  legendProps,
+  tint,
+  tooltipBase,
+} from "./shared";
 
 /** Stacking and table order. Only statuses with a count in the range get a bar. */
-const SERIES: Array<{ status: RunStatus; label: string }> = [
-  { status: "QUEUED", label: "Queued" },
-  { status: "RUNNING", label: "Running" },
-  { status: "AWAITING_APPROVAL", label: "Awaiting approval" },
-  { status: "SUCCESS", label: "Succeeded" },
-  { status: "FAILED", label: "Failed" },
-  { status: "CANCELLED", label: "Cancelled" },
-];
+const STATUSES: RunStatus[] = ["QUEUED", "RUNNING", "AWAITING_APPROVAL", "SUCCESS", "FAILED", "CANCELLED"];
+
+/** Queued and Cancelled share the neutral, so Queued is lightened to stay distinct in the stack. */
+function statusColor(status: RunStatus): string {
+  return status === "QUEUED" ? tint(runStatusColor("QUEUED")) : runStatusColor(status);
+}
 
 export function RunsByStatusChart(props: ChartProps) {
-  const series = SERIES.filter(({ status }) => props.days.some((day) => (day.statusCounts[status] ?? 0) > 0));
+  const statuses = STATUSES.filter((status) => props.days.some((day) => (day.statusCounts[status] ?? 0) > 0));
   const rows = props.days.map((day) => ({
     day: day.day,
-    ...Object.fromEntries(series.map(({ status }) => [status, day.statusCounts[status] ?? 0])),
+    ...Object.fromEntries(statuses.map((status) => [status, day.statusCounts[status] ?? 0])),
   }));
   return (
     <ChartCard
@@ -29,15 +39,15 @@ export function RunsByStatusChart(props: ChartProps) {
             <CartesianGrid {...gridProps} />
             <XAxis {...dayAxisProps} />
             <YAxis {...countAxisProps} />
-            <Tooltip {...dayTooltipProps} />
-            <Legend itemSorter={null} />
-            {series.map(({ status, label }) => (
+            <Tooltip {...tooltipBase} cursor={barCursor} labelFormatter={dayLabel} />
+            <Legend {...legendProps} />
+            {statuses.map((status) => (
               <Bar
                 key={status}
                 dataKey={status}
-                name={label}
+                name={runStatusLabel(status)}
                 stackId="runs"
-                fill={runStatusColor(status)}
+                fill={statusColor(status)}
                 isAnimationActive={false}
               />
             ))}
@@ -46,7 +56,7 @@ export function RunsByStatusChart(props: ChartProps) {
       }
       table={{
         caption: "Runs per day, by status",
-        columns: [DAY_COLUMN, ...series.map(({ status, label }) => ({ key: status, label }))],
+        columns: [DAY_COLUMN, ...statuses.map((status) => ({ key: status, label: runStatusLabel(status) }))],
         rows,
       }}
     />

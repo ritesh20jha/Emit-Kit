@@ -8,7 +8,7 @@ import { BreakingChangesChart } from "./charts/BreakingChangesChart";
 import { DurationChart } from "./charts/DurationChart";
 import { FailureCodesChart } from "./charts/FailureCodesChart";
 import { RunsByStatusChart } from "./charts/RunsByStatusChart";
-import { type ChartProps } from "./charts/shared";
+import { type ChartProps, noRunsIn } from "./charts/shared";
 import { StepDurationChart } from "./charts/StepDurationChart";
 import { SuccessRateChart } from "./charts/SuccessRateChart";
 import { VersionsReleasedChart } from "./charts/VersionsReleasedChart";
@@ -44,7 +44,7 @@ function AnalyticsContent({ orgId, range, projectId, onSearchChange }: Analytics
   const days = report.data?.days ?? [];
   // A failed refetch keeps the data already on screen. Only a failure with nothing to show is an error.
   const state: ChartCardState = report.data
-    ? days.every((day) => day.runs === 0) ? "empty" : "ready"
+    ? noRunsIn(days) ? "empty" : "ready"
     : report.isError ? "error" : "loading";
   const chartProps: ChartProps = {
     days,

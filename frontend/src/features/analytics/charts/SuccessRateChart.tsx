@@ -1,6 +1,18 @@
-import { Line, LineChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ChartCard, seriesColor } from "@/ui";
-import { axisStyle, cardProps, type ChartProps, DAY_COLUMN, dayAxisProps, dayTooltipProps, formatPercent, gridProps } from "./shared";
+import {
+  axisStyle,
+  cardProps,
+  type ChartProps,
+  DAY_COLUMN,
+  dayAxisProps,
+  dayLabel,
+  formatPercent,
+  gridProps,
+  lineCursor,
+  lineDot,
+  tooltipBase,
+} from "./shared";
 
 export function SuccessRateChart(props: ChartProps) {
   // A day with no runs has no rate: null leaves a gap in the line and a dash in the table.
@@ -15,12 +27,12 @@ export function SuccessRateChart(props: ChartProps) {
             <CartesianGrid {...gridProps} />
             <XAxis {...dayAxisProps} />
             <YAxis {...axisStyle} domain={[0, 100]} tickFormatter={(value: number) => `${value}%`} />
-            <Tooltip {...dayTooltipProps} formatter={(value) => formatPercent(Number(value))} />
+            <Tooltip {...tooltipBase} cursor={lineCursor} labelFormatter={dayLabel} formatter={(value) => formatPercent(Number(value))} />
             <Line
               dataKey="rate"
               name="Success rate"
               stroke={seriesColor(0)}
-              dot={{ r: 3 }}
+              dot={lineDot(seriesColor(0))}
               connectNulls={false}
               isAnimationActive={false}
             />

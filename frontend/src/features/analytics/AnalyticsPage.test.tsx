@@ -1,13 +1,13 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { components } from "@/lib/api/generated/schema";
 import { analyticsHandler, analyticsReport } from "@/test/msw/handlers/analytics";
 import { defaultMe } from "@/test/msw/handlers/me";
 import { server } from "@/test/msw/server";
 import { renderRoute, stubViewport } from "@/test/renderRoute";
+import { analyticsQuery } from "./api";
 import { rangeDates } from "./range";
 
 type ProjectSummary = components["schemas"]["ProjectSummary"];
@@ -27,19 +27,10 @@ const CHART_TITLES = [
   "Versions released",
 ];
 
-// jsdom has no layout, so ResponsiveContainer would wait for a size it never gets. Every chart gets a fixed one.
+// jsdom has no layout: every chart gets a fixed size instead of waiting for ResponsiveContainer.
 vi.mock("recharts", async (importOriginal) => {
-  const { cloneElement, createElement, isValidElement } = await import("react");
-  const actual = await importOriginal<typeof import("recharts")>();
-  return {
-    ...actual,
-    ResponsiveContainer: ({ children }: { children: ReactNode }) =>
-      createElement(
-        "div",
-        { style: { width: 600, height: 256 } },
-        isValidElement(children) ? cloneElement(children, { width: 600, height: 256 } as object) : children,
-      ),
-  };
+  const { withFixedSizeCharts } = await import("@/test/fixedSizeRecharts");
+  return withFixedSizeCharts(await importOriginal<typeof import("recharts")>());
 });
 
 /** Dec 1 to Dec 7, 2026, with the default counts from the MSW builder. */
@@ -280,6 +271,24 @@ it("a failed report shows Retry in every card, and Retry sends another request u
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Show as table" })).toHaveLength(7);
   });
+});
+
+it("a failed background refetch keeps the charts on screen", async () => {
+  let failing = false;
+  server.use(
+    http.get(ANALYTICS_PATH, () => (failing ? HttpResponse.json(SERVER_ERROR, { status: 500 }) : HttpResponse.json(WEEK()))),
+  );
+  const router = renderRoute("/orgs/org1/analytics?range=7");
+  await screen.findAllByRole("button", { name: "Show as table" });
+
+  failing = true;
+  const { queryClient } = router.options.context;
+  await queryClient.invalidateQueries({ queryKey: ["orgs", "org1", "analytics"] });
+
+  const { queryKey } = analyticsQuery("org1", rangeDates(7, new Date()));
+  await waitFor(() => expect(queryClient.getQueryState(queryKey)?.status).toBe("error"));
+  expect(screen.getAllByRole("button", { name: "Show as table" })).toHaveLength(7);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
 it("renders seven chart cards with their titles", async () => {
