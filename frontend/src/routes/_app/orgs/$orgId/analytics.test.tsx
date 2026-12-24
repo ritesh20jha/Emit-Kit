@@ -1,7 +1,7 @@
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { components } from "@/lib/api/generated/schema";
 import { analyticsHandler } from "@/test/msw/handlers/analytics";
 import { defaultMe } from "@/test/msw/handlers/me";
@@ -9,6 +9,11 @@ import { server } from "@/test/msw/server";
 import { renderRoute, stubViewport } from "@/test/renderRoute";
 
 type Org = components["schemas"]["OrgMembership"];
+
+// The analytics page loads recharts lazily. Warm that import here, so the first test does not wait on it.
+beforeAll(async () => {
+  await import("@/features/analytics");
+}, 30_000);
 
 // jsdom has no layout: every chart gets a fixed size instead of waiting for ResponsiveContainer.
 vi.mock("recharts", async (importOriginal) => {

@@ -13,6 +13,13 @@ export interface ChartProps {
 }
 
 export const NO_RUNS_MESSAGE = "No runs in this range.";
+export const NO_FINISHED_RUNS_MESSAGE = "No finished runs in this range.";
+export const NO_STEP_TIMINGS_MESSAGE = "No step timings in this range.";
+
+/** Ready data in which no value is set shows the empty state, so a card never draws nothing. */
+export function stateWithValues(state: ChartCardState, values: Array<number | string | null>): ChartCardState {
+  return state === "ready" && values.every((value) => value === null) ? "empty" : state;
+}
 
 /** True when no day in the range has a run. */
 export function noRunsIn(days: AnalyticsDay[]): boolean {
@@ -62,7 +69,10 @@ export const dayAxisProps = { ...axisStyle, dataKey: "day", tickFormatter: forma
 export const countAxisProps = { ...axisStyle, allowDecimals: false };
 export const gridProps = { vertical: false, stroke: "var(--color-border)" };
 
-/** A constant sort key. Recharts sorts stably, so rows keep the order the series were drawn in. */
+/**
+ * Tooltip rows sort by this constant key. A stable sort keeps them in registration order, which is the order
+ * the series mounted in. A series added later lands last, so RunsByStatusChart remounts when its statuses change.
+ */
 const keepSeriesOrder = () => 0;
 
 /** Tooltip box and text in tokens, compact rows, above the legend, rows in series order. */
@@ -103,9 +113,12 @@ export function lineActiveDot(color: string) {
   return { r: 4, fill: color, stroke: "var(--color-surface)", strokeWidth: 2 };
 }
 
-/** The ChartCard props every chart shares. */
-export function cardProps({ state, error, onRetry }: ChartProps, emptyMessage = NO_RUNS_MESSAGE) {
-  return { state, error, onRetry, emptyMessage };
+/**
+ * The ChartCard props every chart shares. A range with no runs at all says so on every card. Otherwise the card
+ * names what is missing (`ownMessage`).
+ */
+export function cardProps({ state, error, onRetry, days }: ChartProps, ownMessage = NO_RUNS_MESSAGE) {
+  return { state, error, onRetry, emptyMessage: noRunsIn(days) ? NO_RUNS_MESSAGE : ownMessage };
 }
 
 /** The day column of a table: the formatted day as the row header. */

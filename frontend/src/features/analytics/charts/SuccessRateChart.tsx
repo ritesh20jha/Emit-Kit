@@ -12,6 +12,8 @@ import {
   lineCursor,
   lineActiveDot,
   lineDot,
+  NO_FINISHED_RUNS_MESSAGE,
+  stateWithValues,
   tooltipBase,
 } from "./shared";
 
@@ -21,7 +23,7 @@ export function SuccessRateChart(props: ChartProps) {
   return (
     <ChartCard
       title="Success rate"
-      {...cardProps(props)}
+      {...cardProps({ ...props, state: stateWithValues(props.state, rows.map((row) => row.rate)) }, NO_FINISHED_RUNS_MESSAGE)}
       chart={
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={rows} accessibilityLayer={false}>

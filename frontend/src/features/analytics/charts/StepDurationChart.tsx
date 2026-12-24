@@ -13,6 +13,8 @@ import {
   formatSecondsTick,
   gridProps,
   legendProps,
+  NO_STEP_TIMINGS_MESSAGE,
+  stateWithValues,
   tooltipBase,
 } from "./shared";
 
@@ -27,7 +29,7 @@ export function StepDurationChart(props: ChartProps) {
     <ChartCard
       title="Duration per step"
       description="p95 per step, stacked."
-      {...cardProps(props)}
+      {...cardProps({ ...props, state: stateWithValues(props.state, props.days.flatMap((day) => series.map(({ step }) => day.stepP95Ms[step] ?? null))) }, NO_STEP_TIMINGS_MESSAGE)}
       chart={
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={rows} accessibilityLayer={false}>

@@ -35,7 +35,8 @@ export function RunsByStatusChart(props: ChartProps) {
       {...cardProps(props)}
       chart={
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={rows} accessibilityLayer={false}>
+          {/* Recharts keeps series in registration order, so the chart remounts when a status joins. */}
+          <BarChart key={statuses.join()} data={rows} accessibilityLayer={false}>
             <CartesianGrid {...gridProps} />
             <XAxis {...dayAxisProps} />
             <YAxis {...countAxisProps} />

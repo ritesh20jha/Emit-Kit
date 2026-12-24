@@ -14,6 +14,8 @@ import {
   lineCursor,
   lineActiveDot,
   lineDot,
+  NO_FINISHED_RUNS_MESSAGE,
+  stateWithValues,
   tooltipBase,
 } from "./shared";
 
@@ -23,7 +25,7 @@ export function DurationChart(props: ChartProps) {
     <ChartCard
       title="Run duration"
       description="Median and 95th percentile per day."
-      {...cardProps(props)}
+      {...cardProps({ ...props, state: stateWithValues(props.state, rows.flatMap((row) => [row.p50, row.p95])) }, NO_FINISHED_RUNS_MESSAGE)}
       chart={
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={rows} accessibilityLayer={false}>

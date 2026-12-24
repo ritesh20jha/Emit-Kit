@@ -39,7 +39,7 @@ export function useDeleteProject(projectId: string, orgId: string) {
     },
     onSuccess: () => {
       queryClient.removeQueries({ queryKey: qk.projects.one(projectId), exact: true });
-      return queryClient.invalidateQueries({ queryKey: qk.projects.list(orgId) });
+      return queryClient.invalidateQueries({ queryKey: qk.projects.forOrg(orgId) });
     },
   });
 }

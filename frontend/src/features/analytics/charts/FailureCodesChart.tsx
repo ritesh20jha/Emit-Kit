@@ -7,8 +7,6 @@ import {
   cardProps,
   type ChartProps,
   countAxisProps,
-  NO_RUNS_MESSAGE,
-  noRunsIn,
   tooltipBase,
 } from "./shared";
 
@@ -27,7 +25,7 @@ export function FailureCodesChart({ topFailureCodes, ...props }: FailureCodesCha
   return (
     <ChartCard
       title="Top failure codes"
-      {...cardProps({ ...props, state: empty ? "empty" : props.state }, noRunsIn(props.days) ? NO_RUNS_MESSAGE : "No failures in this range.")}
+      {...cardProps({ ...props, state: empty ? "empty" : props.state }, "No failures in this range.")}
       chart={
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={topFailureCodes} layout="vertical" accessibilityLayer={false}>
