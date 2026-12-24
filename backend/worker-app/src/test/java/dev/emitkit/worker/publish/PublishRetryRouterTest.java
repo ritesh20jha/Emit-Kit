@@ -1,0 +1,83 @@
+package dev.emitkit.worker.publish;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import dev.emitkit.common.error.ErrorCode;
+import dev.emitkit.common.error.TransientException;
+import dev.emitkit.common.messaging.PublishJob;
+import dev.emitkit.common.messaging.Queues;
+import dev.emitkit.domain.PublishJobFinisher;
+import dev.emitkit.domain.PublishJobRecord;
+import dev.emitkit.domain.PublishJobRecordRepository;
+import dev.emitkit.domain.PublishJobStatus;
+import dev.emitkit.domain.storage.StorageException;
+import java.util.Map;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
+
+class PublishRetryRouterTest {
+
+  private static final String JOB = "job1";
+  private static final String TARGET = "tgt1";
+  private static final String ORG = "org1";
+  private static final String KEY = "publish-logs/org1/job1.log";
+
+  private final PublishJobRecordRepository jobs = mock(PublishJobRecordRepository.class);
+  private final PublishJobPlanner planner = mock(PublishJobPlanner.class);
+  private final PublishLogStore logs = mock(PublishLogStore.class);
+  private final PublishJobFinisher finisher = mock(PublishJobFinisher.class);
+  private final RabbitTemplate rabbit = mock(RabbitTemplate.class);
+  private final PublishRetryRouter router =
+      new PublishRetryRouter(jobs, planner, logs, finisher, rabbit);
+
+  private static TransientException transientFailure() {
+    return new TransientException(ErrorCode.INTERNAL, "publish job job1 failed", Map.of(), null);
+  }
+
+  @Test
+  void nextAttempt_sentToRetryQueue() {
+    router.route(new PublishJob(JOB, 1), transientFailure());
+
+    verify(rabbit).convertAndSend("", Queues.PUBLISH_RETRY_QUEUE, new PublishJob(JOB, 2));
+    verify(finisher, never()).finish(any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void giveUp_finishesThenSendsOriginalToDlq() {
+    when(jobs.findById(JOB)).thenReturn(Optional.of(new PublishJobRecord(JOB, "run1", TARGET)));
+    when(planner.orgIdOf(TARGET)).thenReturn(Optional.of(ORG));
+    when(logs.store(ORG, JOB, "publish gave up after 3 attempts: publish job job1 failed"))
+        .thenReturn(KEY);
+    var original = new PublishJob(JOB, Queues.MAX_ATTEMPTS);
+
+    router.route(original, transientFailure());
+
+    InOrder order = inOrder(finisher, rabbit);
+    order
+        .verify(finisher)
+        .finish(JOB, PublishJobStatus.FAILED, null, KEY, "PUBLISH_RETRIES_EXHAUSTED");
+    order.verify(rabbit).convertAndSend("", Queues.PUBLISH_DLQ, original);
+  }
+
+  @Test
+  void giveUp_stillFinishesWhenNoteStorageFails() {
+    when(jobs.findById(JOB)).thenReturn(Optional.of(new PublishJobRecord(JOB, "run1", TARGET)));
+    when(planner.orgIdOf(TARGET)).thenReturn(Optional.of(ORG));
+    when(logs.store(anyString(), anyString(), anyString()))
+        .thenThrow(new StorageException("storage down", null));
+    var original = new PublishJob(JOB, Queues.MAX_ATTEMPTS);
+
+    router.route(original, transientFailure());
+
+    verify(finisher).finish(JOB, PublishJobStatus.FAILED, null, null, "PUBLISH_RETRIES_EXHAUSTED");
+    verify(rabbit).convertAndSend("", Queues.PUBLISH_DLQ, original);
+  }
+}
