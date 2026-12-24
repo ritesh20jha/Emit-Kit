@@ -100,7 +100,13 @@ final class TsResources {
    * A parameter as it appears on {@code params}: its key, which differs from the spec name when
    * renamed.
    */
-  private record Input(Parameter param, String key) {}
+  record Input(Parameter param, String key) {}
+
+  /**
+   * One operation as its resource method is declared: the method name and the parameters it takes,
+   * in signature order. The body is not listed, since every operation with one takes it last.
+   */
+  record Call(Operation op, String method, List<Input> params) {}
 
   /** The method names for {@code group.operations()}, in order, unique within the resource. */
   static List<String> methodNames(Group group) {
@@ -112,13 +118,23 @@ final class TsResources {
     return List.copyOf(names);
   }
 
+  /** The call plan of {@code group}: one call per operation, in the order the methods render. */
+  static List<Call> calls(Group group) {
+    List<String> methodNames = methodNames(group);
+    List<Call> calls = new ArrayList<>(methodNames.size());
+    for (int i = 0; i < methodNames.size(); i++) {
+      Operation op = group.operations().get(i);
+      calls.add(new Call(op, methodNames.get(i), inputs(op)));
+    }
+    return List.copyOf(calls);
+  }
+
   /** The full source of one resource file. */
   static String render(Templates templates, Group group, TsNames names) {
     TsTypeRenderer types = new TsTypeRenderer(names);
-    List<String> methodNames = methodNames(group);
-    List<String> methods = new ArrayList<>(methodNames.size());
-    for (int i = 0; i < methodNames.size(); i++) {
-      methods.add("\n" + method(group.operations().get(i), methodNames.get(i), types));
+    List<String> methods = new ArrayList<>();
+    for (Call call : calls(group)) {
+      methods.add("\n" + method(call, types));
     }
     Set<String> imports = types.takeReferenced();
     return templates.render(
@@ -144,8 +160,9 @@ final class TsResources {
     return CLIENT_MEMBERS.contains(member) ? member + "_" : member;
   }
 
-  private static String method(Operation op, String name, TsTypeRenderer types) {
-    List<Input> params = inputs(op);
+  private static String method(Call call, TsTypeRenderer types) {
+    Operation op = call.op();
+    List<Input> params = call.params();
     RequestBody body = op.requestBody();
     boolean bodyRequired = body != null && body.required();
     List<String> signature = new ArrayList<>();
@@ -200,7 +217,7 @@ final class TsResources {
 
     StringBuilder out = new StringBuilder(doc(op));
     out.append("  async ")
-        .append(name)
+        .append(call.method())
         .append('(')
         .append(String.join(", ", signature))
         .append("): ")
@@ -221,7 +238,7 @@ final class TsResources {
    * key already taken by a parameter in another location is renamed with that location as a prefix,
    * such as {@code headerLimit}; the wire name is unchanged.
    */
-  private static List<Input> inputs(Operation op) {
+  static List<Input> inputs(Operation op) {
     Set<String> seen = new HashSet<>();
     Set<String> keys = new HashSet<>();
     List<Input> inputs = new ArrayList<>();
@@ -270,7 +287,7 @@ final class TsResources {
   }
 
   /** The first 2xx response, which decides the return type. */
-  private static Response success(Operation op) {
+  static Response success(Operation op) {
     for (Response response : op.responses().values()) {
       if (SUCCESS.matcher(response.status()).matches()) {
         return response;

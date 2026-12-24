@@ -11,9 +11,11 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json"
+    "build": "tsc -p tsconfig.json"{{#generateTests}},
+    "test": "vitest run"{{/generateTests}}
   },
   "devDependencies": {
-    "typescript": "^5.9.0"
+    "typescript": "^5.9.0"{{#generateTests}},
+    "vitest": {{{vitestVersionLiteral}}}{{/generateTests}}
   }
 }

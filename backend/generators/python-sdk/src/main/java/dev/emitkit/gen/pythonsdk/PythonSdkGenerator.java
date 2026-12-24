@@ -53,6 +53,9 @@ public final class PythonSdkGenerator implements Generator {
             TEMPLATES.render("custom__init__.py", view),
             FileKind.CUSTOM_STUB));
     files.addAll(PyResources.files(model, types, view, pkg, TEMPLATES));
+    if (ctx.options().generateTests()) {
+      files.addAll(PyTests.files(model, types, view, root, TEMPLATES));
+    }
     return List.copyOf(files);
   }
 

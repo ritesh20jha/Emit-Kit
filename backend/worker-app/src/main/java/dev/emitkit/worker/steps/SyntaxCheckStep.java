@@ -3,6 +3,7 @@ package dev.emitkit.worker.steps;
 import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.common.error.TransientException;
 import dev.emitkit.domain.StepName;
+import dev.emitkit.gen.core.TestPaths;
 import dev.emitkit.worker.pipeline.CancelledException;
 import dev.emitkit.worker.pipeline.PipelineStep;
 import dev.emitkit.worker.pipeline.RunContext;
@@ -248,16 +249,19 @@ public final class SyntaxCheckStep implements PipelineStep {
   }
 
   /**
-   * The files to send to the sandbox. Every directory holding a tsconfig.json is type-checked once
-   * TypeScript is requested, but {@code sdk/typescript-react-query} imports packages the offline
-   * image cannot resolve, so it stays as generated; the compile tests check it instead.
+   * The files to send to the sandbox. Two kinds stay out. Every directory holding a tsconfig.json
+   * is type-checked once TypeScript is requested, but {@code sdk/typescript-react-query} imports
+   * packages the offline image cannot resolve, so it stays as generated; the compile tests check it
+   * instead. Generated test files are not compiled, linted or formatted here, so {@link
+   * TestPaths#isTestFile} files stay out too.
    */
   private static List<WorkDir.Entry> checkable(List<WorkDir.Entry> files, String outputDir) {
     String base = outputDir.replaceAll("^/+|/+$", "");
     return files.stream()
         .filter(file -> {
           String rel = relativeTo(base, file.path());
-          return rel == null || !rel.startsWith("sdk/typescript-react-query/");
+          return rel == null
+              || !(rel.startsWith("sdk/typescript-react-query/") || TestPaths.isTestFile(rel));
         })
         .toList();
   }

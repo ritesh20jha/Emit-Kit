@@ -57,6 +57,9 @@ public final class TypeScriptSdkGenerator implements Generator {
               TsResources.render(TEMPLATES, group, names),
               FileKind.GENERATED));
     }
+    if (ctx.options().generateTests()) {
+      files.addAll(TsTests.files(model, view, root, TEMPLATES));
+    }
     return List.copyOf(files);
   }
 

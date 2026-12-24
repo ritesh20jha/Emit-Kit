@@ -377,6 +377,29 @@ class WRK07SyntaxCheckTest {
     assertThat(workDir.filesDir(runId).resolve(hooks)).hasContent("export {}\n");
   }
 
+  @Test
+  void generatedTestFilesAreNotSentToSandbox() throws Exception {
+    String pets = ".emitkit/sdk/typescript/test/pets.test.ts";
+    workDir.write(
+        runId,
+        "generation-2",
+        List.of(
+            new GeneratedFile(TS_CLIENT, "const a=1\n", FileKind.GENERATED),
+            new GeneratedFile(pets, "export {}\n", FileKind.GENERATED)));
+    Path out = outTar(Map.of());
+    String report =
+        report("{\"tool\":\"tsc\",\"dir\":\"sdk/typescript\",\"exitCode\":0,\"output\":\"\"}");
+    FakeRunner runner = new FakeRunner(req -> new SandboxResult(out, report, false));
+
+    step(runner).execute(context());
+
+    assertThat(runner.sent)
+        .containsKey("src/" + TS_CLIENT)
+        .doesNotContainKey("src/" + pets)
+        .containsEntry(Tars.LANGUAGES, "typescript\n");
+    assertThat(workDir.filesDir(runId).resolve(pets)).hasContent("export {}\n");
+  }
+
   private SyntaxCheckStep step(SandboxRunner runner) {
     return new SyntaxCheckStep(runner, PROPS, workDir);
   }

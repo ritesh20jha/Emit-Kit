@@ -53,6 +53,9 @@ import java.util.regex.Pattern;
  * @param exampleAttribute the client attribute of the example's resource, or {@code ""}
  * @param exampleMethod the example's method name, or {@code ""}
  * @param exampleArgs the example's required arguments as placeholders, or {@code ""}
+ * @param generateTests whether the package includes the generated tests and their pytest extra
+ * @param pytestRequirementLiteral the pytest requirement, {@code pytest==<version>}, as a string
+ *     literal
  */
 record PyClientView(
     String className,
@@ -83,7 +86,9 @@ record PyClientView(
     boolean hasExample,
     String exampleAttribute,
     String exampleMethod,
-    String exampleArgs) {
+    String exampleArgs,
+    boolean generateTests,
+    String pytestRequirementLiteral) {
 
   private static final Pattern ABSOLUTE_HTTP_URL = Pattern.compile("https?://[^{}\\s]+");
 
@@ -175,7 +180,9 @@ record PyClientView(
         example != null,
         example == null ? "" : example.attribute(),
         example == null ? "" : example.method(),
-        example == null ? "" : example.args());
+        example == null ? "" : example.args(),
+        ctx.options().generateTests(),
+        quote("pytest==" + PyTests.PYTEST_VERSION));
   }
 
   /** The error classes the package re-exports from {@code errors.py}. */
