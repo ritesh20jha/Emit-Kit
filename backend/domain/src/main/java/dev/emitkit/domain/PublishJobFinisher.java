@@ -10,8 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Writes the terminal status of a publish job. It is the only code that stores a terminal status on
- * {@code publish_jobs}. The API and worker apps import this class explicitly; it is not
- * component-scanned.
+ * {@code publish_jobs}. Apps that need it import it explicitly; it is not component-scanned.
  */
 @Service
 public class PublishJobFinisher {

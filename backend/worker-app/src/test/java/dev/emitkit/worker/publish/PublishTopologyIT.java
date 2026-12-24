@@ -43,6 +43,7 @@ class PublishTopologyIT {
     // A typed declare fails with PRECONDITION_FAILED unless the queue has exactly these arguments.
     rabbitTemplate.execute(channel -> {
       channel.queueDeclarePassive(Queues.PUBLISH_DLQ);
+      channel.queueDeclarePassive(Queues.PUBLISH_RETRY_QUEUE);
       channel.queueDeclare(
           Queues.PUBLISH_RETRY_QUEUE,
           true,
