@@ -17,19 +17,20 @@ export type Permission =
   | "RUN_CANCEL"
   | "RUN_RERUN"
   | "RUN_APPROVE"
-  | "MEMBER_ROLE_EDIT";
+  | "MEMBER_ROLE_EDIT"
+  | "ANALYTICS_VIEW";
 
 /** Copied from the backend's role table (v1 spec §3). The permissions test checks every role against it. */
 const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   ADMIN: [
     "ORG_VIEW", "PROJECT_VIEW", "RUN_VIEW", "SPEC_VIEW", "PROJECT_CREATE", "PROJECT_DELETE", "CONFIG_EDIT",
-    "SPEC_EDIT", "RUN_TRIGGER", "RUN_CANCEL", "RUN_RERUN", "RUN_APPROVE", "MEMBER_ROLE_EDIT",
+    "SPEC_EDIT", "RUN_TRIGGER", "RUN_CANCEL", "RUN_RERUN", "RUN_APPROVE", "MEMBER_ROLE_EDIT", "ANALYTICS_VIEW",
   ],
   EDITOR: [
     "ORG_VIEW", "PROJECT_VIEW", "RUN_VIEW", "SPEC_VIEW", "PROJECT_CREATE", "SPEC_EDIT",
-    "RUN_TRIGGER", "RUN_CANCEL", "RUN_RERUN",
+    "RUN_TRIGGER", "RUN_CANCEL", "RUN_RERUN", "ANALYTICS_VIEW",
   ],
-  VIEWER: ["ORG_VIEW", "PROJECT_VIEW", "RUN_VIEW", "SPEC_VIEW"],
+  VIEWER: ["ORG_VIEW", "PROJECT_VIEW", "RUN_VIEW", "SPEC_VIEW", "ANALYTICS_VIEW"],
 };
 
 /** Whether the signed-in user may do `p` in `orgId`. False for non-members and while /me is loading. */

@@ -33,7 +33,7 @@ export { Select, type SelectOption, type SelectProps } from "./Select";
 export { Sheet, type SheetProps, type SheetSide } from "./Sheet";
 export { Skeleton } from "./Skeleton";
 export { Switch, type SwitchProps } from "./Switch";
-export { type RunStatus, StatusPill } from "./StatusPill";
+export { type RunStatus, runStatusLabel, StatusPill } from "./StatusPill";
 export { TBody, Table, type TableProps, Td, Th, THead, Tr } from "./Table";
 export { Textarea, type TextareaProps } from "./Textarea";
 export { Toaster, type ToasterProps } from "./Toaster";
