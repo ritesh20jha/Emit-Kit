@@ -18,7 +18,6 @@ import dev.emitkit.spec.model.Response;
 import dev.emitkit.spec.model.Schema;
 import dev.emitkit.spec.model.SecurityScheme;
 import dev.emitkit.spec.model.SecurityScheme.Kind;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -45,6 +44,7 @@ public final class JavaTests {
   public static final String JUNIT = "5.13.4";
 
   private static final int MAX_LINE = 100;
+  private static final char[] HEX = "0123456789ABCDEF".toCharArray();
   private static final String TOKEN = "test-token";
   private static final Pattern IDENTIFIER = Pattern.compile("(?<![\\w.])[A-Za-z_][A-Za-z0-9_]*");
 
@@ -605,13 +605,41 @@ public final class JavaTests {
     return out.append('"').toString();
   }
 
-  /** Percent-encoding as the SDK's query string writes it: a space is a plus. */
-  private static String formEncode(String value) {
-    return URLEncoder.encode(value, StandardCharsets.UTF_8);
+  /**
+   * Percent-encoding as the SDK's query string writes it: a space is a plus. The output matches
+   * {@code java.net.URLEncoder} (UTF-8) without calling it, because generators may not use {@code
+   * java.net}.
+   */
+  static String formEncode(String value) {
+    return encode(value, true);
   }
 
-  /** Percent-encoding as the SDK writes a path segment or a cookie value: a space is %20. */
-  private static String segmentEncode(String value) {
-    return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
+  /**
+   * Percent-encoding as the SDK writes a path segment or a cookie value: a space is %20. The output
+   * matches {@code java.net.URLEncoder} (UTF-8) without calling it, because generators may not use
+   * {@code java.net}.
+   */
+  static String segmentEncode(String value) {
+    return encode(value, false);
+  }
+
+  private static String encode(String value, boolean spaceAsPlus) {
+    StringBuilder out = new StringBuilder();
+    for (byte b : value.getBytes(StandardCharsets.UTF_8)) {
+      if ((b >= 'A' && b <= 'Z')
+          || (b >= 'a' && b <= 'z')
+          || (b >= '0' && b <= '9')
+          || b == '.'
+          || b == '-'
+          || b == '*'
+          || b == '_') {
+        out.append((char) b);
+      } else if (b == ' ' && spaceAsPlus) {
+        out.append('+');
+      } else {
+        out.append('%').append(HEX[(b >> 4) & 0xF]).append(HEX[b & 0xF]);
+      }
+    }
+    return out.toString();
   }
 }

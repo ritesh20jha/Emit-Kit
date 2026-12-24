@@ -326,6 +326,26 @@ class JavaSdkTestsTest {
             "\"&rate=1.0&\"");
   }
 
+  @Test
+  void percentEncodingMatchesUrlEncoderForUtf8() {
+    // Expected values are what java.net.URLEncoder.encode(value, UTF_8) produces, with a space
+    // written as %20 for segmentEncode. The inputs stay ASCII in the source.
+    String[][] cases = {
+      {"x", "x", "x"},
+      {"a b", "a+b", "a%20b"},
+      {"2024-01-01T00:00:00Z", "2024-01-01T00%3A00%3A00Z", "2024-01-01T00%3A00%3A00Z"},
+      {"a,b", "a%2Cb", "a%2Cb"},
+      {"~!*'()-._", "%7E%21*%27%28%29-._", "%7E%21*%27%28%29-._"},
+      {"\u00e9\u20ac\uD83D\uDE00", "%C3%A9%E2%82%AC%F0%9F%98%80", "%C3%A9%E2%82%AC%F0%9F%98%80"},
+      {"a+b&c=d/e?f#g%", "a%2Bb%26c%3Dd%2Fe%3Ff%23g%25", "a%2Bb%26c%3Dd%2Fe%3Ff%23g%25"},
+      {"A-Z_az09", "A-Z_az09", "A-Z_az09"}
+    };
+    for (String[] c : cases) {
+      assertThat(JavaTests.formEncode(c[0])).as("formEncode(" + c[0] + ")").isEqualTo(c[1]);
+      assertThat(JavaTests.segmentEncode(c[0])).as("segmentEncode(" + c[0] + ")").isEqualTo(c[2]);
+    }
+  }
+
   private static JavaResourceRenderer.Group group(ApiModel model, String className) {
     return JavaResourceRenderer.groups(model).stream()
         .filter(g -> g.className().equals(className))
