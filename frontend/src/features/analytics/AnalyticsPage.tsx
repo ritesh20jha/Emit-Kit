@@ -1,9 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
 import { failureFeedback } from "@/lib/api/appError";
 import { usePermission } from "@/lib/auth/permissions";
-import { ErrorState, NoAccessState, PageHeader, Skeleton } from "@/ui";
+import { type ChartCardState, NoAccessState, PageHeader } from "@/ui";
 import { analyticsQuery } from "./api";
 import { AnalyticsFilters } from "./AnalyticsFilters";
+import { BreakingChangesChart } from "./charts/BreakingChangesChart";
+import { DurationChart } from "./charts/DurationChart";
+import { FailureCodesChart } from "./charts/FailureCodesChart";
+import { RunsByStatusChart } from "./charts/RunsByStatusChart";
+import { type ChartProps } from "./charts/shared";
+import { StepDurationChart } from "./charts/StepDurationChart";
+import { SuccessRateChart } from "./charts/SuccessRateChart";
+import { VersionsReleasedChart } from "./charts/VersionsReleasedChart";
 import { type AnalyticsSearch, type RangeDays, rangeDates } from "./range";
 
 export interface AnalyticsPageProps {
@@ -33,16 +41,30 @@ export function AnalyticsPage({ orgId, range, projectId, onSearchChange }: Analy
 /** Mounted only for a user who may view analytics, so the report is never requested for anyone else. */
 function AnalyticsContent({ orgId, range, projectId, onSearchChange }: AnalyticsPageProps) {
   const report = useQuery(analyticsQuery(orgId, { projectId, ...rangeDates(range, new Date()) }));
+  const days = report.data?.days ?? [];
+  // A failed refetch keeps the data already on screen. Only a failure with nothing to show is an error.
+  const state: ChartCardState = report.data
+    ? days.every((day) => day.runs === 0) ? "empty" : "ready"
+    : report.isError ? "error" : "loading";
+  const chartProps: ChartProps = {
+    days,
+    state,
+    error: report.isError ? failureFeedback(report.error) : undefined,
+    onRetry: () => void report.refetch(),
+  };
 
   return (
     <>
       <AnalyticsFilters orgId={orgId} search={{ range, projectId }} onChange={onSearchChange} />
-      {report.isPending && (
-        <div role="status" aria-label="Loading analytics" aria-busy="true">
-          <Skeleton className="h-64" />
-        </div>
-      )}
-      {report.isError && <ErrorState error={failureFeedback(report.error)} onRetry={() => void report.refetch()} />}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 [&>*]:min-w-0">
+        <RunsByStatusChart {...chartProps} />
+        <SuccessRateChart {...chartProps} />
+        <DurationChart {...chartProps} />
+        <StepDurationChart {...chartProps} />
+        <FailureCodesChart {...chartProps} topFailureCodes={report.data?.topFailureCodes ?? []} />
+        <BreakingChangesChart {...chartProps} />
+        <VersionsReleasedChart {...chartProps} />
+      </div>
     </>
   );
 }

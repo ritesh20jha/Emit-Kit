@@ -1,7 +1,8 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { components } from "@/lib/api/generated/schema";
 import { analyticsHandler, analyticsReport } from "@/test/msw/handlers/analytics";
 import { defaultMe } from "@/test/msw/handlers/me";
@@ -10,10 +11,74 @@ import { renderRoute, stubViewport } from "@/test/renderRoute";
 import { rangeDates } from "./range";
 
 type ProjectSummary = components["schemas"]["ProjectSummary"];
+type AnalyticsDay = components["schemas"]["AnalyticsDay"];
+type AnalyticsResponse = components["schemas"]["AnalyticsResponse"];
 
 const ANALYTICS_PATH = "/api/v1/orgs/:orgId/analytics";
 const PROJECTS_PATH = "/api/v1/orgs/:orgId/projects";
 const SERVER_ERROR = { type: "about:blank", title: "Server error", status: 500, code: "INTERNAL" };
+const CHART_TITLES = [
+  "Runs per day",
+  "Success rate",
+  "Run duration",
+  "Duration per step",
+  "Top failure codes",
+  "Breaking changes",
+  "Versions released",
+];
+
+// jsdom has no layout, so ResponsiveContainer would wait for a size it never gets. Every chart gets a fixed one.
+vi.mock("recharts", async (importOriginal) => {
+  const { cloneElement, createElement, isValidElement } = await import("react");
+  const actual = await importOriginal<typeof import("recharts")>();
+  return {
+    ...actual,
+    ResponsiveContainer: ({ children }: { children: ReactNode }) =>
+      createElement(
+        "div",
+        { style: { width: 600, height: 256 } },
+        isValidElement(children) ? cloneElement(children, { width: 600, height: 256 } as object) : children,
+      ),
+  };
+});
+
+/** Dec 1 to Dec 7, 2026, with the default counts from the MSW builder. */
+const WEEK = (overrides?: Partial<AnalyticsResponse>) => analyticsReport("2026-12-01", "2026-12-07", overrides);
+
+/** The day values of a day that had no runs. */
+const NO_RUNS: Partial<AnalyticsDay> = {
+  runs: 0,
+  statusCounts: {},
+  successRate: null,
+  p50Ms: null,
+  p95Ms: null,
+  stepP95Ms: {},
+  breakingCount: 0,
+  versionsReleased: 0,
+};
+
+/** The report with every day replaced by `change(day, index)`. */
+function mapDays(report: AnalyticsResponse, change: (day: AnalyticsDay, index: number) => Partial<AnalyticsDay>): AnalyticsResponse {
+  return { ...report, days: report.days.map((day, index) => ({ ...day, ...change(day, index) })) };
+}
+
+/** Serves one fixed report for every analytics request. */
+function serveReport(report: AnalyticsResponse) {
+  server.use(http.get(ANALYTICS_PATH, () => HttpResponse.json(report)));
+}
+
+/** Opens the table view of the card at `index`: 0 Runs per day, 1 Success rate, ... 6 Versions released. */
+async function showTable(index: number) {
+  const buttons = await screen.findAllByRole("button", { name: "Show as table" });
+  await userEvent.click(buttons[index] as HTMLElement);
+}
+
+/** The text of each data cell in the row whose label is `day`. */
+function rowTexts(table: HTMLElement, day: string) {
+  const row = within(table).getByRole("rowheader", { name: day }).closest("tr");
+  if (!row) throw new Error(`no row labelled ${day}`);
+  return within(row).getAllByRole("cell").map((cell) => cell.textContent);
+}
 
 const billing: ProjectSummary = { id: "01JPROJ0", repoFullName: "acme-billing", currentVersion: null, lastRunAt: null, lastRunStatus: null };
 const petstore: ProjectSummary = { id: "01JPROJ1", repoFullName: "acme-petstore", currentVersion: null, lastRunAt: null, lastRunStatus: null };
@@ -129,7 +194,7 @@ it("a failed project list shows a retry, and Retry loading projects recovers the
   );
   const router = renderRoute("/orgs/org1/analytics?projectId=01JPROJ1");
 
-  expect(await screen.findByText("Couldn't load projects.")).toBeInTheDocument();
+  expect(await screen.findByRole("status")).toHaveTextContent("Couldn't load projects.");
   expect(screen.getByRole("radio", { name: "30 days" })).toBeChecked();
   expect(screen.getByRole("combobox", { name: "Project" })).toHaveTextContent("Unknown project");
 
@@ -184,31 +249,140 @@ it("a non-member sends no analytics request", async () => {
   expect(analyticsRequests).toHaveLength(0);
 });
 
-it("shows a loading status while the report loads", async () => {
+it("every chart shows a skeleton with its title while the report loads", async () => {
   server.use(http.get(ANALYTICS_PATH, () => new Promise<Response>(() => {})));
   renderRoute("/orgs/org1/analytics");
 
-  expect(await screen.findByRole("status", { name: "Loading analytics" })).toBeInTheDocument();
+  expect(await screen.findAllByTestId("chart-skeleton")).toHaveLength(7);
+  for (const title of CHART_TITLES) expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
 });
 
-it("a failed report shows ErrorState, and Retry sends another request until the report loads", async () => {
+it("a failed report shows Retry in every card, and Retry sends another request until the report loads", async () => {
   const user = userEvent.setup();
   let failing = true;
   server.use(
     http.get(ANALYTICS_PATH, () =>
-      failing ? HttpResponse.json(SERVER_ERROR, { status: 500 }) : HttpResponse.json(analyticsReport("2026-12-01", "2026-12-07")),
+      failing ? HttpResponse.json(SERVER_ERROR, { status: 500 }) : HttpResponse.json(WEEK()),
     ),
   );
   renderRoute("/orgs/org1/analytics");
 
-  const retry = await screen.findByRole("button", { name: "Retry" });
+  const retry = await screen.findAllByRole("button", { name: "Retry" });
+  expect(retry).toHaveLength(7);
+  for (const title of CHART_TITLES) expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
+
   failing = false;
   const before = analyticsRequests.length;
-  await user.click(retry);
+  await user.click(retry[0] as HTMLElement);
 
   await waitFor(() => expect(analyticsRequests.length).toBeGreaterThan(before));
   await waitFor(() => {
-    expect(screen.queryByRole("status", { name: "Loading analytics" })).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Show as table" })).toHaveLength(7);
   });
+});
+
+it("renders seven chart cards with their titles", async () => {
+  renderRoute("/orgs/org1/analytics");
+
+  for (const title of CHART_TITLES) {
+    expect(await screen.findByRole("heading", { name: title })).toBeInTheDocument();
+  }
+  expect(await screen.findAllByRole("button", { name: "Show as table" })).toHaveLength(7);
+});
+
+it("shows the empty state when the range has no runs", async () => {
+  serveReport({ ...mapDays(WEEK(), () => NO_RUNS), topFailureCodes: [] });
+  renderRoute("/orgs/org1/analytics");
+
+  expect(await screen.findAllByText("No runs in this range.")).toHaveLength(7); // every card, including top failure codes
+  expect(screen.queryByRole("button", { name: "Show as table" })).not.toBeInTheDocument();
+});
+
+it("success rate table shows a dash for days without runs", async () => {
+  serveReport(mapDays(WEEK(), (_, index) => (index === 2 ? NO_RUNS : {})));
+  renderRoute("/orgs/org1/analytics");
+
+  await showTable(1);
+
+  expect(screen.getByRole("cell", { name: "–" })).toBeInTheDocument();
+});
+
+it("failure codes card is empty when runs exist but none failed", async () => {
+  serveReport(WEEK({ topFailureCodes: [] }));
+  renderRoute("/orgs/org1/analytics");
+
+  expect(await screen.findByText("No failures in this range.")).toBeInTheDocument();
+  expect(screen.queryByText("No runs in this range.")).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "Show as table" })).toHaveLength(6));
+});
+
+it("a 500 on the report shows an error with retry in every chart card", async () => {
+  server.use(http.get(ANALYTICS_PATH, () => HttpResponse.json(SERVER_ERROR, { status: 500 })));
+  renderRoute("/orgs/org1/analytics");
+
+  expect(await screen.findAllByRole("button", { name: "Retry" })).toHaveLength(7);
+  for (const title of CHART_TITLES) expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
+});
+
+it("runs per day table has one row per day in the range", async () => {
+  renderRoute("/orgs/org1/analytics?range=7");
+
+  await showTable(0);
+
+  expect(within(screen.getByRole("table", { name: "Runs per day, by status" })).getAllByRole("row")).toHaveLength(8);
+});
+
+it("status table has a column per status present, with the counts from the data", async () => {
+  serveReport(WEEK());
+  renderRoute("/orgs/org1/analytics");
+
+  await showTable(0);
+
+  const table = screen.getByRole("table", { name: "Runs per day, by status" });
+  expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Day", "Succeeded", "Failed"]);
+  // Dec 1 has 3 runs, one of them failed.
+  expect(rowTexts(table, "Dec 1")).toEqual(["2", "1"]);
+});
+
+it("run duration table shows p50 and p95 in seconds", async () => {
+  serveReport(WEEK());
+  renderRoute("/orgs/org1/analytics");
+
+  await showTable(2);
+
+  // Dec 1: p50 40 000 ms and p95 90 000 ms.
+  expect(rowTexts(screen.getByRole("table", { name: "Run duration by day" }), "Dec 1")).toEqual(["40.0 s", "90.0 s"]);
+});
+
+it("duration per step lists known steps in StepName order, unknown keys last, and a missing step as a dash", async () => {
+  const STEP_DAYS: Array<Record<string, number>> = [
+    { LINT_SPEC: 800, RUN_GENERATORS: 30_000, NEW_STEP: 5_000 },
+    { RUN_GENERATORS: 31_000 },
+  ];
+  serveReport(mapDays(WEEK(), (_, index) => ({ stepP95Ms: STEP_DAYS[index] ?? { LINT_SPEC: 800, RUN_GENERATORS: 30_000 } })));
+  renderRoute("/orgs/org1/analytics");
+
+  await showTable(3);
+
+  const table = screen.getByRole("table", { name: "Duration per step by day" });
+  expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
+    "Day",
+    "Lint spec",
+    "Run generators",
+    "NEW_STEP",
+  ]);
+  expect(rowTexts(table, "Dec 1")).toEqual(["0.8 s", "30.0 s", "5.0 s"]);
+  expect(rowTexts(table, "Dec 2")).toEqual(["–", "31.0 s", "–"]);
+});
+
+it("top failure codes table has Code and Count columns", async () => {
+  serveReport(WEEK({ topFailureCodes: [{ code: "SPEC_INVALID", count: 2 }] }));
+  renderRoute("/orgs/org1/analytics");
+
+  await showTable(4);
+
+  const table = screen.getByRole("table", { name: "Top failure codes" });
+  expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Code", "Count"]);
+  expect(rowTexts(table, "SPEC_INVALID")).toEqual(["2"]);
 });

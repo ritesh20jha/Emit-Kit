@@ -36,7 +36,7 @@ export function AnalyticsFilters({ orgId, search, onChange }: AnalyticsFiltersPr
       />
       {projects.isError && (
         <div className="flex items-center gap-2 text-sm text-fg-muted">
-          <span>Couldn&apos;t load projects.</span>
+          <span role="status">Couldn&apos;t load projects.</span>
           <Button variant="secondary" size="sm" onClick={() => void projects.refetch()}>
             Retry loading projects
           </Button>

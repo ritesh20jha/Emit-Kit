@@ -1,7 +1,8 @@
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { beforeEach, expect, it } from "vitest";
+import type { ReactNode } from "react";
+import { beforeEach, expect, it, vi } from "vitest";
 import type { components } from "@/lib/api/generated/schema";
 import { analyticsHandler } from "@/test/msw/handlers/analytics";
 import { defaultMe } from "@/test/msw/handlers/me";
@@ -9,6 +10,21 @@ import { server } from "@/test/msw/server";
 import { renderRoute, stubViewport } from "@/test/renderRoute";
 
 type Org = components["schemas"]["OrgMembership"];
+
+// jsdom has no layout, so ResponsiveContainer would wait for a size it never gets. Every chart gets a fixed one.
+vi.mock("recharts", async (importOriginal) => {
+  const { cloneElement, createElement, isValidElement } = await import("react");
+  const actual = await importOriginal<typeof import("recharts")>();
+  return {
+    ...actual,
+    ResponsiveContainer: ({ children }: { children: ReactNode }) =>
+      createElement(
+        "div",
+        { style: { width: 600, height: 256 } },
+        isValidElement(children) ? cloneElement(children, { width: 600, height: 256 } as object) : children,
+      ),
+  };
+});
 
 const org1Admin: Org = { orgId: "org1", name: "Acme", slug: "acme", isPersonal: false, role: "ADMIN" };
 
