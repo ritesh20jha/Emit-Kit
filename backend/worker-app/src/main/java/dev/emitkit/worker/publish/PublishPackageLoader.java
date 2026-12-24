@@ -8,17 +8,16 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.stream.Stream;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
+import org.springframework.util.FileSystemUtils;
 
 /**
  * Reads one package from a release tag and packs it for the publish sandbox. Files are small text,
@@ -54,7 +53,11 @@ class PublishPackageLoader {
 
     @Override
     public void close() {
-      deleteTree(root);
+      try {
+        FileSystemUtils.deleteRecursively(root);
+      } catch (IOException e) {
+        LOG.warn("could not delete a publish temp dir");
+      }
     }
   }
 
@@ -91,6 +94,7 @@ class PublishPackageLoader {
   static byte[] credentialsTar(Map<String, byte[]> files) {
     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
     try (TarArchiveOutputStream tar = new TarArchiveOutputStream(bytes)) {
+      tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX);
       for (Map.Entry<String, byte[]> file : new TreeMap<>(files).entrySet()) {
         TarArchiveEntry entry = new TarArchiveEntry(file.getKey());
         entry.setMode(CREDENTIAL_MODE);
@@ -113,6 +117,7 @@ class PublishPackageLoader {
     long total = 0;
     try (TarArchiveOutputStream tar =
         new TarArchiveOutputStream(Files.newOutputStream(loaded.inputTar()))) {
+      tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX);
       for (String path : paths) {
         Path target = inside(dir, path, packageDir);
         byte[] bytes = vcs.getFile(repo, path, tag).content().getBytes(StandardCharsets.UTF_8);
@@ -146,25 +151,6 @@ class PublishPackageLoader {
   private static void discard(Loaded loaded) {
     if (loaded != null) {
       loaded.close();
-    }
-  }
-
-  /** Deletes a directory tree. A file that cannot be deleted is logged by path only. */
-  private static void deleteTree(Path root) {
-    if (!Files.exists(root)) {
-      return;
-    }
-    try (Stream<Path> walk = Files.walk(root)) {
-      walk.sorted(Comparator.reverseOrder())
-          .forEach(path -> {
-            try {
-              Files.deleteIfExists(path);
-            } catch (IOException e) {
-              LOG.warn("could not delete a publish temp file {}", path);
-            }
-          });
-    } catch (IOException e) {
-      LOG.warn("could not list a publish temp dir {}", root);
     }
   }
 }

@@ -2,6 +2,7 @@ package dev.emitkit.worker.publish;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -10,6 +11,7 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
@@ -22,6 +24,7 @@ import dev.emitkit.common.secret.SecretCipher;
 import dev.emitkit.common.secret.SecretContext;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunRepository;
+import dev.emitkit.domain.OutputMode;
 import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
 import dev.emitkit.domain.ProjectConfigRepository;
@@ -44,6 +47,7 @@ import dev.emitkit.domain.SpecSourceRepository;
 import dev.emitkit.domain.storage.ArtifactStorage;
 import dev.emitkit.domain.storage.StorageException;
 import dev.emitkit.vcs.CommitFile;
+import dev.emitkit.vcs.VcsClient;
 import dev.emitkit.vcs.VcsProvider;
 import dev.emitkit.vcs.error.VcsAuthException;
 import dev.emitkit.vcs.fake.InMemoryVcsClient;
@@ -55,11 +59,13 @@ import dev.emitkit.worker.sandbox.SandboxInfraException;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.InvocationTargetException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -69,8 +75,15 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.invocation.InvocationOnMock;
+import org.mockito.stubbing.Answer;
 import org.slf4j.LoggerFactory;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 class PublishJobRunnerTest {
 
@@ -83,6 +96,7 @@ class PublishJobRunnerTest {
   private static final String TOKEN = "npm_T0K3N_UNIQUE_9f2c1e";
   private static final String CIPHERTEXT = "cipher-text";
   private static final String REPO = "acme/api";
+  private static final String OUT_REPO = "acme/out";
   private static final String DIR = ".emitkit/sdk/typescript/";
   private static final String TAG = "sdk/v1.2.3";
   private static final String VERSION = "1.2.3";
@@ -101,14 +115,19 @@ class PublishJobRunnerTest {
   private final SpecSourceRepository sources = mock(SpecSourceRepository.class);
   private final SecretCipher cipher = mock(SecretCipher.class);
   private final VcsProvider vcsProvider = mock(VcsProvider.class);
-  private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
   private final PublishSandboxRunner sandbox = mock(PublishSandboxRunner.class);
   private final InMemoryVcsClient vcs = new InMemoryVcsClient();
-  private final FakeStorage storage = new FakeStorage();
+  private final RecordingTransactions transactions = new RecordingTransactions();
+  private final FakeStorage storage = new FakeStorage(this::noTransactionDuring);
   private final List<Sent> sent = new ArrayList<>();
+
+  /** Calls made while a transaction was open. Must stay empty. */
+  private final List<String> transactionsDuringIo = new ArrayList<>();
+
   private final PublishJobRecord job = new PublishJobRecord(JOB, RUN, TARGET);
   private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
   private final Logger root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
+  private Level savedLevel;
 
   private PublishJobPlanner planner;
   private PublishJobFinisher finisher;
@@ -116,6 +135,7 @@ class PublishJobRunnerTest {
   private SpecSource source;
   private Project project;
   private GenerationRun run;
+  private int commitsAtSandbox = -1;
 
   /** One request the fake sandbox received, read while its input files still exist. */
   private record Sent(
@@ -126,40 +146,88 @@ class PublishJobRunnerTest {
 
   private record Entry(String name, int mode, byte[] content) {}
 
+  /** Marks a transaction as active the way the real manager does, and counts commits. */
+  private static final class RecordingTransactions implements PlatformTransactionManager {
+
+    int commits;
+
+    @Override
+    public TransactionStatus getTransaction(TransactionDefinition definition) {
+      TransactionSynchronizationManager.setActualTransactionActive(true);
+      return new SimpleTransactionStatus();
+    }
+
+    @Override
+    public void commit(TransactionStatus status) {
+      TransactionSynchronizationManager.setActualTransactionActive(false);
+      commits++;
+    }
+
+    @Override
+    public void rollback(TransactionStatus status) {
+      TransactionSynchronizationManager.setActualTransactionActive(false);
+    }
+  }
+
+  private static final class FakeStorage implements ArtifactStorage {
+
+    final Map<String, byte[]> objects = new LinkedHashMap<>();
+    private final java.util.function.Consumer<String> guard;
+    private RuntimeException failure;
+
+    FakeStorage(java.util.function.Consumer<String> guard) {
+      this.guard = guard;
+    }
+
+    void failWith(RuntimeException error) {
+      failure = error;
+    }
+
+    @Override
+    public void put(String key, Path file) {
+      guard.accept("storage:put");
+      if (failure != null) {
+        throw failure;
+      }
+      try {
+        objects.put(key, Files.readAllBytes(file));
+      } catch (IOException e) {
+        throw new java.io.UncheckedIOException(e);
+      }
+    }
+
+    @Override
+    public InputStream get(String key) {
+      throw new UnsupportedOperationException("get");
+    }
+
+    @Override
+    public void delete(String key) {
+      throw new UnsupportedOperationException("delete");
+    }
+
+    @Override
+    public List<String> listOlderThan(String prefix, java.time.Instant cutoff) {
+      throw new UnsupportedOperationException("listOlderThan");
+    }
+  }
+
   @BeforeEach
   void setUp() {
+    savedLevel = root.getLevel();
+    root.setLevel(Level.TRACE);
     logs.start();
     root.addAppender(logs);
     var registry =
-        new dev.emitkit.worker.publish.PublishRegistryProperties(
-            new dev.emitkit.worker.publish.PublishRegistryProperties.Npm(
-                "https://registry.npmjs.org"),
-            new dev.emitkit.worker.publish.PublishRegistryProperties.Pypi(
+        new PublishRegistryProperties(
+            new PublishRegistryProperties.Npm("https://registry.npmjs.org"),
+            new PublishRegistryProperties.Pypi(
                 "https://upload.pypi.org/legacy/", "https://pypi.org/project/"),
-            new dev.emitkit.worker.publish.PublishRegistryProperties.MavenCentral(
+            new PublishRegistryProperties.MavenCentral(
                 "https://central.sonatype.com", "https://repo1.maven.org/maven2"));
-    planner =
-        new PublishJobPlanner(
-            targets,
-            credentials,
-            projects,
-            runs,
-            configs,
-            releases,
-            sources,
-            List.of(new NpmPublisher(registry)));
+    planner = plannerWith(List.of(new NpmPublisher(registry)));
     finisher = spy(new PublishJobFinisher(jobs));
-    runner =
-        new PublishJobRunner(
-            jobs,
-            planner,
-            new PublishPackageLoader(),
-            new PublishLogStore(storage),
-            sandbox,
-            finisher,
-            transactions,
-            vcsProvider,
-            cipher);
+    runner = runnerFor(planner);
 
     when(jobs.findByIdForUpdate(JOB)).thenReturn(Optional.of(job));
     when(targets.findById(TARGET))
@@ -185,27 +253,27 @@ class PublishJobRunnerTest {
     ProjectConfig config = mock(ProjectConfig.class);
     when(config.getOutputDir()).thenReturn(".emitkit/");
     when(configs.findById("cfg1")).thenReturn(Optional.of(config));
-    SdkVersion release = mock(SdkVersion.class);
-    when(release.getVersion()).thenReturn(VERSION);
-    when(releases.findFirstByRunId(RUN)).thenReturn(Optional.of(release));
+    stubRelease(VERSION);
     source =
         new SpecSource(
             null, PROJECT, "Default", "default", SpecSourceKind.REPO_FILE, "openapi.yaml", null);
     when(sources.findById("src1")).thenReturn(Optional.of(source));
     when(cipher.decrypt(eq(CIPHERTEXT), any(SecretContext.class)))
         .thenReturn(new PublishSecrets(TOKEN, null, null).toJson());
-    when(vcsProvider.forProject("user1")).thenReturn(vcs);
+    VcsClient guarded = guardedVcs();
+    when(vcsProvider.forProject("user1")).thenReturn(guarded);
     when(sandbox.run(any(PublishSandboxRequest.class), any(CancellationToken.class)))
         .thenAnswer(this::sandboxRuns);
 
     vcs.createRepo("acme", "api", false);
-    seed(TAG, Map.of(DIR + "package.json", PACKAGE_JSON));
+    seed(REPO, TAG, Map.of(DIR + "package.json", PACKAGE_JSON));
   }
 
   @AfterEach
   void tearDown() {
     root.detachAppender(logs);
     logs.stop();
+    root.setLevel(savedLevel);
   }
 
   @Test
@@ -285,7 +353,7 @@ class PublishJobRunnerTest {
 
   @Test
   void packageVersionMismatch_failsJob() {
-    seed("sdk/v1.2.4", Map.of(DIR + "package.json", PACKAGE_JSON.replace("1.2.3", "2.0.0")));
+    seed(REPO, "sdk/v1.2.4", Map.of(DIR + "package.json", PACKAGE_JSON.replace("1.2.3", "2.0.0")));
     stubRelease("1.2.4");
 
     runner.run(JOB, 1, false);
@@ -297,10 +365,7 @@ class PublishJobRunnerTest {
   void emptyPackage_failsJobPermanently() {
     vcs.createRepo("acme", "empty", false);
     when(project.getRepoFullName()).thenReturn("acme/empty");
-    String sha =
-        vcs.commitTree("acme/empty", "main", List.of(new CommitFile("README.md", "hello")), "seed")
-            .sha();
-    vcs.createTag("acme/empty", "sdk/v1.2.5", sha);
+    seed("acme/empty", "sdk/v1.2.5", Map.of("README.md", "hello"));
     stubRelease("1.2.5");
 
     runner.run(JOB, 1, false);
@@ -313,13 +378,17 @@ class PublishJobRunnerTest {
     vcs.commitTree(
         REPO,
         "main",
-        List.of(new CommitFile(DIR + "main-only.ts", "export const leak = 1;")),
-        "main only");
+        List.of(
+            new CommitFile(DIR + "package.json", PACKAGE_JSON.replace("1.2.3", "9.9.9")),
+            new CommitFile(DIR + "main-only.ts", "export const leak = 1;")),
+        "main moved on");
 
     runner.run(JOB, 1, false);
 
-    List<String> names = sent.getFirst().input().stream().map(Entry::name).toList();
-    assertThat(names).containsExactly("package.json");
+    assertThat(job.getStatus()).isEqualTo(PublishJobStatus.SUCCEEDED);
+    List<Entry> input = sent.getFirst().input();
+    assertThat(input.stream().map(Entry::name).toList()).containsExactly("package.json");
+    assertThat(contentOf(input, "package.json")).isEqualTo(PACKAGE_JSON);
   }
 
   @Test
@@ -329,6 +398,7 @@ class PublishJobRunnerTest {
             null, PROJECT, "Billing", "billing", SpecSourceKind.REPO_FILE, "x.yaml", null);
     when(sources.findById("src1")).thenReturn(Optional.of(billing));
     seed(
+        REPO,
         "billing/sdk/v1.2.3",
         Map.of(
             ".emitkit/billing/sdk/typescript/package.json",
@@ -337,8 +407,25 @@ class PublishJobRunnerTest {
     runner.run(JOB, 1, false);
 
     assertThat(job.getStatus()).isEqualTo(PublishJobStatus.SUCCEEDED);
-    String pkg = new String(sent.getFirst().input().getFirst().content(), StandardCharsets.UTF_8);
-    assertThat(pkg).contains("\"description\":\"billing\"");
+    assertThat(contentOf(sent.getFirst().input(), "package.json"))
+        .contains("\"description\":\"billing\"");
+  }
+
+  @Test
+  void separateOutputMode_readsTheTagInTheOutputRepo() {
+    vcs.createRepo("acme", "out", false);
+    seed(
+        OUT_REPO,
+        "sdk/v1.2.6",
+        Map.of(DIR + "package.json", PACKAGE_JSON.replace("1.2.3", "1.2.6")));
+    when(project.getOutputMode()).thenReturn(OutputMode.SEPARATE);
+    when(project.getOutputRepoFullName()).thenReturn(OUT_REPO);
+    stubRelease("1.2.6");
+
+    runner.run(JOB, 1, false);
+
+    assertThat(job.getStatus()).isEqualTo(PublishJobStatus.SUCCEEDED);
+    assertThat(sent.getFirst().input().getFirst().name()).isEqualTo("package.json");
   }
 
   @Test
@@ -384,6 +471,16 @@ class PublishJobRunnerTest {
   }
 
   @Test
+  void noPublisherForRegistry_failsWithMessage() {
+    PublishJobRunner bare = runnerFor(plannerWith(List.of()));
+
+    bare.run(JOB, 1, false);
+
+    assertFailed("no publisher for NPM");
+    assertThat(sent).isEmpty();
+  }
+
+  @Test
   void permanentFailure_finishesFailedWithoutRetry() {
     stubRelease("9.9.9");
 
@@ -411,8 +508,7 @@ class PublishJobRunnerTest {
             ErrorCode.VCS_RATE_LIMITED, "rate", Map.of(), new RuntimeException("inner")));
 
     TransientException thrown =
-        org.assertj.core.api.Assertions.catchThrowableOfType(
-            () -> runner.run(JOB, 1, false), TransientException.class);
+        catchThrowableOfType(() -> runner.run(JOB, 1, false), TransientException.class);
 
     assertThat(thrown).isNotNull();
     assertThat(thrown.getCause()).isNull();
@@ -424,13 +520,12 @@ class PublishJobRunnerTest {
   void sandboxInfraError_routedToRetryQueue_withNextAttempt() {
     when(sandbox.run(any(), any()))
         .thenThrow(new SandboxInfraException("docker is down", new IOException("socket")));
-    var rabbit = mock(org.springframework.amqp.rabbit.core.RabbitTemplate.class);
+    var rabbit = mock(RabbitTemplate.class);
     var router =
         new PublishRetryRouter(jobs, planner, new PublishLogStore(storage), finisher, rabbit);
 
     TransientException failure =
-        org.assertj.core.api.Assertions.catchThrowableOfType(
-            () -> runner.run(JOB, 1, false), TransientException.class);
+        catchThrowableOfType(() -> runner.run(JOB, 1, false), TransientException.class);
     router.route(new PublishJob(JOB, 1), failure);
 
     verify(rabbit).convertAndSend("", Queues.PUBLISH_RETRY_QUEUE, new PublishJob(JOB, 2));
@@ -440,13 +535,12 @@ class PublishJobRunnerTest {
   @Test
   void retriesExhausted_finishesFailed_andSendsToDlq() {
     when(sandbox.run(any(), any())).thenThrow(new SandboxInfraException("docker is down", null));
-    var rabbit = mock(org.springframework.amqp.rabbit.core.RabbitTemplate.class);
+    var rabbit = mock(RabbitTemplate.class);
     var router =
         new PublishRetryRouter(jobs, planner, new PublishLogStore(storage), finisher, rabbit);
 
     TransientException failure =
-        org.assertj.core.api.Assertions.catchThrowableOfType(
-            () -> runner.run(JOB, 1, false), TransientException.class);
+        catchThrowableOfType(() -> runner.run(JOB, 1, false), TransientException.class);
     router.route(new PublishJob(JOB, Queues.MAX_ATTEMPTS), failure);
 
     assertThat(job.getStatus()).isEqualTo(PublishJobStatus.FAILED);
@@ -504,6 +598,7 @@ class PublishJobRunnerTest {
     assertThat(storage.objects.values()).noneMatch(bytes -> contains(bytes, TOKEN));
     assertThat(job.getRegistryUrl()).doesNotContain(TOKEN);
     assertThat(job.getLogRef()).doesNotContain(TOKEN);
+    SecretLogs.assertNoSecret(logs.list, TOKEN);
   }
 
   @Test
@@ -512,22 +607,52 @@ class PublishJobRunnerTest {
         .thenThrow(new IllegalStateException("create failed with " + TOKEN));
 
     TransientException thrown =
-        org.assertj.core.api.Assertions.catchThrowableOfType(
-            () -> runner.run(JOB, 1, false), TransientException.class);
+        catchThrowableOfType(() -> runner.run(JOB, 1, false), TransientException.class);
 
     assertThat(thrown).isNotNull();
     assertThat(thrown.getCause()).isNull();
     assertThat(thrown.getMessage()).doesNotContain(TOKEN);
     assertThat(storage.objects).isEmpty();
     assertThat(job.getStatus()).isEqualTo(PublishJobStatus.RUNNING);
+    SecretLogs.assertNoSecret(logs.list, TOKEN);
   }
 
   @Test
   void storageFailureOnLogUpload_isTransient_andJobStaysRunning() {
     storage.failWith(new StorageException("storage down", null));
 
-    assertThatThrownBy(() -> runner.run(JOB, 1, false)).isInstanceOf(TransientException.class);
+    TransientException thrown =
+        catchThrowableOfType(() -> runner.run(JOB, 1, false), TransientException.class);
 
+    assertThat(thrown).isNotNull();
+    assertThat(thrown.getCause()).isNull();
+    assertThat(thrown.getMessage())
+        .isEqualTo("publish job job1 failed transiently (StorageException)");
+    assertThat(job.getStatus()).isEqualTo(PublishJobStatus.RUNNING);
+  }
+
+  @Test
+  void rawStorageFailureInNotePath_ofPermanentFailure_becomesBoundedTransient() {
+    stubRelease("9.9.9");
+    storage.failWith(new IllegalStateException("s3 403 AccessDenied for bucket"));
+
+    TransientException thrown =
+        catchThrowableOfType(() -> runner.run(JOB, 1, false), TransientException.class);
+
+    assertThat(thrown).isNotNull();
+    assertThat(thrown.getCause()).isNull();
+    assertThat(thrown.getMessage()).doesNotContain("AccessDenied");
+    assertThat(job.getStatus()).isEqualTo(PublishJobStatus.RUNNING);
+    verify(finisher, never()).finish(any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void cancellationInNotePath_ofPermanentFailure_propagates() {
+    stubRelease("9.9.9");
+    var cancelled = new CancellationException("shutdown");
+    storage.failWith(cancelled);
+
+    assertThatThrownBy(() -> runner.run(JOB, 1, false)).isSameAs(cancelled);
     assertThat(job.getStatus()).isEqualTo(PublishJobStatus.RUNNING);
   }
 
@@ -545,8 +670,7 @@ class PublishJobRunnerTest {
     when(sandbox.run(any(), any())).thenThrow(new IllegalStateException("boom"));
 
     TransientException thrown =
-        org.assertj.core.api.Assertions.catchThrowableOfType(
-            () -> runner.run(JOB, 1, false), TransientException.class);
+        catchThrowableOfType(() -> runner.run(JOB, 1, false), TransientException.class);
 
     assertThat(thrown).isNotNull();
     assertThat(thrown.getCause()).isNull();
@@ -561,11 +685,59 @@ class PublishJobRunnerTest {
 
     runner.run(JOB, 1, false);
 
-    assertThat(warningsAndErrors()).noneMatch(m -> m.contains(TOKEN));
     assertThat(storedLog()).contains("****").doesNotContain(TOKEN);
+    SecretLogs.assertNoSecret(logs.list, TOKEN);
+  }
+
+  @Test
+  void noTransactionDuringVcsSandboxOrStorage_andClaimCommittedFirst() {
+    runner.run(JOB, 1, false);
+
+    assertThat(transactionsDuringIo).isEmpty();
+    assertThat(commitsAtSandbox).isGreaterThanOrEqualTo(1);
+    assertThat(transactions.commits).isEqualTo(1);
   }
 
   // helpers
+
+  private PublishJobPlanner plannerWith(List<RegistryPublisher> publishers) {
+    return new PublishJobPlanner(
+        targets, credentials, projects, runs, configs, releases, sources, publishers);
+  }
+
+  private PublishJobRunner runnerFor(PublishJobPlanner planner) {
+    return new PublishJobRunner(
+        jobs,
+        planner,
+        new PublishPackageLoader(),
+        new PublishLogStore(storage),
+        sandbox,
+        finisher,
+        transactions,
+        vcsProvider,
+        cipher);
+  }
+
+  /** The in-memory VCS, with every call checked for an open transaction. */
+  private VcsClient guardedVcs() {
+    return mock(
+        VcsClient.class,
+        (Answer<Object>)
+            invocation -> {
+              noTransactionDuring("vcs:" + invocation.getMethod().getName());
+              try {
+                return invocation.getMethod().invoke(vcs, invocation.getArguments());
+              } catch (InvocationTargetException e) {
+                throw e.getCause();
+              }
+            });
+  }
+
+  private void noTransactionDuring(String call) {
+    if (TransactionSynchronizationManager.isActualTransactionActive()) {
+      transactionsDuringIo.add(call);
+    }
+  }
 
   private void stubRelease(String version) {
     SdkVersion release = releaseOf(version);
@@ -578,15 +750,17 @@ class PublishJobRunnerTest {
     return release;
   }
 
-  private void seed(String tag, Map<String, String> files) {
+  private void seed(String repo, String tag, Map<String, String> files) {
     List<CommitFile> commit =
         files.entrySet().stream().map(e -> new CommitFile(e.getKey(), e.getValue())).toList();
-    String sha = vcs.commitTree(REPO, "main", commit, "seed " + tag).sha();
-    vcs.createTag(REPO, tag, sha);
+    String sha = vcs.commitTree(repo, "main", commit, "seed " + tag).sha();
+    vcs.createTag(repo, tag, sha);
   }
 
-  private Object sandboxRuns(org.mockito.invocation.InvocationOnMock inv) throws IOException {
-    PublishSandboxRequest request = inv.getArgument(0);
+  private Object sandboxRuns(InvocationOnMock invocation) throws IOException {
+    noTransactionDuring("sandbox");
+    commitsAtSandbox = transactions.commits;
+    PublishSandboxRequest request = invocation.getArgument(0);
     sent.add(
         new Sent(
             job.getStatus(),
@@ -608,16 +782,17 @@ class PublishJobRunnerTest {
 
   private List<String> warnings() {
     return logs.list.stream()
-        .filter(e -> e.getLevel().toString().equals("WARN"))
+        .filter(e -> e.getLevel() == Level.WARN)
         .map(ILoggingEvent::getFormattedMessage)
         .toList();
   }
 
-  private List<String> warningsAndErrors() {
-    return logs.list.stream()
-        .filter(e -> e.getLevel().toInt() >= ch.qos.logback.classic.Level.WARN_INT)
-        .map(ILoggingEvent::getFormattedMessage)
-        .toList();
+  private static String contentOf(List<Entry> entries, String name) {
+    return entries.stream()
+        .filter(e -> e.name().equals(name))
+        .findFirst()
+        .map(e -> new String(e.content(), StandardCharsets.UTF_8))
+        .orElseThrow();
   }
 
   private static boolean contains(byte[] haystack, String needle) {
@@ -632,43 +807,5 @@ class PublishJobRunnerTest {
       }
     }
     return entries;
-  }
-
-  /** Keeps every stored object's bytes. A failure is thrown on each put once set. */
-  private static final class FakeStorage implements ArtifactStorage {
-
-    final Map<String, byte[]> objects = new java.util.LinkedHashMap<>();
-    private RuntimeException failure;
-
-    void failWith(RuntimeException error) {
-      failure = error;
-    }
-
-    @Override
-    public void put(String key, Path file) {
-      if (failure != null) {
-        throw failure;
-      }
-      try {
-        objects.put(key, Files.readAllBytes(file));
-      } catch (IOException e) {
-        throw new java.io.UncheckedIOException(e);
-      }
-    }
-
-    @Override
-    public InputStream get(String key) {
-      throw new UnsupportedOperationException("get");
-    }
-
-    @Override
-    public void delete(String key) {
-      throw new UnsupportedOperationException("delete");
-    }
-
-    @Override
-    public List<String> listOlderThan(String prefix, Instant cutoff) {
-      throw new UnsupportedOperationException("listOlderThan");
-    }
   }
 }

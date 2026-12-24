@@ -11,6 +11,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
+import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
@@ -19,7 +20,6 @@ import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.common.error.TransientException;
 import dev.emitkit.common.messaging.PublishJob;
 import java.time.Duration;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
 import org.junit.jupiter.api.AfterEach;
@@ -30,6 +30,7 @@ import org.slf4j.LoggerFactory;
 class PublishJobListenerTest {
 
   private static final PublishJob JOB = new PublishJob("job1", 1);
+  private static final String SECRET = "npm_T0K3N_UNIQUE_9f2c1e";
 
   private final PublishJobRunner runner = mock(PublishJobRunner.class);
   private final PublishRetryRouter router = mock(PublishRetryRouter.class);
@@ -37,9 +38,12 @@ class PublishJobListenerTest {
   private final PublishJobListener listener = new PublishJobListener(runner, router, Duration.ZERO);
   private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
   private final Logger root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
+  private Level savedLevel;
 
   @BeforeEach
   void attach() {
+    savedLevel = root.getLevel();
+    root.setLevel(Level.TRACE);
     logs.start();
     root.addAppender(logs);
   }
@@ -48,6 +52,7 @@ class PublishJobListenerTest {
   void detach() {
     root.detachAppender(logs);
     logs.stop();
+    root.setLevel(savedLevel);
   }
 
   @Test
@@ -97,15 +102,20 @@ class PublishJobListenerTest {
   }
 
   @Test
-  void logsClassNameAndJobId_notTheMessage() throws Exception {
-    doThrow(new IllegalStateException("secret-value-xyz"))
+  void logsClassNameAndJobId_noMessageNoThrowable_andOnlyJobIdInMdc() throws Exception {
+    doThrow(new IllegalStateException(SECRET))
         .when(runner)
         .run(anyString(), anyInt(), anyBoolean());
 
     listener.onJob(JOB, channel, 7L, false);
 
-    List<String> messages = logs.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
-    assertThat(messages).anyMatch(m -> m.contains("IllegalStateException") && m.contains("job1"));
-    assertThat(messages).noneMatch(m -> m.contains("secret-value-xyz"));
+    assertThat(logs.list).isNotEmpty();
+    assertThat(logs.list).anyMatch(e -> e.getFormattedMessage().contains("IllegalStateException"));
+    assertThat(logs.list).anyMatch(e -> e.getFormattedMessage().contains("job1"));
+    for (ILoggingEvent event : logs.list) {
+      assertThat(event.getThrowableProxy()).isNull();
+      assertThat(event.getMDCPropertyMap().keySet()).isSubsetOf("jobId");
+    }
+    SecretLogs.assertNoSecret(logs.list, SECRET);
   }
 }

@@ -7,8 +7,8 @@ import dev.emitkit.domain.PublishJobFinisher;
 import dev.emitkit.domain.PublishJobRecord;
 import dev.emitkit.domain.PublishJobRecordRepository;
 import dev.emitkit.domain.PublishJobStatus;
-import dev.emitkit.domain.storage.StorageException;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -72,15 +72,15 @@ class PublishRetryRouter {
     LOG.warn("publish job {} gave up after {} attempts", job.jobId(), job.attempt());
   }
 
+  /** The note's key, or null when the note cannot be stored. Cancellation still propagates. */
   private String storeNote(String jobId, String note) {
-    Optional<String> orgId =
-        jobs.findById(jobId).map(PublishJobRecord::getTargetId).flatMap(planner::orgIdOf);
-    if (orgId.isEmpty()) {
-      return null;
-    }
     try {
-      return logs.store(orgId.get(), jobId, note);
-    } catch (StorageException e) {
+      Optional<String> orgId =
+          jobs.findById(jobId).map(PublishJobRecord::getTargetId).flatMap(planner::orgIdOf);
+      return orgId.isPresent() ? logs.store(orgId.get(), jobId, note) : null;
+    } catch (CancellationException e) {
+      throw e;
+    } catch (RuntimeException e) {
       LOG.warn("the log of publish job {} could not be stored", jobId);
       return null;
     }

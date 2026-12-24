@@ -11,7 +11,6 @@ import dev.emitkit.domain.PublishJobFinisher;
 import dev.emitkit.domain.PublishJobRecord;
 import dev.emitkit.domain.PublishJobRecordRepository;
 import dev.emitkit.domain.PublishJobStatus;
-import dev.emitkit.domain.storage.StorageException;
 import dev.emitkit.vcs.VcsClient;
 import dev.emitkit.vcs.VcsProvider;
 import dev.emitkit.vcs.error.VcsNotFoundException;
@@ -134,6 +133,7 @@ class PublishJobRunner {
       PublishJobRecord job = found.get();
       if (job.getStatus() == PublishJobStatus.QUEUED) {
         job.markRunning();
+        LOG.info("publish job {} claimed on attempt {}", jobId, attempt);
         return Optional.of(job);
       }
       if (job.getStatus() == PublishJobStatus.RUNNING && (attempt > 1 || redelivered)) {
@@ -187,24 +187,25 @@ class PublishJobRunner {
     }
   }
 
-  /** Stores a note as the job's log, then fails the job. Used before the sandbox ran. */
+  /**
+   * Stores a note as the job's log, then fails the job. Used before the sandbox ran. A note that
+   * cannot be stored, whatever the storage threw, is transient: the attempts bound the retries.
+   */
   private Outcome failedBeforeSandbox(PublishJobRecord job, String note) {
-    String logRef =
-        planner
-            .orgIdOf(job.getTargetId())
-            .map(orgId -> storeNote(orgId, job.getId(), note))
-            .orElse(null);
-    return new Outcome(PublishJobStatus.FAILED, null, logRef, PUBLISH_FAILED);
-  }
-
-  /** A note that cannot be stored is transient, so the job is retried and the note tried again. */
-  private String storeNote(String orgId, String jobId, String note) {
+    String logRef;
     try {
-      return logs.store(orgId, jobId, note);
-    } catch (StorageException e) {
+      logRef =
+          planner
+              .orgIdOf(job.getTargetId())
+              .map(orgId -> logs.store(orgId, job.getId(), note))
+              .orElse(null);
+    } catch (CancellationException e) {
+      throw e;
+    } catch (RuntimeException e) {
       throw new TransientException(
-          ErrorCode.STORAGE_ERROR, transientMessage(jobId) + " (note not stored)", Map.of(), null);
+          ErrorCode.INTERNAL, transientMessage(job.getId()) + " (note not stored)", Map.of(), null);
     }
+    return new Outcome(PublishJobStatus.FAILED, null, logRef, PUBLISH_FAILED);
   }
 
   private PublishSecrets decrypt(PublishCredential credential) {

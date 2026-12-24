@@ -3,7 +3,10 @@ package dev.emitkit.worker.publish;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import dev.emitkit.vcs.FileContent;
@@ -12,13 +15,16 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.junit.jupiter.api.Test;
 
 class PublishPackageLoaderTest {
 
+  private static final String REPO = "acme/api";
   private static final String DIR = ".emitkit/sdk/typescript/";
   private static final String TAG = "sdk/v1.2.3";
 
@@ -32,22 +38,43 @@ class PublishPackageLoaderTest {
     files.put(DIR + "src/index.ts", "export {};");
     stub(files);
 
-    try (var loaded = loader.load(vcs, "acme/api", TAG, DIR)) {
+    try (var loaded = loader.load(vcs, REPO, TAG, DIR)) {
       assertThat(entries(loaded.inputTar())).containsExactly("package.json", "src/index.ts");
       assertThat(Files.readString(loaded.dir().resolve("src/index.ts"))).isEqualTo("export {};");
     }
   }
 
   @Test
+  void readsEveryFileAtTheTagRef_neverTheBranch() {
+    stub(Map.of(DIR + "package.json", "{}"));
+
+    loader.load(vcs, REPO, TAG, DIR).close();
+
+    verify(vcs).listBlobShas(REPO, TAG, DIR);
+    verify(vcs).getFile(REPO, DIR + "package.json", TAG);
+    verify(vcs, never()).getFile(anyString(), anyString(), eq("main"));
+  }
+
+  @Test
   void closeDeletesTheTempFiles() {
     stub(Map.of(DIR + "package.json", "{}"));
-    var loaded = loader.load(vcs, "acme/api", TAG, DIR);
+    var loaded = loader.load(vcs, REPO, TAG, DIR);
     Path root = loaded.dir().getParent();
 
     loaded.close();
 
     assertThat(root).doesNotExist();
     assertThat(loaded.inputTar()).doesNotExist();
+  }
+
+  @Test
+  void pathOver100Bytes_roundTripsWithItsFullName() throws IOException {
+    String name = "src/" + "a".repeat(120) + ".ts";
+    stub(Map.of(DIR + "package.json", "{}", DIR + name, "export {};"));
+
+    try (var loaded = loader.load(vcs, REPO, TAG, DIR)) {
+      assertThat(entries(loaded.inputTar())).contains(name);
+    }
   }
 
   @Test
@@ -59,7 +86,7 @@ class PublishPackageLoaderTest {
     }
     stub(files);
 
-    assertThatThrownBy(() -> loader.load(vcs, "acme/api", TAG, DIR))
+    assertThatThrownBy(() -> loader.load(vcs, REPO, TAG, DIR))
         .isInstanceOf(PermanentPublishException.class)
         .hasMessage("package is too large");
   }
@@ -72,39 +99,51 @@ class PublishPackageLoaderTest {
     }
     stub(files);
 
-    assertThatThrownBy(() -> loader.load(vcs, "acme/api", TAG, DIR))
+    assertThatThrownBy(() -> loader.load(vcs, REPO, TAG, DIR))
         .isInstanceOf(PermanentPublishException.class)
         .hasMessage("package is too large");
   }
 
   @Test
-  void pathEscapingTheDir_rejected() {
+  void pathEscapingTheDir_rejected_andTempDirRemoved() throws IOException {
     stub(Map.of(DIR + "../../../escape.txt", "x"));
+    List<Path> before = publishTempDirs();
 
-    assertThatThrownBy(() -> loader.load(vcs, "acme/api", TAG, DIR))
+    assertThatThrownBy(() -> loader.load(vcs, REPO, TAG, DIR))
         .isInstanceOf(PermanentPublishException.class)
         .hasMessageContaining("leaves the package directory");
+    assertThat(publishTempDirs()).containsExactlyInAnyOrderElementsOf(before);
   }
 
   @Test
   void emptyListing_failsPermanently() {
     stub(Map.of());
 
-    assertThatThrownBy(() -> loader.load(vcs, "acme/api", TAG, DIR))
+    assertThatThrownBy(() -> loader.load(vcs, REPO, TAG, DIR))
         .isInstanceOf(PermanentPublishException.class)
         .hasMessage("no package at " + DIR + " in " + TAG);
   }
 
-  /** Lists the given paths under {@link #DIR} and serves their content. */
+  /** Lists the given paths under {@link #DIR} at {@link #TAG} and serves their content. */
   private void stub(Map<String, String> files) {
     Map<String, String> shas = new LinkedHashMap<>();
-    files.forEach((path, content) -> shas.put(path, "sha-" + path.hashCode()));
-    when(vcs.listBlobShas(anyString(), anyString(), anyString())).thenReturn(shas);
-    when(vcs.getFile(anyString(), anyString(), anyString()))
-        .thenAnswer(inv -> new FileContent(files.get(inv.getArgument(1, String.class)), "sha"));
+    for (Map.Entry<String, String> file : files.entrySet()) {
+      shas.put(file.getKey(), "sha-" + file.getKey().hashCode());
+      when(vcs.getFile(REPO, file.getKey(), TAG))
+          .thenReturn(new FileContent(file.getValue(), "sha"));
+    }
+    when(vcs.listBlobShas(REPO, TAG, DIR)).thenReturn(shas);
   }
 
-  private static java.util.List<String> entries(Path tar) throws IOException {
+  private static List<Path> publishTempDirs() throws IOException {
+    try (Stream<Path> dirs = Files.list(Path.of(System.getProperty("java.io.tmpdir")))) {
+      return dirs.filter(p -> p.getFileName().toString().startsWith("publish-"))
+          .filter(Files::isDirectory)
+          .toList();
+    }
+  }
+
+  private static List<String> entries(Path tar) throws IOException {
     var names = new java.util.ArrayList<String>();
     try (TarArchiveInputStream in = new TarArchiveInputStream(Files.newInputStream(tar))) {
       for (TarArchiveEntry e = in.getNextEntry(); e != null; e = in.getNextEntry()) {
