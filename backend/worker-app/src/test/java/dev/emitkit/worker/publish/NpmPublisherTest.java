@@ -27,13 +27,11 @@ class NpmPublisherTest {
 
   @Test
   void command_installsBuildsThenPublishesWithUserconfigOnTmpfs() {
-    String command = publisher(REGISTRY).command(target("1.0.0"));
-
-    assertThat(command)
-        .startsWith(
-            "npm install --ignore-scripts --no-audit --no-fund && npm run build && npm publish ")
-        .contains("--ignore-scripts --registry '" + REGISTRY + "'")
-        .endsWith("--userconfig /run/publish/.npmrc");
+    assertThat(publisher(REGISTRY).command(target("1.0.0")))
+        .isEqualTo(
+            "npm install --ignore-scripts --no-audit --no-fund && npm run build"
+                + " && npm publish --access public --ignore-scripts"
+                + " --registry 'https://registry.npmjs.org' --userconfig /run/publish/.npmrc");
   }
 
   @Test
@@ -62,6 +60,14 @@ class NpmPublisherTest {
         .isEqualTo("//npm.example.test/npm/:_authToken=" + TOKEN + "\n");
     assertThat(npmrc(publisher("https://npm.example.test/npm"), TOKEN))
         .isEqualTo("//npm.example.test/npm/:_authToken=" + TOKEN + "\n");
+  }
+
+  @Test
+  void credentialFiles_hostIsLowerCaseAndDefaultPortDropped() {
+    assertThat(npmrc(publisher("https://Registry.NPMJS.org:443/"), TOKEN))
+        .isEqualTo("//registry.npmjs.org/:_authToken=" + TOKEN + "\n");
+    assertThat(npmrc(publisher("http://Verdaccio:80"), TOKEN))
+        .isEqualTo("//verdaccio/:_authToken=" + TOKEN + "\n");
   }
 
   @Test
@@ -182,15 +188,97 @@ class NpmPublisherTest {
   }
 
   @Test
-  void verifyPackage_versionMatches_passes() throws IOException {
-    write("{\"name\":\"emitkit-it-pkg\",\"version\":\"1.0.0\"}");
+  void classify_npmjsPreviouslyPublishedLine_isSkipped() {
+    PublishOutcome outcome =
+        publisher(REGISTRY)
+            .classify(
+                1,
+                "npm error code E403\n"
+                    + "npm error 403 403 Forbidden - PUT https://registry.npmjs.org/x - You cannot"
+                    + " publish over the previously published versions: 1.0.0.\n");
+
+    assertThat(outcome).isEqualTo(new PublishOutcome(Status.SKIPPED, null));
+  }
+
+  @Test
+  void classify_buildFailureWithPhraseOnPlainLine_isFailed() {
+    PublishOutcome outcome =
+        publisher(REGISTRY)
+            .classify(
+                1,
+                "> emitkit-it-pkg@1.0.0 build\n"
+                    + "> node build.js\n"
+                    + "Error: package already present in dist, previously published versions\n"
+                    + "npm error code 1\n"
+                    + "npm error command failed\n");
+
+    assertThat(outcome).isEqualTo(new PublishOutcome(Status.FAILED, null));
+  }
+
+  @Test
+  void classify_legacyNpmErrLine_alreadyPresent_isSkipped() {
+    PublishOutcome outcome =
+        publisher(REGISTRY)
+            .classify(1, "npm ERR! 409 Conflict - this package is already present\n");
+
+    assertThat(outcome).isEqualTo(new PublishOutcome(Status.SKIPPED, null));
+  }
+
+  @Test
+  void verifyPackage_versionAndFilesMatch_passes() throws IOException {
+    write("{\"name\":\"emitkit-it-pkg\",\"version\":\"1.0.0\",\"files\":[\"dist\"]}");
 
     publisher(REGISTRY).verifyPackage(dir, target("1.0.0"));
   }
 
   @Test
-  void verifyPackage_versionMismatch_namesBothVersionsOnly() throws IOException {
+  void verifyPackage_malformedJson_rejectedAsUnreadable() throws IOException {
+    write("{\"version\":");
+
+    assertThatThrownBy(() -> publisher(REGISTRY).verifyPackage(dir, target("1.0.0")))
+        .isInstanceOf(PermanentPublishException.class)
+        .hasMessage("package.json is missing or unreadable");
+  }
+
+  @Test
+  void verifyPackage_noVersion_rejected() throws IOException {
+    write("{\"name\":\"emitkit-it-pkg\",\"files\":[\"dist\"]}");
+
+    assertThatThrownBy(() -> publisher(REGISTRY).verifyPackage(dir, target("1.0.0")))
+        .isInstanceOf(PermanentPublishException.class)
+        .hasMessage("package.json has no version");
+  }
+
+  @Test
+  void verifyPackage_noFilesList_rejected() throws IOException {
     write("{\"name\":\"emitkit-it-pkg\",\"version\":\"1.0.0\"}");
+
+    assertThatThrownBy(() -> publisher(REGISTRY).verifyPackage(dir, target("1.0.0")))
+        .isInstanceOf(PermanentPublishException.class)
+        .hasMessage("package.json has no files list");
+  }
+
+  @Test
+  void verifyPackage_emptyFilesList_rejected() throws IOException {
+    write("{\"version\":\"1.0.0\",\"files\":[]}");
+
+    assertThatThrownBy(() -> publisher(REGISTRY).verifyPackage(dir, target("1.0.0")))
+        .isInstanceOf(PermanentPublishException.class)
+        .hasMessage("package.json has no files list");
+  }
+
+  @Test
+  void verifyPackage_filesNotAnArray_rejected() throws IOException {
+    write("{\"version\":\"1.0.0\",\"files\":\"dist\"}");
+
+    assertThatThrownBy(() -> publisher(REGISTRY).verifyPackage(dir, target("1.0.0")))
+        .isInstanceOf(PermanentPublishException.class)
+        .hasMessage("package.json has no files list");
+  }
+
+  @Test
+  void verifyPackage_versionMismatch_namesBothVersionsOnly() throws IOException {
+    write("{\"name\":\"emitkit-it-pkg\",\"version\":\"1.0.0\",\"files\":[\"dist\"]}");
 
     assertThatThrownBy(() -> publisher(REGISTRY).verifyPackage(dir, target("2.0.0")))
         .isInstanceOf(PermanentPublishException.class)
@@ -198,10 +286,27 @@ class NpmPublisherTest {
   }
 
   @Test
+  void verifyPackage_repoVersionWithControlsAndLength_isStrippedAndCapped() throws IOException {
+    write("{\"version\":\"9.9.9\\u0007\\n" + "a".repeat(100) + "\",\"files\":[\"dist\"]}");
+
+    assertThatThrownBy(() -> publisher(REGISTRY).verifyPackage(dir, target("2.0.0")))
+        .isInstanceOf(PermanentPublishException.class)
+        .hasMessage(
+            "package.json version 9.9.9" + "a".repeat(59) + " does not match release 2.0.0");
+  }
+
+  @Test
   void verifyPackage_missingOrUnreadablePackageJson_rejected() {
     assertThatThrownBy(() -> publisher(REGISTRY).verifyPackage(dir, target("1.0.0")))
         .isInstanceOf(PermanentPublishException.class)
         .hasMessage("package.json is missing or unreadable");
+  }
+
+  @Test
+  void constructor_registryWithoutHost_rejected() {
+    assertThatThrownBy(() -> publisher("registry-without-host"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("npm.url must name a host");
   }
 
   @Test

@@ -102,9 +102,13 @@ public final class PublishStack implements AutoCloseable {
     try {
       stack.up();
       return stack;
-    } catch (RuntimeException e) {
-      stack.close();
-      throw e;
+    } catch (Throwable failure) {
+      try {
+        stack.close();
+      } catch (RuntimeException | Error cleanup) {
+        failure.addSuppressed(cleanup);
+      }
+      throw failure;
     }
   }
 
@@ -160,16 +164,39 @@ public final class PublishStack implements AutoCloseable {
 
   @Override
   public void close() {
+    // Each step runs even when an earlier one fails. The first failure is thrown, the rest are
+    // attached to it.
+    List<RuntimeException> failures = new ArrayList<>();
+    if (verdaccioId != null) {
+      // Verdaccio declares its storage as a volume, which a plain remove leaves behind.
+      attempt(
+          failures,
+          () ->
+              removeQuietly(() ->
+                  docker
+                      .removeContainerCmd(verdaccioId)
+                      .withForce(true)
+                      .withRemoveVolumes(true)
+                      .exec()));
+    }
+    if (imageBuilt) {
+      attempt(
+          failures, () -> removeQuietly(() -> docker.removeImageCmd(IMAGE).withForce(true).exec()));
+    }
+    attempt(failures, () -> compose("down", "-v", "--remove-orphans"));
+    attempt(failures, () -> closeQuietly(docker));
+    if (!failures.isEmpty()) {
+      RuntimeException first = failures.get(0);
+      failures.stream().skip(1).forEach(first::addSuppressed);
+      throw first;
+    }
+  }
+
+  private static void attempt(List<RuntimeException> failures, Runnable step) {
     try {
-      if (verdaccioId != null) {
-        removeQuietly(() -> docker.removeContainerCmd(verdaccioId).withForce(true).exec());
-      }
-      if (imageBuilt) {
-        removeQuietly(() -> docker.removeImageCmd(IMAGE).withForce(true).exec());
-      }
-      compose("down", "-v", "--remove-orphans");
-    } finally {
-      closeQuietly(docker);
+      step.run();
+    } catch (RuntimeException e) {
+      failures.add(e);
     }
   }
 

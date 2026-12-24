@@ -7,6 +7,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -28,8 +29,10 @@ public class NpmPublisher implements RegistryPublisher {
   private static final String USERCONFIG = "/run/publish/.npmrc";
   private static final Pattern SUCCESS_LINE =
       Pattern.compile("(?m)^\\+ ((?:@[^/\\s]+/)?[^@\\s]+)@(\\S+)\\s*$");
+  private static final Pattern NPM_ERROR_LINE = Pattern.compile("(?m)^npm (?:error|ERR!).*$");
   private static final Pattern ALREADY_PUBLISHED =
       Pattern.compile("EPUBLISHCONFLICT|previously published versions|already present");
+  private static final int MAX_SHOWN_VERSION = 64;
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
   private final String registry;
@@ -54,8 +57,15 @@ public class NpmPublisher implements RegistryPublisher {
     if (token == null || token.isBlank() || token.indexOf('\n') >= 0 || token.indexOf('\r') >= 0) {
       throw new PermanentPublishException("npm token is missing or malformed");
     }
+    // npm keys the token by the lower-case host, and without a default port (443 or 80).
     URI uri = URI.create(registry);
-    String authority = uri.getHost() + (uri.getPort() == -1 ? "" : ":" + uri.getPort());
+    String scheme = uri.getScheme().toLowerCase(Locale.ROOT);
+    int port = uri.getPort();
+    boolean defaultPort =
+        port == -1
+            || (scheme.equals("https") && port == 443)
+            || (scheme.equals("http") && port == 80);
+    String authority = uri.getHost().toLowerCase(Locale.ROOT) + (defaultPort ? "" : ":" + port);
     String line = "//" + authority + uri.getPath() + "/:_authToken=" + token + "\n";
     return Map.of(NPMRC, line.getBytes(StandardCharsets.UTF_8));
   }
@@ -71,8 +81,9 @@ public class NpmPublisher implements RegistryPublisher {
 
   /**
    * Success needs exit 0 and npm's {@code + name@version} line. The last such line names the
-   * package. A conflict or an already-published message on a non-zero exit is SKIPPED. Anything
-   * else, including a bare E403 or E401, is FAILED.
+   * package. On a non-zero exit, a conflict or already-published message on one of npm's own error
+   * lines is SKIPPED. Anything else, including a bare E403 or E401, or the same words in a build's
+   * output, is FAILED.
    */
   @Override
   public PublishOutcome classify(int exitCode, String output) {
@@ -87,10 +98,20 @@ public class NpmPublisher implements RegistryPublisher {
       String url = name == null ? null : registry + "/" + name + "/" + version;
       return new PublishOutcome(PublishOutcome.Status.SUCCEEDED, url);
     }
-    if (ALREADY_PUBLISHED.matcher(output).find()) {
+    if (npmReportsAlreadyPublished(output)) {
       return new PublishOutcome(PublishOutcome.Status.SKIPPED, null);
     }
     return new PublishOutcome(PublishOutcome.Status.FAILED, null);
+  }
+
+  private static boolean npmReportsAlreadyPublished(String output) {
+    Matcher line = NPM_ERROR_LINE.matcher(output);
+    while (line.find()) {
+      if (ALREADY_PUBLISHED.matcher(line.group()).find()) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @Override
@@ -106,12 +127,28 @@ public class NpmPublisher implements RegistryPublisher {
       throw new PermanentPublishException("package.json has no version");
     }
     if (!version.asString().equals(target.version())) {
+      // The version is repo-controlled, so it is shown without control characters and capped.
       throw new PermanentPublishException(
           "package.json version "
-              + version.asString()
+              + shown(version.asString())
               + " does not match release "
               + target.version());
     }
+    // Without a files list npm publishes everything in the directory, sandbox files included.
+    JsonNode files = root.path("files");
+    if (!files.isArray() || files.size() == 0) {
+      throw new PermanentPublishException("package.json has no files list");
+    }
+  }
+
+  private static String shown(String value) {
+    StringBuilder shown = new StringBuilder();
+    value
+        .codePoints()
+        .filter(c -> !Character.isISOControl(c))
+        .limit(MAX_SHOWN_VERSION)
+        .forEach(shown::appendCodePoint);
+    return shown.toString();
   }
 
   private static String shellQuote(String value) {
