@@ -27,9 +27,9 @@ public class ProjectPublishTarget extends BaseEntity {
   @Column(name = "credential_id", nullable = false, length = 26)
   private String credentialId;
 
-  /** {@code ON_MERGE} or {@code MANUAL}, checked by the database. */
+  @Enumerated(EnumType.STRING)
   @Column(name = "mode", nullable = false, length = 20)
-  private String mode;
+  private PublishMode mode;
 
   @Column(name = "enabled", nullable = false)
   private boolean enabled = true;
@@ -47,7 +47,7 @@ public class ProjectPublishTarget extends BaseEntity {
       String specSourceId,
       PublishGenerator generator,
       String credentialId,
-      String mode) {
+      PublishMode mode) {
     super(id);
     this.projectId = projectId;
     this.specSourceId = specSourceId;
@@ -72,8 +72,16 @@ public class ProjectPublishTarget extends BaseEntity {
     return credentialId;
   }
 
-  public String getMode() {
+  public void setCredentialId(String credentialId) {
+    this.credentialId = credentialId;
+  }
+
+  public PublishMode getMode() {
     return mode;
+  }
+
+  public void setMode(PublishMode mode) {
+    this.mode = mode;
   }
 
   public boolean isEnabled() {

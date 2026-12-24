@@ -7,4 +7,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 public interface PublishJobRecordRepository extends JpaRepository<PublishJobRecord, String> {
 
   List<PublishJobRecord> findByRunId(String runId);
+
+  /** Whether any job, in any state, was ever queued for this target. */
+  boolean existsByTargetId(String targetId);
 }

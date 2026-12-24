@@ -109,7 +109,7 @@ class PUB01SchemaIT extends PostgresIT {
                     Ids.newUlid(),
                     PublishGenerator.TYPESCRIPT,
                     cred.getId(),
-                    "ON_MERGE")))
+                    PublishMode.ON_MERGE)))
         .isInstanceOf(DataIntegrityViolationException.class);
   }
 
@@ -196,7 +196,7 @@ class PUB01SchemaIT extends PostgresIT {
                 extra.getId(),
                 PublishGenerator.TYPESCRIPT,
                 cred.getId(),
-                "ON_MERGE"));
+                PublishMode.ON_MERGE));
     jobs.saveAndFlush(newJob(target));
 
     jdbc.update("DELETE FROM spec_sources WHERE id = ?", extra.getId());
@@ -263,7 +263,12 @@ class PUB01SchemaIT extends PostgresIT {
   private ProjectPublishTarget saveTarget(String credentialId, PublishGenerator generator) {
     return targets.saveAndFlush(
         new ProjectPublishTarget(
-            null, project.getId(), defaultSource.getId(), generator, credentialId, "ON_MERGE"));
+            null,
+            project.getId(),
+            defaultSource.getId(),
+            generator,
+            credentialId,
+            PublishMode.ON_MERGE));
   }
 
   private PublishJobRecord newJob(ProjectPublishTarget target) {

@@ -1764,6 +1764,22 @@
         ],
         "type": "object"
       },
+      "PublishGenerator": {
+        "enum": [
+          "TYPESCRIPT",
+          "PYTHON",
+          "JAVA",
+          "KOTLIN"
+        ],
+        "type": "string"
+      },
+      "PublishMode": {
+        "enum": [
+          "ON_MERGE",
+          "MANUAL"
+        ],
+        "type": "string"
+      },
       "PublishRegistry": {
         "enum": [
           "NPM",
@@ -1771,6 +1787,96 @@
           "MAVEN_CENTRAL"
         ],
         "type": "string"
+      },
+      "PublishTargetEntry": {
+        "properties": {
+          "credentialId": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "generator": {
+            "$ref": "#/components/schemas/PublishGenerator"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PublishMode"
+          },
+          "specSourceId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "credentialId",
+          "enabled",
+          "generator",
+          "mode",
+          "specSourceId"
+        ],
+        "type": "object"
+      },
+      "PublishTargetList": {
+        "properties": {
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/PublishTargetResponse"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "targets"
+        ],
+        "type": "object"
+      },
+      "PublishTargetRequest": {
+        "properties": {
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/PublishTargetEntry"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "targets"
+        ],
+        "type": "object"
+      },
+      "PublishTargetResponse": {
+        "properties": {
+          "credentialId": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "generator": {
+            "$ref": "#/components/schemas/PublishGenerator"
+          },
+          "id": {
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PublishMode"
+          },
+          "registry": {
+            "$ref": "#/components/schemas/PublishRegistry"
+          },
+          "specSourceId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "credentialId",
+          "enabled",
+          "generator",
+          "id",
+          "mode",
+          "registry",
+          "specSourceId"
+        ],
+        "type": "object"
       },
       "QueueView": {
         "properties": {
@@ -4373,6 +4479,76 @@
         "summary": "Replace the generation settings of a project",
         "tags": [
           "Project config"
+        ]
+      }
+    },
+    "/projects/{id}/publish-targets": {
+      "get": {
+        "operationId": "listPublishTargets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishTargetList"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "List the publish targets of a project",
+        "tags": [
+          "Publishing"
+        ]
+      },
+      "put": {
+        "operationId": "replacePublishTargets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishTargetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishTargetList"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Replace the publish targets of a project; a target left out is deleted, or disabled when it has publish jobs",
+        "tags": [
+          "Publishing"
         ]
       }
     },

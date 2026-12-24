@@ -42,6 +42,7 @@ import dev.emitkit.domain.ProjectPublishTarget;
 import dev.emitkit.domain.ProjectPublishTargetRepository;
 import dev.emitkit.domain.ProjectRepository;
 import dev.emitkit.domain.PublishGenerator;
+import dev.emitkit.domain.PublishMode;
 import dev.emitkit.domain.RoleSource;
 import dev.emitkit.domain.SpecSourceRepository;
 import dev.emitkit.domain.User;
@@ -303,7 +304,7 @@ class PUB01CredentialsIT {
     String sourceId = sources.findDefault(project.getId()).orElseThrow().getId();
     targets.save(
         new ProjectPublishTarget(
-            null, project.getId(), sourceId, PublishGenerator.TYPESCRIPT, id, "MANUAL"));
+            null, project.getId(), sourceId, PublishGenerator.TYPESCRIPT, id, PublishMode.MANUAL));
 
     deleteCredential(f.org(), f.admin(), id)
         .andExpect(status().isConflict())
