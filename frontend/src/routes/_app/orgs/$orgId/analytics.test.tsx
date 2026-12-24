@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, expect, it } from "vitest";
 import type { components } from "@/lib/api/generated/schema";
+import { analyticsHandler } from "@/test/msw/handlers/analytics";
 import { defaultMe } from "@/test/msw/handlers/me";
 import { server } from "@/test/msw/server";
 import { renderRoute, stubViewport } from "@/test/renderRoute";
@@ -16,7 +17,10 @@ function signedIn(orgs: Org[], features: components["schemas"]["FeatureFlag"][])
   server.use(http.get("/api/v1/me", () => HttpResponse.json({ ...defaultMe, orgs, features })));
 }
 
-beforeEach(() => stubViewport());
+beforeEach(() => {
+  stubViewport();
+  server.use(analyticsHandler, http.get("/api/v1/orgs/:orgId/projects", () => HttpResponse.json({ items: [], nextCursor: null })));
+});
 
 it("renders the 404 page when ANALYTICS is off for the org", async () => {
   signedIn([org1Admin], []);
@@ -30,6 +34,14 @@ it("renders the page when ANALYTICS is on for the org", async () => {
   renderRoute("/orgs/org1/analytics");
 
   expect(await screen.findByRole("heading", { name: "Analytics" })).toBeInTheDocument();
+});
+
+it("opening ?range=7 selects 7 days", async () => {
+  signedIn([org1Admin], ["ANALYTICS"]);
+  renderRoute("/orgs/org1/analytics?range=7");
+
+  expect(await screen.findByRole("radio", { name: "7 days" })).toBeChecked();
+  expect(screen.getByRole("radio", { name: "30 days" })).not.toBeChecked();
 });
 
 it("falls back to range 30 for an unknown range value", async () => {

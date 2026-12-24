@@ -1,7 +1,10 @@
+import { useQuery } from "@tanstack/react-query";
+import { failureFeedback } from "@/lib/api/appError";
 import { usePermission } from "@/lib/auth/permissions";
-import { NoAccessState, PageHeader } from "@/ui";
+import { ErrorState, NoAccessState, PageHeader, Skeleton } from "@/ui";
+import { analyticsQuery } from "./api";
 import { AnalyticsFilters } from "./AnalyticsFilters";
-import type { AnalyticsSearch, RangeDays } from "./range";
+import { type AnalyticsSearch, type RangeDays, rangeDates } from "./range";
 
 export interface AnalyticsPageProps {
   orgId: string;
@@ -19,10 +22,27 @@ export function AnalyticsPage({ orgId, range, projectId, onSearchChange }: Analy
     <div className="flex flex-col gap-6">
       <PageHeader title="Analytics" description="Runs, success and timing across this organization." />
       {canView ? (
-        <AnalyticsFilters range={range} onRangeChange={(next) => onSearchChange({ range: next, projectId })} />
+        <AnalyticsContent orgId={orgId} range={range} projectId={projectId} onSearchChange={onSearchChange} />
       ) : (
         <NoAccessState action="view analytics" />
       )}
     </div>
+  );
+}
+
+/** Mounted only for a user who may view analytics, so the report is never requested for anyone else. */
+function AnalyticsContent({ orgId, range, projectId, onSearchChange }: AnalyticsPageProps) {
+  const report = useQuery(analyticsQuery(orgId, { projectId, ...rangeDates(range, new Date()) }));
+
+  return (
+    <>
+      <AnalyticsFilters orgId={orgId} search={{ range, projectId }} onChange={onSearchChange} />
+      {report.isPending && (
+        <div role="status" aria-label="Loading analytics" aria-busy="true">
+          <Skeleton className="h-64" />
+        </div>
+      )}
+      {report.isError && <ErrorState error={failureFeedback(report.error)} onRetry={() => void report.refetch()} />}
+    </>
   );
 }

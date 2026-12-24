@@ -22,6 +22,8 @@ export const qk = {
   projects: {
     forOrg: (orgId: string) => ["orgs", orgId, "projects"],
     list: (orgId: string, q: Record<string, unknown> = {}) => ["orgs", orgId, "projects", q],
+    /** Every project of the org, for a picker. Under forOrg, so invalidating forOrg refreshes it. */
+    options: (orgId: string) => ["orgs", orgId, "projects", "options"],
     one: (id: string) => ["projects", id],
     config: (id: string) => ["projects", id, "config"],
     spec: (id: string) => ["projects", id, "spec"],
@@ -38,6 +40,10 @@ export const qk = {
     lint: (id: string) => ["runs", id, "lint"],
   },
   versions: (projectId: string) => ["projects", projectId, "versions"],
+  analytics: {
+    /** One day-by-day report. projectId is "all" when the report covers every project. */
+    report: (orgId: string, projectId: string, from: string, to: string) => ["orgs", orgId, "analytics", projectId, from, to],
+  },
   /** Lint issues for one text. The text is the key, so an unchanged text is linted once. */
   lint: (content: string) => ["lint", content],
   /** Browser-side validation findings for one text. */

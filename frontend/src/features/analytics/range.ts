@@ -1,7 +1,7 @@
-/** The day windows the dashboard offers. */
-export type RangeDays = 7 | 30 | 90;
+/** The day windows the dashboard offers. The type is derived, so the list is the only place to change. */
+export const RANGE_OPTIONS = [7, 30, 90] as const;
 
-export const RANGE_OPTIONS: readonly RangeDays[] = [7, 30, 90];
+export type RangeDays = (typeof RANGE_OPTIONS)[number];
 
 const DEFAULT_RANGE: RangeDays = 30;
 const DAY_MS = 86_400_000;
@@ -22,7 +22,7 @@ export function rangeDates(range: number, today: Date): { from: string; to: stri
 /** Reads the range. The router parses `?range=90` as a number; anything but 7, 30 or 90 falls back to 30. */
 export function parseRange(value: unknown): RangeDays {
   const days = typeof value === "string" ? Number(value) : value;
-  return days === 7 || days === 30 || days === 90 ? days : DEFAULT_RANGE;
+  return RANGE_OPTIONS.find((option) => option === days) ?? DEFAULT_RANGE;
 }
 
 /** Route `validateSearch`. Always returns a valid range, and reads a numeric projectId as text. */

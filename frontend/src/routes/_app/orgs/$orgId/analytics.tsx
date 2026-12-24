@@ -21,9 +21,7 @@ function AnalyticsRoute() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   return (
-    // Keyed by org: a switch changes only the params, so a filter from the last org does not carry over.
     <AnalyticsPage
-      key={orgId}
       orgId={orgId}
       range={search.range}
       projectId={search.projectId}
