@@ -20,7 +20,7 @@ export function analyticsReport(from: string, to: string, overrides: Partial<Ana
       successRate: (runs - failed) / runs,
       p50Ms: 40_000 + i * 500,
       p95Ms: 90_000 + i * 700,
-      stepP95Ms: { LINT_SPEC: 800, GENERATE: 30_000 + i * 100 },
+      stepP95Ms: { LINT_SPEC: 800, RUN_GENERATORS: 30_000 + i * 100 },
       breakingCount: i % 7 === 0 ? 1 : 0,
       versionsReleased: i % 3 === 0 ? 1 : 0,
     });

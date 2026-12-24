@@ -119,18 +119,27 @@ it("offers a project from the second page of the list", async () => {
   expect(projectRequests[0]?.get("limit")).toBe("100");
 });
 
-it("a failed project list keeps All projects working and shows Unknown project for the URL's project", async () => {
+it("a failed project list shows a retry, and Retry loading projects recovers the picker", async () => {
   const user = userEvent.setup();
-  server.use(http.get(PROJECTS_PATH, () => HttpResponse.json(SERVER_ERROR, { status: 500 })));
+  let failing = true;
+  server.use(
+    http.get(PROJECTS_PATH, () =>
+      failing ? HttpResponse.json(SERVER_ERROR, { status: 500 }) : HttpResponse.json({ items: [petstore], nextCursor: null }),
+    ),
+  );
   const router = renderRoute("/orgs/org1/analytics?projectId=01JPROJ1");
 
-  const trigger = await screen.findByRole("combobox", { name: "Project" });
-  await waitFor(() => expect(trigger).toHaveTextContent("Unknown project"));
+  expect(await screen.findByText("Couldn't load projects.")).toBeInTheDocument();
   expect(screen.getByRole("radio", { name: "30 days" })).toBeChecked();
+  expect(screen.getByRole("combobox", { name: "Project" })).toHaveTextContent("Unknown project");
 
-  await user.click(trigger);
-  await user.click(await screen.findByRole("option", { name: "All projects" }));
+  failing = false;
+  await user.click(screen.getByRole("button", { name: "Retry loading projects" }));
 
+  await waitFor(() => expect(screen.queryByText("Couldn't load projects.")).not.toBeInTheDocument());
+  await user.click(screen.getByRole("combobox", { name: "Project" }));
+  expect(await screen.findByRole("option", { name: "acme-petstore" })).toBeInTheDocument();
+  await user.click(screen.getByRole("option", { name: "All projects" }));
   await waitFor(() => expect(router.state.location.search).not.toHaveProperty("projectId"));
 });
 
@@ -138,8 +147,34 @@ it("a projectId the list does not contain shows Unknown project", async () => {
   renderRoute("/orgs/org1/analytics?projectId=01JGONE");
 
   const trigger = await screen.findByRole("combobox", { name: "Project" });
-  await waitFor(() => expect(projectRequests).toHaveLength(2));
-  expect(trigger).toHaveTextContent("Unknown project");
+  await waitFor(() => expect(trigger).toHaveTextContent("Unknown project"));
+});
+
+it("shows Loading projects while the list has not arrived", async () => {
+  server.use(http.get(PROJECTS_PATH, () => new Promise<Response>(() => {})));
+  renderRoute("/orgs/org1/analytics?projectId=01JPROJ1");
+
+  expect(await screen.findByRole("combobox", { name: "Project" })).toHaveTextContent("Loading projects…");
+});
+
+it("a range change keeps the project in the URL", async () => {
+  const user = userEvent.setup();
+  const router = renderRoute("/orgs/org1/analytics?projectId=01JPROJ1");
+
+  await user.click(await screen.findByRole("radio", { name: "7 days" }));
+
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ range: 7, projectId: "01JPROJ1" }));
+});
+
+it("picking a project keeps the range in the URL", async () => {
+  const user = userEvent.setup();
+  const router = renderRoute("/orgs/org1/analytics?range=7");
+
+  await user.click(await screen.findByRole("combobox", { name: "Project" }));
+  await user.click(await screen.findByRole("option", { name: "acme-petstore" }));
+
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ range: 7, projectId: "01JPROJ1" }));
+  await waitFor(() => expect(lastAnalytics().get("from")).toBe(rangeDates(7, new Date()).from));
 });
 
 it("a non-member sends no analytics request", async () => {
@@ -156,7 +191,7 @@ it("shows a loading status while the report loads", async () => {
   expect(await screen.findByRole("status", { name: "Loading analytics" })).toBeInTheDocument();
 });
 
-it("a failed report shows ErrorState, and Retry loads it again", async () => {
+it("a failed report shows ErrorState, and Retry sends another request until the report loads", async () => {
   const user = userEvent.setup();
   let failing = true;
   server.use(
@@ -168,7 +203,12 @@ it("a failed report shows ErrorState, and Retry loads it again", async () => {
 
   const retry = await screen.findByRole("button", { name: "Retry" });
   failing = false;
+  const before = analyticsRequests.length;
   await user.click(retry);
 
-  await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  await waitFor(() => expect(analyticsRequests.length).toBeGreaterThan(before));
+  await waitFor(() => {
+    expect(screen.queryByRole("status", { name: "Loading analytics" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
 });
