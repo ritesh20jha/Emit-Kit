@@ -2,7 +2,9 @@ package dev.emitkit.worker.sandbox;
 
 import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.command.ExecCreateCmdResponse;
+import com.github.dockerjava.api.command.InspectContainerResponse;
 import com.github.dockerjava.api.exception.NotFoundException;
+import com.github.dockerjava.api.model.Container;
 import com.github.dockerjava.api.model.ContainerNetwork;
 import com.github.dockerjava.core.command.BuildImageResultCallback;
 import com.github.dockerjava.core.command.ExecStartResultCallback;
@@ -15,6 +17,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -120,6 +123,40 @@ public final class PublishStack implements AutoCloseable {
   /** The sandbox image: the pinned Node base with npm, running as uid 10001 with HOME=/work. */
   public String image() {
     return IMAGE;
+  }
+
+  /**
+   * The configuration of each running sandbox container of this stack's image, as the daemon holds
+   * it: env, command, entrypoint, binds, mounts and labels. Empty when none is running.
+   */
+  public List<String> runningSandboxConfigs() {
+    List<String> configs = new ArrayList<>();
+    for (Container container :
+        docker
+            .listContainersCmd()
+            .withLabelFilter(Map.of(DockerSandboxRunner.LABEL_SANDBOX, "true"))
+            .exec()) {
+      if (!IMAGE.equals(container.getImage())) {
+        continue;
+      }
+      try {
+        InspectContainerResponse inspect = docker.inspectContainerCmd(container.getId()).exec();
+        if (!Boolean.TRUE.equals(inspect.getState().getRunning())) {
+          continue;
+        }
+        var config = inspect.getConfig();
+        configs.add(
+            Arrays.toString(config.getEnv())
+                + Arrays.toString(config.getCmd())
+                + Arrays.toString(config.getEntrypoint())
+                + Arrays.toString(inspect.getHostConfig().getBinds())
+                + inspect.getMounts()
+                + config.getLabels());
+      } catch (NotFoundException e) {
+        // The container exited and was removed after the listing.
+      }
+    }
+    return configs;
   }
 
   /**

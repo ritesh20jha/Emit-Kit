@@ -33,6 +33,18 @@ class PublishPackageLoader {
   private static final String PACKAGE_DIR = "package";
   private static final String INPUT_TAR = "in.tar";
   private static final int CREDENTIAL_MODE = 0600;
+  private final Path tempRoot;
+
+  PublishPackageLoader() {
+    this(Path.of(System.getProperty("java.io.tmpdir")));
+  }
+
+  /**
+   * {@code tempRoot} holds each load's temp dir; a test passes its own so it sees only its dirs.
+   */
+  PublishPackageLoader(Path tempRoot) {
+    this.tempRoot = tempRoot;
+  }
 
   /**
    * The unpacked package and its tar, both in one temp directory. {@link #close} deletes them.
@@ -78,7 +90,7 @@ class PublishPackageLoader {
     }
     Loaded loaded = null;
     try {
-      loaded = new Loaded(Files.createTempDirectory("publish-"));
+      loaded = new Loaded(Files.createTempDirectory(tempRoot, "publish-"));
       pack(vcs, repo, tag, packageDir, shas.keySet(), loaded);
       return loaded;
     } catch (IOException e) {

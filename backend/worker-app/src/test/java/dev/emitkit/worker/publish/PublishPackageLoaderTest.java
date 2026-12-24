@@ -20,7 +20,9 @@ import java.util.Map;
 import java.util.stream.Stream;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class PublishPackageLoaderTest {
 
@@ -29,7 +31,16 @@ class PublishPackageLoaderTest {
   private static final String TAG = "sdk/v1.2.3";
 
   private final VcsClient vcs = mock(VcsClient.class);
-  private final PublishPackageLoader loader = new PublishPackageLoader();
+
+  /** Each test loads into its own temp root, so other builds' temp dirs are never counted. */
+  @TempDir Path tmp;
+
+  private PublishPackageLoader loader;
+
+  @BeforeEach
+  void isolateTempRoot() {
+    loader = new PublishPackageLoader(tmp);
+  }
 
   @Test
   void loadsFilesRelativeToThePackageDir_intoRootOfTheTar() throws IOException {
@@ -135,8 +146,8 @@ class PublishPackageLoaderTest {
     when(vcs.listBlobShas(REPO, TAG, DIR)).thenReturn(shas);
   }
 
-  private static List<Path> publishTempDirs() throws IOException {
-    try (Stream<Path> dirs = Files.list(Path.of(System.getProperty("java.io.tmpdir")))) {
+  private List<Path> publishTempDirs() throws IOException {
+    try (Stream<Path> dirs = Files.list(tmp)) {
       return dirs.filter(p -> p.getFileName().toString().startsWith("publish-"))
           .filter(Files::isDirectory)
           .toList();
