@@ -1,10 +1,23 @@
 package dev.emitkit.domain;
 
+import jakarta.persistence.LockModeType;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 /** Publish jobs, keyed by ULID. */
 public interface PublishJobRecordRepository extends JpaRepository<PublishJobRecord, String> {
 
   List<PublishJobRecord> findByRunId(String runId);
+
+  /**
+   * Loads the job with a row lock held until the transaction ends, so two writers cannot both
+   * record an outcome for it.
+   */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select j from PublishJobRecord j where j.id = :id")
+  Optional<PublishJobRecord> findByIdForUpdate(@Param("id") String id);
 }

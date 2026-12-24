@@ -873,7 +873,11 @@ class WRK01PipelineRunnerTest {
               new WorkDir(workRoot),
               runs,
               new WorkerProperties(
-                  List.of(), workRoot.toString(), Duration.ofHours(1), Duration.ofMinutes(10)))
+                  List.of(),
+                  workRoot.toString(),
+                  Duration.ofHours(1),
+                  Duration.ofMinutes(10),
+                  Duration.ofSeconds(30)))
           .sweep();
 
       assertThat(workRoot.resolve(name).toFile().exists()).isEqualTo(!deleted);
