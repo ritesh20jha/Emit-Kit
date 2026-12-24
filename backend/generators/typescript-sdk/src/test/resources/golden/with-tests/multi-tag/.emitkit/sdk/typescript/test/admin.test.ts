@@ -11,7 +11,7 @@ describe("AdminResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("POST");
-    expect(request.url.pathname).toBe("/admin/reset");
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/admin/reset").pathname);
     expect(request.headers.has("authorization")).toBe(false);
     expect(request.body).toBeNull();
   });

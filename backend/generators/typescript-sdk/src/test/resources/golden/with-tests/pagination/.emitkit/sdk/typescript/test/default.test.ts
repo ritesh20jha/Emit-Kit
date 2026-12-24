@@ -11,7 +11,7 @@ describe("DefaultResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("GET");
-    expect(request.url.pathname).toBe("/items");
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/items").pathname);
     expect(request.url.searchParams.get("cursor")).toBe("x");
     expect(request.url.searchParams.get("limit")).toBe("1");
     expect(request.headers.has("authorization")).toBe(false);

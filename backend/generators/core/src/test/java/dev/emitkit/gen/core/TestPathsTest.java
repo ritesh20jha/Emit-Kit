@@ -21,5 +21,8 @@ class TestPathsTest {
     assertThat(TestPaths.isTestFile("sdk/typescript/src/client.ts")).isFalse();
     assertThat(TestPaths.isTestFile("sdk/go/pets_service.go")).isFalse();
     assertThat(TestPaths.isTestFile("sdk/java/src/main/java/a/Client.java")).isFalse();
+    assertThat(TestPaths.isTestFile("sdk/typescript-react-query/test/x.ts")).isFalse();
+    assertThat(TestPaths.isTestFile("sdk/go/pets_test.go.bak")).isFalse();
+    assertThat(TestPaths.isTestFile("cli/x_test.go")).isFalse();
   }
 }

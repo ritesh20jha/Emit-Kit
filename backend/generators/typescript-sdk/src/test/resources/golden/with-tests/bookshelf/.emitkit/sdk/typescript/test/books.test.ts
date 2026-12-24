@@ -11,7 +11,7 @@ describe("BooksResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("GET");
-    expect(request.url.pathname).toBe("/books");
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/books").pathname);
     expect(request.url.searchParams.get("cursor")).toBe("x");
     expect(request.url.searchParams.get("limit")).toBe("1");
     expect(request.url.searchParams.get("genre")).toBe("fiction");
@@ -27,7 +27,7 @@ describe("BooksResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("POST");
-    expect(request.url.pathname).toBe("/books");
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/books").pathname);
     expect(request.headers.get("idempotency-key")).toBe("00000000-0000-0000-0000-000000000001");
     expect(request.headers.get("authorization")).toBe("Bearer test-token");
     expect(request.headers.get("content-type")).toBe("application/json");
@@ -41,7 +41,7 @@ describe("BooksResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("GET");
-    expect(request.url.pathname).toBe("/books/" + encodeURIComponent("x"));
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/books/" + encodeURIComponent("x")).pathname);
     expect(request.headers.get("authorization")).toBe("Bearer test-token");
     expect(request.body).toBeNull();
   });
@@ -53,7 +53,7 @@ describe("BooksResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("DELETE");
-    expect(request.url.pathname).toBe("/books/" + encodeURIComponent("x"));
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/books/" + encodeURIComponent("x")).pathname);
     expect(request.headers.get("authorization")).toBe("Bearer test-token");
     expect(request.body).toBeNull();
   });
@@ -65,7 +65,7 @@ describe("BooksResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("PATCH");
-    expect(request.url.pathname).toBe("/books/" + encodeURIComponent("x"));
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/books/" + encodeURIComponent("x")).pathname);
     expect(request.headers.get("authorization")).toBe("Bearer test-token");
     expect(request.headers.get("content-type")).toBe("application/json");
     expect(JSON.parse(request.body ?? "null")).toEqual({});

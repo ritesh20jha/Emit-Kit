@@ -54,3 +54,20 @@ paths:
       responses:
         '200':
           description: ok
+  '/legacy/{ref}/café items':
+    get:
+      operationId: getLegacyItem
+      tags: [search]
+      parameters:
+        - name: ref
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: string

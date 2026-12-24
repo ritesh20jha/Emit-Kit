@@ -11,7 +11,7 @@ describe("PetsResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("GET");
-    expect(request.url.pathname).toBe("/pets");
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/pets").pathname);
     expect(request.url.searchParams.get("limit")).toBe("1");
     expect(request.headers.has("authorization")).toBe(false);
     expect(request.body).toBeNull();
@@ -24,7 +24,7 @@ describe("PetsResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("POST");
-    expect(request.url.pathname).toBe("/pets");
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/pets").pathname);
     expect(request.headers.has("authorization")).toBe(false);
     expect(request.headers.get("content-type")).toBe("application/json");
     expect(JSON.parse(request.body ?? "null")).toEqual({"id":1,"name":"x"});
@@ -37,7 +37,7 @@ describe("PetsResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("GET");
-    expect(request.url.pathname).toBe("/pets/" + encodeURIComponent("1"));
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/pets/" + encodeURIComponent("1")).pathname);
     expect(request.headers.has("authorization")).toBe(false);
     expect(request.body).toBeNull();
   });

@@ -11,7 +11,7 @@ describe("PetsResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("GET");
-    expect(request.url.pathname).toBe("/pets/" + encodeURIComponent("1") + "/inventory");
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/pets/" + encodeURIComponent("1") + "/inventory").pathname);
     expect(request.headers.has("authorization")).toBe(false);
     expect(request.body).toBeNull();
   });

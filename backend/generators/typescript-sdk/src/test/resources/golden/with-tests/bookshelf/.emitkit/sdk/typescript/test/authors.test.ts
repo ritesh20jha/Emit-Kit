@@ -11,7 +11,7 @@ describe("AuthorsResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("GET");
-    expect(request.url.pathname).toBe("/authors");
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/authors").pathname);
     expect(request.url.searchParams.get("sort")).toBe("asc");
     expect(request.headers.has("authorization")).toBe(false);
     expect(request.body).toBeNull();
@@ -24,7 +24,7 @@ describe("AuthorsResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("GET");
-    expect(request.url.pathname).toBe("/authors/" + encodeURIComponent("1") + "/books");
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/authors/" + encodeURIComponent("1") + "/books").pathname);
     expect(request.headers.get("authorization")).toBe("Bearer test-token");
     expect(request.body).toBeNull();
   });

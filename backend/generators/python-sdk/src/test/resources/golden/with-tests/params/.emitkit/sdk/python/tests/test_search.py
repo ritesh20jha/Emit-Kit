@@ -30,3 +30,15 @@ def test_get_filter_sends_method_path_query_headers_body(fake_transport) -> None
     assert httpx.URL(call.url).path == "/filters/" + str(TypeAdapter(GetFilterFilter).dump_python(TypeAdapter(GetFilterFilter).validate_python({"kind": "x"}), mode="json"))
     assert "authorization" not in call.headers
     assert call.body is None
+
+
+def test_get_legacy_item_sends_method_path_query_headers_body(fake_transport) -> None:
+    transport, calls = fake_transport(lambda _: httpx.Response(200, headers={"content-type": "application/json"}, text="\"x\""))
+    client = ParamsApiClient(base_url="https://api.example.test", http_client=httpx.Client(transport=transport))
+    client.search.get_legacy_item(ref="x")
+    assert len(calls) == 1
+    call = calls[0]
+    assert call.method == "GET"
+    assert httpx.URL(call.url).path == "/legacy/x/café items"
+    assert "authorization" not in call.headers
+    assert call.body is None

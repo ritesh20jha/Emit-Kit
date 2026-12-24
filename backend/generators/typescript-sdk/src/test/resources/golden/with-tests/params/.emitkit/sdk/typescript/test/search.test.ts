@@ -11,7 +11,7 @@ describe("SearchResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("GET");
-    expect(request.url.pathname).toBe("/search");
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/search").pathname);
     expect(request.url.searchParams.get("tags")).toBe("x");
     expect(request.url.searchParams.get("filter")).toBe("{\"kind\":\"x\"}");
     expect(request.headers.has("authorization")).toBe(false);
@@ -25,7 +25,19 @@ describe("SearchResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("GET");
-    expect(request.url.pathname).toBe("/filters/" + encodeURIComponent("[object Object]"));
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/filters/" + encodeURIComponent("[object Object]")).pathname);
+    expect(request.headers.has("authorization")).toBe(false);
+    expect(request.body).toBeNull();
+  });
+
+  it("getLegacyItem sends method, path, query, headers and body", async () => {
+    const recorded = fakeFetch(() => new Response(JSON.stringify("x"), { status: 200, headers: { "content-type": "application/json" } }));
+    const client = new ParamsApiClient({ baseUrl: "https://api.example.test", fetch: recorded.fetch });
+    await client.search.getLegacyItem({ ref: "x" });
+    expect(recorded.calls).toHaveLength(1);
+    const [request] = recorded.calls;
+    expect(request.method).toBe("GET");
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/legacy/" + encodeURIComponent("x") + "/café items").pathname);
     expect(request.headers.has("authorization")).toBe(false);
     expect(request.body).toBeNull();
   });

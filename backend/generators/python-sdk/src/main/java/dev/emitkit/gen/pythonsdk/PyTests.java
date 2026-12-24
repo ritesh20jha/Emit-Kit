@@ -313,6 +313,7 @@ public final class PyTests {
    * The expected pathname as a Python expression: literal text, with each path parameter's value in
    * the form the client writes into it. The pathname is decoded by httpx, so the value is compared
    * unencoded. A {@code {token}} with no matching parameter stays literal, as in the client.
+   * Mirrors {@code PyResources.pathExpr}; keep the token matching in step.
    */
   private static String pathExpression(Operation op, Call call, ApiModel model) {
     String template = op.path();

@@ -96,9 +96,11 @@ public final class TsTests {
     lines.add("    const [request] = recorded.calls;");
     lines.add("    expect(request.method).toBe(" + TsClientView.quote(op.method()) + ");");
     lines.add(
-        "    expect(request.url.pathname).toBe("
+        "    expect(request.url.pathname).toBe(new URL("
+            + TsClientView.quote(BASE_URL)
+            + " + "
             + pathExpression(op.path(), call.params(), model)
-            + ");");
+            + ").pathname);");
     for (TsResources.Input input : call.params()) {
       lines.addAll(parameterChecks(input, model));
     }
@@ -218,9 +220,11 @@ public final class TsTests {
   }
 
   /**
-   * The expected pathname as a TypeScript expression: literal text, with each path parameter's
-   * example URL-encoded. A {@code {token}} with no matching parameter stays literal, as in the
-   * client.
+   * The expected path as a TypeScript expression: literal text, with each path parameter's example
+   * URL-encoded. A {@code {token}} with no matching parameter stays literal, as in the client. The
+   * test parses it with {@code new URL}, as the client does, so characters the URL parser encodes
+   * (braces, spaces, non-ASCII) compare equal. Mirrors {@code TsResources.path}; keep the token
+   * matching in step.
    */
   private static String pathExpression(
       String template, List<TsResources.Input> params, ApiModel model) {

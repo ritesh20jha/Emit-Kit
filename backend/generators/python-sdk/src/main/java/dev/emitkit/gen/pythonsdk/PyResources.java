@@ -82,10 +82,9 @@ final class PyResources {
 
   /**
    * One operation as its resource method is called: the method name, its arguments in signature
-   * order, and the names the argument annotations use (imports, and models of the models module).
+   * order, and the names of the models module that the argument annotations use.
    */
-  record Call(
-      Operation op, String method, List<Arg> args, Set<String> imports, Set<String> models) {}
+  record Call(Operation op, String method, List<Arg> args, Set<String> models) {}
 
   /** A method before its sync or async form is chosen. */
   private record Plan(
@@ -117,7 +116,7 @@ final class PyResources {
   static List<Call> calls(List<Operation> ops, PyTypeRenderer types) {
     NameStrategy names = NameStrategy.forLanguage(Language.PYTHON);
     return plans(ops, types, names).stream()
-        .map(p -> new Call(p.op(), p.name(), p.kwargs(), p.imports(), p.models()))
+        .map(p -> new Call(p.op(), p.name(), p.kwargs(), p.models()))
         .toList();
   }
 

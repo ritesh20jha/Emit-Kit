@@ -11,7 +11,7 @@ describe("LoansResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("POST");
-    expect(request.url.pathname).toBe("/loans");
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/loans").pathname);
     expect(request.headers.get("cookie")?.split("; ")).toContain("session=" + encodeURIComponent("x"));
     expect(request.headers.has("authorization")).toBe(false);
     expect(request.headers.get("content-type")).toBe("application/json");
@@ -25,7 +25,7 @@ describe("LoansResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("POST");
-    expect(request.url.pathname).toBe("/loans/" + encodeURIComponent("x") + "/return");
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/loans/" + encodeURIComponent("x") + "/return").pathname);
     expect(request.headers.get("authorization")).toBe("Bearer test-token");
     expect(request.body).toBeNull();
   });

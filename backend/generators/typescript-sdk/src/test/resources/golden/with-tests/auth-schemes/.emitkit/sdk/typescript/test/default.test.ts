@@ -11,7 +11,7 @@ describe("DefaultResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("GET");
-    expect(request.url.pathname).toBe("/header-key");
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/header-key").pathname);
     expect(request.headers.get("x-api-key")).toBe("test-key");
     expect(request.body).toBeNull();
   });
@@ -23,7 +23,7 @@ describe("DefaultResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("GET");
-    expect(request.url.pathname).toBe("/query-key");
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/query-key").pathname);
     expect(request.headers.has("authorization")).toBe(false);
     expect(request.body).toBeNull();
   });
@@ -35,7 +35,7 @@ describe("DefaultResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("GET");
-    expect(request.url.pathname).toBe("/basic");
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/basic").pathname);
     expect(request.headers.get("authorization")).toBe("Basic dTpw");
     expect(request.body).toBeNull();
   });
@@ -47,7 +47,7 @@ describe("DefaultResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("GET");
-    expect(request.url.pathname).toBe("/oauth");
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/oauth").pathname);
     expect(request.headers.has("authorization")).toBe(false);
     expect(request.body).toBeNull();
   });
@@ -59,7 +59,7 @@ describe("DefaultResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("GET");
-    expect(request.url.pathname).toBe("/public");
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/public").pathname);
     expect(request.headers.has("authorization")).toBe(false);
     expect(request.body).toBeNull();
   });
@@ -71,7 +71,7 @@ describe("DefaultResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("GET");
-    expect(request.url.pathname).toBe("/inherited");
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/inherited").pathname);
     expect(request.headers.get("authorization")).toBe("Bearer test-token");
     expect(request.body).toBeNull();
   });

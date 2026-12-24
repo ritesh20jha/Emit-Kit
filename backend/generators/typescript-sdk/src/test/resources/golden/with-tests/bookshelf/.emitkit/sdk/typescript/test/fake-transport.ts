@@ -18,7 +18,7 @@ export function fakeFetch(
   const calls: RecordedCall[] = [];
   const recorded = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const call: RecordedCall = {
-      method: (init?.method ?? "GET").toUpperCase(),
+      method: init?.method ?? "GET",
       url: new URL(input instanceof Request ? input.url : String(input)),
       headers: new Headers(init?.headers),
       body: typeof init?.body === "string" ? init.body : null,

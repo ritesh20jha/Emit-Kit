@@ -11,7 +11,7 @@ describe("StoreResource", () => {
     expect(recorded.calls).toHaveLength(1);
     const [request] = recorded.calls;
     expect(request.method).toBe("GET");
-    expect(request.url.pathname).toBe("/store/orders");
+    expect(request.url.pathname).toBe(new URL("https://api.example.test" + "/store/orders").pathname);
     expect(request.headers.has("authorization")).toBe(false);
     expect(request.body).toBeNull();
   });
