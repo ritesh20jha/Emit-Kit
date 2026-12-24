@@ -683,6 +683,64 @@ class PUB02TargetsIT {
   }
 
   @Test
+  void sourceDeletedByConcurrentRequest_putWaitsThen404AndKeepsOtherRows() throws Exception {
+    Fixture f = newOrg();
+    Project p = newProject(f);
+    String defaultSrc = defaultSource(p);
+    String extra = extraSource(p);
+    String npm = credential(f, PublishRegistry.NPM).getId();
+    String maven = credential(f, PublishRegistry.MAVEN_CENTRAL).getId();
+    ProjectPublishTarget keep =
+        target(p, defaultSrc, PublishGenerator.TYPESCRIPT, npm, PublishMode.ON_MERGE);
+    target(p, extra, PublishGenerator.TYPESCRIPT, npm, PublishMode.ON_MERGE);
+    CountDownLatch deleted = new CountDownLatch(1);
+    CountDownLatch commit = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      // Transaction A locks the extra source and deletes it, as SpecSourceService.delete does.
+      // The delete cascades to the source's target. A stays open until released.
+      Future<?> deleter =
+          pool.submit(() ->
+              new TransactionTemplate(transactions)
+                  .executeWithoutResult(status -> {
+                    jdbc.queryForList(
+                        "SELECT id FROM spec_sources WHERE id = ? FOR UPDATE", String.class, extra);
+                    jdbc.update("DELETE FROM spec_sources WHERE id = ?", extra);
+                    deleted.countDown();
+                    await(commit);
+                  }));
+      await(deleted);
+      // The PUT names the source and adds a target to it. It must wait for A, then report the
+      // source as gone rather than fail on the foreign key.
+      Future<MvcResult> put =
+          pool.submit(() ->
+              replace(
+                      p,
+                      f.admin(),
+                      body(
+                          entry(defaultSrc, "TYPESCRIPT", npm, "ON_MERGE", true),
+                          entry(extra, "JAVA", maven, "ON_MERGE", true)))
+                  .andReturn());
+      awaitWaitingOn("spec_sources", "project_publish_targets");
+      assertThat(put.isDone()).isFalse();
+
+      commit.countDown();
+      deleter.get(WAIT_SECONDS, TimeUnit.SECONDS);
+      MvcResult result = put.get(WAIT_SECONDS, TimeUnit.SECONDS);
+
+      assertThat(result.getResponse().getStatus()).isEqualTo(404);
+      assertThat(json(result).get("detail").asString()).isEqualTo(SOURCE_NOT_FOUND);
+    } finally {
+      commit.countDown();
+      shutdown(pool);
+    }
+    assertThat(rowCount(p)).isEqualTo(1);
+    assertThat(rowOf(keep.getId()).get("mode")).isEqualTo("ON_MERGE");
+    assertThat(rowOf(keep.getId()).get("enabled")).isEqualTo(true);
+    assertThat(rowOf(keep.getId()).get("credential_id")).isEqualTo(npm);
+  }
+
+  @Test
   void credentialDeletedByConcurrentRequest_409AndRollsBack() throws Exception {
     Fixture f = newOrg();
     Project p = newProject(f);
@@ -898,21 +956,31 @@ class PUB02TargetsIT {
   }
 
   /**
-   * Waits, bounded, until a backend is blocked on a lock while it runs a statement on the table.
+   * Waits, bounded, until a backend is blocked on a lock while it runs a statement on one of the
+   * tables.
    */
-  private void awaitWaitingOn(String table) throws InterruptedException {
+  private void awaitWaitingOn(String... tables) throws InterruptedException {
     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
-    while (jdbc.queryForObject(
-            "select count(*) from pg_stat_activity where wait_event_type = 'Lock'"
-                + " and query ilike ?",
-            Integer.class,
-            "%" + table + "%")
-        == 0) {
+    while (waitingOn(tables) == 0) {
       if (System.nanoTime() > deadline) {
-        throw new AssertionError("no backend waited on " + table + " within " + WAIT_SECONDS + "s");
+        throw new AssertionError(
+            "no backend waited on " + List.of(tables) + " within " + WAIT_SECONDS + "s");
       }
       Thread.sleep(20);
     }
+  }
+
+  private int waitingOn(String... tables) {
+    int total = 0;
+    for (String table : tables) {
+      total +=
+          jdbc.queryForObject(
+              "select count(*) from pg_stat_activity where wait_event_type = 'Lock'"
+                  + " and query ilike ?",
+              Integer.class,
+              "%" + table + "%");
+    }
+    return total;
   }
 
   /** Waits for a latch with a bound. A timeout fails the test instead of hanging it. */

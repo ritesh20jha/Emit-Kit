@@ -154,7 +154,10 @@ public final class RunGeneratorsStep implements PipelineStep {
         config.getKotlinArtifactId());
   }
 
-  /** Test generation also needs the SDK_TESTS flag on for the project's org. */
+  /**
+   * Test generation also needs the SDK_TESTS flag on for the project's org. The direct-publish set
+   * comes from the enabled targets of the run's spec source.
+   */
   private GeneratorOptions options(Project project, ProjectConfig config, GenerationRun run) {
     boolean generateTests =
         config.isGenerateTests() && flags.isEnabled(FeatureFlag.SDK_TESTS, project.getOrgId());

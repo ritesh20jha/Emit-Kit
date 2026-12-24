@@ -16,6 +16,7 @@ import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.yaml.snakeyaml.Yaml;
 
@@ -53,16 +54,20 @@ class WorkflowsGeneratorTest {
     GoldenFiles.assertMatches("direct-publish-typescript", files);
   }
 
-  @Test
-  void directPublishJava_omitsMavenWorkflowOnly() {
+  @ParameterizedTest
+  @CsvSource({"TS_SDK,npm", "PY_SDK,pypi", "JAVA_SDK,maven"})
+  void directPublish_omitsExactlyThatWorkflow(GeneratorId generator, String omitted) {
+    String omittedPath = ".github/workflows/emitkit-publish-" + omitted + ".yml";
+    List<String> kept =
+        List.of(NPM, PYPI, MAVEN).stream().filter(path -> !path.equals(omittedPath)).toList();
     assertThat(
             gen(
                 "Pets",
                 ".emitkit/",
                 List.of("typescript", "python", "java"),
-                new GeneratorOptions(null, false, Set.of(GeneratorId.JAVA_SDK))))
+                new GeneratorOptions(null, false, Set.of(generator))))
         .extracting(GeneratedFile::path)
-        .containsExactly(NPM, PYPI);
+        .containsExactlyElementsOf(kept);
   }
 
   @Test

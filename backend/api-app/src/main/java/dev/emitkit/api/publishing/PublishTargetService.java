@@ -12,6 +12,7 @@ import dev.emitkit.domain.PublishCredential;
 import dev.emitkit.domain.PublishCredentialRepository;
 import dev.emitkit.domain.PublishGenerator;
 import dev.emitkit.domain.PublishJobRecordRepository;
+import dev.emitkit.domain.SpecSource;
 import dev.emitkit.domain.SpecSourceRepository;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -20,6 +21,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -190,13 +192,26 @@ public class PublishTargetService {
     return entries;
   }
 
-  /** Each source must belong to the project. A foreign or unknown source gets the same 404. */
+  /**
+   * Locks the requested sources, then checks that each belongs to the project. A source that is
+   * missing, or belongs to another project, gets the same 404. The lock comes before any target
+   * lock: a source delete holds its source row and then needs its targets, so a replace that held
+   * targets while waiting for a source would deadlock with it.
+   */
   private void checkSources(String projectId, List<PublishTargetEntry> entries) {
+    if (entries.isEmpty()) {
+      return;
+    }
+    List<String> ids =
+        entries.stream().map(PublishTargetEntry::specSourceId).distinct().sorted().toList();
+    Map<String, SpecSource> locked =
+        sources.findByIdInForKeyShare(ids).stream()
+            .collect(Collectors.toMap(SpecSource::getId, source -> source));
     for (PublishTargetEntry entry : entries) {
-      sources
-          .findById(entry.specSourceId())
-          .filter(source -> projectId.equals(source.getProjectId()))
-          .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, SOURCE_NOT_FOUND));
+      SpecSource source = locked.get(entry.specSourceId());
+      if (source == null || !projectId.equals(source.getProjectId())) {
+        throw new AppException(ErrorCode.NOT_FOUND, SOURCE_NOT_FOUND);
+      }
     }
   }
 
