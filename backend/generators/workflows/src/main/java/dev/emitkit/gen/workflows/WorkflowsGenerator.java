@@ -13,9 +13,10 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Emits one GitHub Actions publish workflow per requested SDK language. Workflows live at the
- * repository root, so their paths ignore {@code outputDir}; only the working directory inside each
- * job follows it.
+ * Emits one GitHub Actions publish workflow per requested SDK language. A language whose SDK
+ * generator is in {@code directPublishGenerators} gets no workflow; its SDK is still generated.
+ * Workflows live at the repository root, so their paths ignore {@code outputDir}; only the working
+ * directory inside each job follows it.
  *
  * <p>Output order is fixed (TypeScript, Python, Java) and unknown languages are ignored.
  */

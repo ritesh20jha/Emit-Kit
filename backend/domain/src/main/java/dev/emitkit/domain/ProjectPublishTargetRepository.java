@@ -14,6 +14,9 @@ public interface ProjectPublishTargetRepository
 
   List<ProjectPublishTarget> findByProjectId(String projectId);
 
+  /** The enabled targets of one spec source, in any mode. */
+  List<ProjectPublishTarget> findBySpecSourceIdAndEnabledTrue(String specSourceId);
+
   /**
    * The project's targets, each locked until the transaction ends. This is a native {@code FOR
    * UPDATE}: the JPA {@code PESSIMISTIC_WRITE} renders as {@code FOR NO KEY UPDATE} on PostgreSQL,
