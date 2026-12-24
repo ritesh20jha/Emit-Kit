@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>default</title>
+</head>
+<body>
+<nav>
+<a href="/emitkit/">API reference</a>
+<a href="/emitkit/docs/index.html">Auth Schemes</a>
+<a href="/emitkit/docs/default.html">default</a>
+</nav>
+<main>
+<h1>default</h1>
+<p>Part of <a rel="nofollow" href="/emitkit/docs/index.html">Auth Schemes</a>.</p>
+<h2>getWithHeaderKey</h2>
+<p><code>GET /header-key</code></p>
+<p>Authentication: <code>headerKey</code></p>
+<h3>Responses</h3>
+<table>
+<thead>
+<tr>
+<th>Status</th>
+<th>Description</th>
+<th>Schema</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200</td>
+<td>ok</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3>Examples</h3>
+<h4>curl</h4>
+<pre><code class="language-sh">curl -X GET 'https://api.example.com/header-key'
+</code></pre>
+<h4>TypeScript</h4>
+<pre><code class="language-ts">const response = await fetch('https://api.example.com/header-key', {
+  method: &quot;GET&quot;,
+});
+console.log(response.status, await response.text());
+</code></pre>
+<h4>Python</h4>
+<pre><code class="language-python">import requests
+
+response = requests.request(
+    &quot;GET&quot;,
+    'https://api.example.com/header-key',
+)
+print(response.status_code, response.text)
+</code></pre>
+<h4>Java</h4>
+<pre><code class="language-java">HttpRequest request = HttpRequest.newBuilder(URI.create(&quot;https://api.example.com/header-key&quot;))
+    .method(&quot;GET&quot;, HttpRequest.BodyPublishers.noBody())
+    .build();
+HttpResponse&lt;String&gt; response =
+    HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+System.out.println(response.statusCode() + &quot; &quot; + response.body());
+</code></pre>
+<h2>getWithQueryKey</h2>
+<p><code>GET /query-key</code></p>
+<p>Authentication: <code>queryKey</code></p>
+<h3>Responses</h3>
+<table>
+<thead>
+<tr>
+<th>Status</th>
+<th>Description</th>
+<th>Schema</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200</td>
+<td>ok</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3>Examples</h3>
+<h4>curl</h4>
+<pre><code class="language-sh">curl -X GET 'https://api.example.com/query-key'
+</code></pre>
+<h4>TypeScript</h4>
+<pre><code class="language-ts">const response = await fetch('https://api.example.com/query-key', {
+  method: &quot;GET&quot;,
+});
+console.log(response.status, await response.text());
+</code></pre>
+<h4>Python</h4>
+<pre><code class="language-python">import requests
+
+response = requests.request(
+    &quot;GET&quot;,
+    'https://api.example.com/query-key',
+)
+print(response.status_code, response.text)
+</code></pre>
+<h4>Java</h4>
+<pre><code class="language-java">HttpRequest request = HttpRequest.newBuilder(URI.create(&quot;https://api.example.com/query-key&quot;))
+    .method(&quot;GET&quot;, HttpRequest.BodyPublishers.noBody())
+    .build();
+HttpResponse&lt;String&gt; response =
+    HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+System.out.println(response.statusCode() + &quot; &quot; + response.body());
+</code></pre>
+<h2>getWithBasic</h2>
+<p><code>GET /basic</code></p>
+<p>Authentication: <code>basicAuth</code></p>
+<h3>Responses</h3>
+<table>
+<thead>
+<tr>
+<th>Status</th>
+<th>Description</th>
+<th>Schema</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200</td>
+<td>ok</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3>Examples</h3>
+<h4>curl</h4>
+<pre><code class="language-sh">curl -X GET 'https://api.example.com/basic'
+</code></pre>
+<h4>TypeScript</h4>
+<pre><code class="language-ts">const response = await fetch('https://api.example.com/basic', {
+  method: &quot;GET&quot;,
+});
+console.log(response.status, await response.text());
+</code></pre>
+<h4>Python</h4>
+<pre><code class="language-python">import requests
+
+response = requests.request(
+    &quot;GET&quot;,
+    'https://api.example.com/basic',
+)
+print(response.status_code, response.text)
+</code></pre>
+<h4>Java</h4>
+<pre><code class="language-java">HttpRequest request = HttpRequest.newBuilder(URI.create(&quot;https://api.example.com/basic&quot;))
+    .method(&quot;GET&quot;, HttpRequest.BodyPublishers.noBody())
+    .build();
+HttpResponse&lt;String&gt; response =
+    HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+System.out.println(response.statusCode() + &quot; &quot; + response.body());
+</code></pre>
+<h2>getWithOAuth</h2>
+<p><code>GET /oauth</code></p>
+<p>Authentication: <code>oauth</code></p>
+<h3>Responses</h3>
+<table>
+<thead>
+<tr>
+<th>Status</th>
+<th>Description</th>
+<th>Schema</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200</td>
+<td>ok</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3>Examples</h3>
+<h4>curl</h4>
+<pre><code class="language-sh">curl -X GET 'https://api.example.com/oauth'
+</code></pre>
+<h4>TypeScript</h4>
+<pre><code class="language-ts">const response = await fetch('https://api.example.com/oauth', {
+  method: &quot;GET&quot;,
+});
+console.log(response.status, await response.text());
+</code></pre>
+<h4>Python</h4>
+<pre><code class="language-python">import requests
+
+response = requests.request(
+    &quot;GET&quot;,
+    'https://api.example.com/oauth',
+)
+print(response.status_code, response.text)
+</code></pre>
+<h4>Java</h4>
+<pre><code class="language-java">HttpRequest request = HttpRequest.newBuilder(URI.create(&quot;https://api.example.com/oauth&quot;))
+    .method(&quot;GET&quot;, HttpRequest.BodyPublishers.noBody())
+    .build();
+HttpResponse&lt;String&gt; response =
+    HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+System.out.println(response.statusCode() + &quot; &quot; + response.body());
+</code></pre>
+<h2>getPublic</h2>
+<p><code>GET /public</code></p>
+<h3>Responses</h3>
+<table>
+<thead>
+<tr>
+<th>Status</th>
+<th>Description</th>
+<th>Schema</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200</td>
+<td>ok</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3>Examples</h3>
+<h4>curl</h4>
+<pre><code class="language-sh">curl -X GET 'https://api.example.com/public'
+</code></pre>
+<h4>TypeScript</h4>
+<pre><code class="language-ts">const response = await fetch('https://api.example.com/public', {
+  method: &quot;GET&quot;,
+});
+console.log(response.status, await response.text());
+</code></pre>
+<h4>Python</h4>
+<pre><code class="language-python">import requests
+
+response = requests.request(
+    &quot;GET&quot;,
+    'https://api.example.com/public',
+)
+print(response.status_code, response.text)
+</code></pre>
+<h4>Java</h4>
+<pre><code class="language-java">HttpRequest request = HttpRequest.newBuilder(URI.create(&quot;https://api.example.com/public&quot;))
+    .method(&quot;GET&quot;, HttpRequest.BodyPublishers.noBody())
+    .build();
+HttpResponse&lt;String&gt; response =
+    HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+System.out.println(response.statusCode() + &quot; &quot; + response.body());
+</code></pre>
+<h2>getInherited</h2>
+<p><code>GET /inherited</code></p>
+<p>Authentication: <code>bearerAuth</code></p>
+<h3>Responses</h3>
+<table>
+<thead>
+<tr>
+<th>Status</th>
+<th>Description</th>
+<th>Schema</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200</td>
+<td>ok</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3>Examples</h3>
+<h4>curl</h4>
+<pre><code class="language-sh">curl -X GET 'https://api.example.com/inherited'
+</code></pre>
+<h4>TypeScript</h4>
+<pre><code class="language-ts">const response = await fetch('https://api.example.com/inherited', {
+  method: &quot;GET&quot;,
+});
+console.log(response.status, await response.text());
+</code></pre>
+<h4>Python</h4>
+<pre><code class="language-python">import requests
+
+response = requests.request(
+    &quot;GET&quot;,
+    'https://api.example.com/inherited',
+)
+print(response.status_code, response.text)
+</code></pre>
+<h4>Java</h4>
+<pre><code class="language-java">HttpRequest request = HttpRequest.newBuilder(URI.create(&quot;https://api.example.com/inherited&quot;))
+    .method(&quot;GET&quot;, HttpRequest.BodyPublishers.noBody())
+    .build();
+HttpResponse&lt;String&gt; response =
+    HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+System.out.println(response.statusCode() + &quot; &quot; + response.body());
+</code></pre>
+
+</main>
+</body>
+</html>

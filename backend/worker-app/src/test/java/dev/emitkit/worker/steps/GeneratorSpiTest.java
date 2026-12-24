@@ -24,7 +24,7 @@ class GeneratorSpiTest {
           Map.entry(GeneratorId.CLI, "cli"),
           Map.entry(GeneratorId.MCP, "mcp"),
           Map.entry(GeneratorId.DOCS, "docs"),
-          Map.entry(GeneratorId.WORKFLOWS, "workflows"));
+          Map.entry(GeneratorId.WORKFLOWS, "workflows"),
           Map.entry(GeneratorId.REACT_QUERY, "react-query"));
 
   @Test

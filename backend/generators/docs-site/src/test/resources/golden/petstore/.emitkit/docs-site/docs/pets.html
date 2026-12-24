@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pets</title>
+</head>
+<body>
+<nav>
+<a href="/emitkit/">API reference</a>
+<a href="/emitkit/docs/index.html">Petstore</a>
+<a href="/emitkit/docs/pets.html">pets</a>
+</nav>
+<main>
+<h1>pets</h1>
+<p>Part of <a rel="nofollow" href="/emitkit/docs/index.html">Petstore</a>.</p>
+<h2>listPets</h2>
+<p><code>GET /pets</code></p>
+<h3>Parameters</h3>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>In</th>
+<th>Type</th>
+<th>Required</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>limit</td>
+<td>query</td>
+<td>integer (int32)</td>
+<td>No</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3>Responses</h3>
+<table>
+<thead>
+<tr>
+<th>Status</th>
+<th>Description</th>
+<th>Schema</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200</td>
+<td>ok</td>
+<td>array of Pet</td>
+</tr>
+</tbody>
+</table>
+<p><strong>200 response fields</strong></p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Required</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>id</td>
+<td>integer (int64)</td>
+<td>Yes</td>
+<td></td>
+</tr>
+<tr>
+<td>name</td>
+<td>string</td>
+<td>Yes</td>
+<td></td>
+</tr>
+<tr>
+<td>tag</td>
+<td>string</td>
+<td>No</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3>Examples</h3>
+<h4>curl</h4>
+<pre><code class="language-sh">curl -X GET 'https://api.example.com/pets'
+</code></pre>
+<h4>TypeScript</h4>
+<pre><code class="language-ts">const response = await fetch('https://api.example.com/pets', {
+  method: &quot;GET&quot;,
+});
+console.log(response.status, await response.text());
+</code></pre>
+<h4>Python</h4>
+<pre><code class="language-python">import requests
+
+response = requests.request(
+    &quot;GET&quot;,
+    'https://api.example.com/pets',
+)
+print(response.status_code, response.text)
+</code></pre>
+<h4>Java</h4>
+<pre><code class="language-java">HttpRequest request = HttpRequest.newBuilder(URI.create(&quot;https://api.example.com/pets&quot;))
+    .method(&quot;GET&quot;, HttpRequest.BodyPublishers.noBody())
+    .build();
+HttpResponse&lt;String&gt; response =
+    HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+System.out.println(response.statusCode() + &quot; &quot; + response.body());
+</code></pre>
+<h2>createPet</h2>
+<p><code>POST /pets</code></p>
+<h3>Request body</h3>
+<p>Content type <code>application/json</code>. Required: Yes. Schema: Pet.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Required</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>id</td>
+<td>integer (int64)</td>
+<td>Yes</td>
+<td></td>
+</tr>
+<tr>
+<td>name</td>
+<td>string</td>
+<td>Yes</td>
+<td></td>
+</tr>
+<tr>
+<td>tag</td>
+<td>string</td>
+<td>No</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3>Responses</h3>
+<table>
+<thead>
+<tr>
+<th>Status</th>
+<th>Description</th>
+<th>Schema</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>201</td>
+<td>created</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3>Examples</h3>
+<h4>curl</h4>
+<pre><code class="language-sh">curl -X POST 'https://api.example.com/pets' \
+  -H 'Content-Type: application/json' \
+  -d '{&quot;id&quot;:1,&quot;name&quot;:&quot;string&quot;,&quot;tag&quot;:&quot;string&quot;}'
+</code></pre>
+<h4>TypeScript</h4>
+<pre><code class="language-ts">const response = await fetch('https://api.example.com/pets', {
+  method: &quot;POST&quot;,
+  headers: { &quot;Content-Type&quot;: &quot;application/json&quot; },
+  body: '{&quot;id&quot;:1,&quot;name&quot;:&quot;string&quot;,&quot;tag&quot;:&quot;string&quot;}',
+});
+console.log(response.status, await response.text());
+</code></pre>
+<h4>Python</h4>
+<pre><code class="language-python">import requests
+
+response = requests.request(
+    &quot;POST&quot;,
+    'https://api.example.com/pets',
+    headers={&quot;Content-Type&quot;: &quot;application/json&quot;},
+    data='{&quot;id&quot;:1,&quot;name&quot;:&quot;string&quot;,&quot;tag&quot;:&quot;string&quot;}',
+)
+print(response.status_code, response.text)
+</code></pre>
+<h4>Java</h4>
+<pre><code class="language-java">HttpRequest request = HttpRequest.newBuilder(URI.create(&quot;https://api.example.com/pets&quot;))
+    .header(&quot;Content-Type&quot;, &quot;application/json&quot;)
+    .method(&quot;POST&quot;, HttpRequest.BodyPublishers.ofString(&quot;{\&quot;id\&quot;:1,\&quot;name\&quot;:\&quot;string\&quot;,\&quot;tag\&quot;:\&quot;string\&quot;}&quot;))
+    .build();
+HttpResponse&lt;String&gt; response =
+    HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+System.out.println(response.statusCode() + &quot; &quot; + response.body());
+</code></pre>
+<h2>getPetById</h2>
+<p><code>GET /pets/{petId}</code></p>
+<h3>Parameters</h3>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>In</th>
+<th>Type</th>
+<th>Required</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>petId</td>
+<td>path</td>
+<td>integer (int64)</td>
+<td>Yes</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3>Responses</h3>
+<table>
+<thead>
+<tr>
+<th>Status</th>
+<th>Description</th>
+<th>Schema</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>200</td>
+<td>ok</td>
+<td>Pet</td>
+</tr>
+<tr>
+<td>404</td>
+<td>not found</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p><strong>200 response fields</strong></p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Required</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>id</td>
+<td>integer (int64)</td>
+<td>Yes</td>
+<td></td>
+</tr>
+<tr>
+<td>name</td>
+<td>string</td>
+<td>Yes</td>
+<td></td>
+</tr>
+<tr>
+<td>tag</td>
+<td>string</td>
+<td>No</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3>Examples</h3>
+<h4>curl</h4>
+<pre><code class="language-sh">curl -X GET 'https://api.example.com/pets/1'
+</code></pre>
+<h4>TypeScript</h4>
+<pre><code class="language-ts">const response = await fetch('https://api.example.com/pets/1', {
+  method: &quot;GET&quot;,
+});
+console.log(response.status, await response.text());
+</code></pre>
+<h4>Python</h4>
+<pre><code class="language-python">import requests
+
+response = requests.request(
+    &quot;GET&quot;,
+    'https://api.example.com/pets/1',
+)
+print(response.status_code, response.text)
+</code></pre>
+<h4>Java</h4>
+<pre><code class="language-java">HttpRequest request = HttpRequest.newBuilder(URI.create(&quot;https://api.example.com/pets/1&quot;))
+    .method(&quot;GET&quot;, HttpRequest.BodyPublishers.noBody())
+    .build();
+HttpResponse&lt;String&gt; response =
+    HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+System.out.println(response.statusCode() + &quot; &quot; + response.body());
+</code></pre>
+
+</main>
+</body>
+</html>

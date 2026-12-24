@@ -1,0 +1,150 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Auth Schemes",
+    "version": "1.2.3"
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "paths": {
+    "/header-key": {
+      "get": {
+        "operationId": "getWithHeaderKey",
+        "tags": [
+          "default"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        },
+        "security": [
+          {
+            "headerKey": []
+          }
+        ]
+      }
+    },
+    "/query-key": {
+      "get": {
+        "operationId": "getWithQueryKey",
+        "tags": [
+          "default"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        },
+        "security": [
+          {
+            "queryKey": []
+          }
+        ]
+      }
+    },
+    "/basic": {
+      "get": {
+        "operationId": "getWithBasic",
+        "tags": [
+          "default"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        },
+        "security": [
+          {
+            "basicAuth": []
+          }
+        ]
+      }
+    },
+    "/oauth": {
+      "get": {
+        "operationId": "getWithOAuth",
+        "tags": [
+          "default"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        },
+        "security": [
+          {
+            "oauth": []
+          }
+        ]
+      }
+    },
+    "/public": {
+      "get": {
+        "operationId": "getPublic",
+        "tags": [
+          "default"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        }
+      }
+    },
+    "/inherited": {
+      "get": {
+        "operationId": "getInherited",
+        "tags": [
+          "default"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {},
+    "securitySchemes": {
+      "headerKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key"
+      },
+      "queryKey": {
+        "type": "apiKey",
+        "in": "query",
+        "name": "api_key"
+      },
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "basicAuth": {
+        "type": "http",
+        "scheme": "basic"
+      },
+      "oauth": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  }
+}
