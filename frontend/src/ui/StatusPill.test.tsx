@@ -1,5 +1,9 @@
 import { render, screen } from "@testing-library/react";
-import { type RunStatus, StatusPill } from "./StatusPill";
+import { type RunStatus, runStatusLabel, StatusPill } from "./StatusPill";
+
+test("runStatusLabel is the label StatusPill shows", () => {
+  expect(runStatusLabel("AWAITING_APPROVAL")).toBe("Awaiting approval");
+});
 
 test.each([
   ["SUCCESS", "Succeeded"], ["RUNNING", "Running"], ["FAILED", "Failed"],

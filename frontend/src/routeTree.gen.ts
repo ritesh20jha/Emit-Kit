@@ -15,6 +15,7 @@ import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppProjectsIdRouteImport } from './routes/_app/projects/$id'
 import { Route as AppRunsRunIdRouteImport } from './routes/_app/runs/$runId'
 import { Route as AppOrgsOrgIdIndexRouteImport } from './routes/_app/orgs/$orgId/index'
+import { Route as AppOrgsOrgIdAnalyticsRouteImport } from './routes/_app/orgs/$orgId/analytics'
 import { Route as AppOrgsOrgIdMembersRouteImport } from './routes/_app/orgs/$orgId/members'
 import { Route as AppOrgsOrgIdSettingsRouteImport } from './routes/_app/orgs/$orgId/settings'
 import { Route as AppProjectsIdIndexRouteImport } from './routes/_app/projects/$id/index'
@@ -59,6 +60,11 @@ const AppRunsRunIdRoute = AppRunsRunIdRouteImport.update({
 const AppOrgsOrgIdIndexRoute = AppOrgsOrgIdIndexRouteImport.update({
   id: '/orgs/$orgId/',
   path: '/orgs/$orgId/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppOrgsOrgIdAnalyticsRoute = AppOrgsOrgIdAnalyticsRouteImport.update({
+  id: '/orgs/$orgId/analytics',
+  path: '/orgs/$orgId/analytics',
   getParentRoute: () => AppRoute,
 } as any)
 const AppOrgsOrgIdMembersRoute = AppOrgsOrgIdMembersRouteImport.update({
@@ -148,6 +154,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/projects/$id': typeof AppProjectsIdRouteWithChildren
   '/runs/$runId': typeof AppRunsRunIdRouteWithChildren
+  '/orgs/$orgId/analytics': typeof AppOrgsOrgIdAnalyticsRoute
   '/orgs/$orgId/members': typeof AppOrgsOrgIdMembersRoute
   '/orgs/$orgId/settings': typeof AppOrgsOrgIdSettingsRouteWithChildren
   '/projects/$id/config': typeof AppProjectsIdConfigRoute
@@ -169,6 +176,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/': typeof AppIndexRoute
+  '/orgs/$orgId/analytics': typeof AppOrgsOrgIdAnalyticsRoute
   '/orgs/$orgId/members': typeof AppOrgsOrgIdMembersRoute
   '/projects/$id/config': typeof AppProjectsIdConfigRoute
   '/projects/$id/diff': typeof AppProjectsIdDiffRoute
@@ -193,6 +201,7 @@ export interface FileRoutesById {
   '/_app/': typeof AppIndexRoute
   '/_app/projects/$id': typeof AppProjectsIdRouteWithChildren
   '/_app/runs/$runId': typeof AppRunsRunIdRouteWithChildren
+  '/_app/orgs/$orgId/analytics': typeof AppOrgsOrgIdAnalyticsRoute
   '/_app/orgs/$orgId/members': typeof AppOrgsOrgIdMembersRoute
   '/_app/orgs/$orgId/settings': typeof AppOrgsOrgIdSettingsRouteWithChildren
   '/_app/projects/$id/config': typeof AppProjectsIdConfigRoute
@@ -218,6 +227,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/projects/$id'
     | '/runs/$runId'
+    | '/orgs/$orgId/analytics'
     | '/orgs/$orgId/members'
     | '/orgs/$orgId/settings'
     | '/projects/$id/config'
@@ -239,6 +249,7 @@ export interface FileRouteTypes {
   to:
     | '/login'
     | '/'
+    | '/orgs/$orgId/analytics'
     | '/orgs/$orgId/members'
     | '/projects/$id/config'
     | '/projects/$id/diff'
@@ -262,6 +273,7 @@ export interface FileRouteTypes {
     | '/_app/'
     | '/_app/projects/$id'
     | '/_app/runs/$runId'
+    | '/_app/orgs/$orgId/analytics'
     | '/_app/orgs/$orgId/members'
     | '/_app/orgs/$orgId/settings'
     | '/_app/projects/$id/config'
@@ -328,6 +340,13 @@ declare module '@tanstack/react-router' {
       path: '/orgs/$orgId'
       fullPath: '/orgs/$orgId/'
       preLoaderRoute: typeof AppOrgsOrgIdIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/orgs/$orgId/analytics': {
+      id: '/_app/orgs/$orgId/analytics'
+      path: '/orgs/$orgId/analytics'
+      fullPath: '/orgs/$orgId/analytics'
+      preLoaderRoute: typeof AppOrgsOrgIdAnalyticsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/orgs/$orgId/members': {
@@ -504,6 +523,7 @@ interface AppRouteChildren {
   AppIndexRoute: typeof AppIndexRoute
   AppProjectsIdRoute: typeof AppProjectsIdRouteWithChildren
   AppRunsRunIdRoute: typeof AppRunsRunIdRouteWithChildren
+  AppOrgsOrgIdAnalyticsRoute: typeof AppOrgsOrgIdAnalyticsRoute
   AppOrgsOrgIdMembersRoute: typeof AppOrgsOrgIdMembersRoute
   AppOrgsOrgIdSettingsRoute: typeof AppOrgsOrgIdSettingsRouteWithChildren
   AppOrgsOrgIdIndexRoute: typeof AppOrgsOrgIdIndexRoute
@@ -514,6 +534,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppIndexRoute: AppIndexRoute,
   AppProjectsIdRoute: AppProjectsIdRouteWithChildren,
   AppRunsRunIdRoute: AppRunsRunIdRouteWithChildren,
+  AppOrgsOrgIdAnalyticsRoute: AppOrgsOrgIdAnalyticsRoute,
   AppOrgsOrgIdMembersRoute: AppOrgsOrgIdMembersRoute,
   AppOrgsOrgIdSettingsRoute: AppOrgsOrgIdSettingsRouteWithChildren,
   AppOrgsOrgIdIndexRoute: AppOrgsOrgIdIndexRoute,

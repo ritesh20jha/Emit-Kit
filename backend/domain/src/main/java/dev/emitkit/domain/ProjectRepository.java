@@ -1,8 +1,10 @@
 package dev.emitkit.domain;
 
+import jakarta.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -23,6 +25,15 @@ public interface ProjectRepository extends JpaRepository<Project, String> {
       String repoFullName, String outputRepoFullName);
 
   boolean existsByOrgIdAndRepoFullName(String orgId, String repoFullName);
+
+  /**
+   * Loads the project with a row lock held until the transaction ends. A writer that checks the
+   * project's children and then changes them takes this lock first, so concurrent writers run one
+   * at a time.
+   */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select p from Project p where p.id = :id")
+  Optional<Project> findByIdForUpdate(@Param("id") String id);
 
   /**
    * Finds a project even when it is soft-deleted. Plain {@code findById} hides a deleted project,

@@ -516,6 +516,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}/publish-targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the publish targets of a project */
+        get: operations["listPublishTargets"];
+        /** Replace the publish targets of a project; a target left out is deleted, or disabled when it has publish jobs */
+        put: operations["replacePublishTargets"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{id}/runs": {
         parameters: {
             query?: never;
@@ -1200,6 +1218,7 @@ export interface components {
         Mode: "EXISTING" | "NEW";
         /** @enum {string} */
         NotificationChannelKind: "EMAIL" | "SLACK" | "DISCORD";
+        /** @enum {string} */
         NotificationEvent: "RUN_FAILED" | "RUN_SUCCEEDED" | "PR_OPENED" | "RELEASE_TAGGED" | "APPROVAL_REQUIRED" | "PUBLISH_FAILED" | "PUBLISH_SUCCEEDED";
         NotificationItem: {
             body: string;
@@ -1308,7 +1327,33 @@ export interface components {
             secretSet: boolean;
         };
         /** @enum {string} */
+        PublishGenerator: "TYPESCRIPT" | "PYTHON" | "JAVA" | "KOTLIN";
+        /** @enum {string} */
+        PublishMode: "ON_MERGE" | "MANUAL";
+        /** @enum {string} */
         PublishRegistry: "NPM" | "PYPI" | "MAVEN_CENTRAL";
+        PublishTargetEntry: {
+            credentialId: string;
+            enabled: boolean;
+            generator: components["schemas"]["PublishGenerator"];
+            mode: components["schemas"]["PublishMode"];
+            specSourceId: string;
+        };
+        PublishTargetList: {
+            targets: components["schemas"]["PublishTargetResponse"][];
+        };
+        PublishTargetRequest: {
+            targets: components["schemas"]["PublishTargetEntry"][];
+        };
+        PublishTargetResponse: {
+            credentialId: string;
+            enabled: boolean;
+            generator: components["schemas"]["PublishGenerator"];
+            id: string;
+            mode: components["schemas"]["PublishMode"];
+            registry: components["schemas"]["PublishRegistry"];
+            specSourceId: string;
+        };
         QueueView: {
             /** Format: int32 */
             consumers: number;
@@ -2512,6 +2557,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConfigResponse"];
+                };
+            };
+        };
+    };
+    listPublishTargets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishTargetList"];
+                };
+            };
+        };
+    };
+    replacePublishTargets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishTargetRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishTargetList"];
                 };
             };
         };

@@ -20,4 +20,7 @@ public interface PublishJobRecordRepository extends JpaRepository<PublishJobReco
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select j from PublishJobRecord j where j.id = :id")
   Optional<PublishJobRecord> findByIdForUpdate(@Param("id") String id);
+
+  /** Whether any job, in any state, was ever queued for this target. */
+  boolean existsByTargetId(String targetId);
 }

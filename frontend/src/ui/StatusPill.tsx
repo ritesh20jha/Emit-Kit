@@ -21,6 +21,11 @@ const STATUS: Record<RunStatus, StatusMeta> = {
   CANCELLED: { label: "Cancelled", icon: CircleSlash, tone: "text-status-neutral", chip: "border-status-neutral/30 bg-status-neutral/8" },
 };
 
+/** The label StatusPill shows for a run status. */
+export function runStatusLabel(status: RunStatus): string {
+  return STATUS[status].label;
+}
+
 /** Run status as icon + text. Colour is supplementary, so the label carries the meaning on its own. */
 export function StatusPill({ status, className }: { status: RunStatus; className?: string }) {
   // A status the frontend does not know yet (e.g. added by the API) shows its raw value, not a crash.
