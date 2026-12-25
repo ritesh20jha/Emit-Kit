@@ -24,8 +24,8 @@ final class SecretLogs {
 
   /**
    * Asserts that events were captured and that none of them carries {@code secret}, or its Base64
-   * form, in its message, arguments, MDC values, or any throwable in its cause chain (messages and
-   * stack frames).
+   * form, in its message, arguments, MDC values, or any throwable in its cause and suppressed graph
+   * (messages and stack frames).
    */
   static void assertNoSecret(List<ILoggingEvent> events, String secret) {
     assertThat(events).as("captured log events").isNotEmpty();
@@ -40,14 +40,20 @@ final class SecretLogs {
         for (String value : event.getMDCPropertyMap().values()) {
           assertThat(value).doesNotContain(form);
         }
-        for (IThrowableProxy proxy = event.getThrowableProxy();
-            proxy != null;
-            proxy = proxy.getCause()) {
-          assertThat(String.valueOf(proxy.getMessage())).doesNotContain(form);
-          for (var frame : proxy.getStackTraceElementProxyArray()) {
-            assertThat(frame.getSTEAsString()).doesNotContain(form);
-          }
-        }
+        assertNoSecretInProxy(event.getThrowableProxy(), form);
+      }
+    }
+  }
+
+  /** Walks the causes and the suppressed throwables of a logged throwable. */
+  private static void assertNoSecretInProxy(IThrowableProxy proxy, String form) {
+    for (IThrowableProxy current = proxy; current != null; current = current.getCause()) {
+      assertThat(String.valueOf(current.getMessage())).doesNotContain(form);
+      for (var frame : current.getStackTraceElementProxyArray()) {
+        assertThat(frame.getSTEAsString()).doesNotContain(form);
+      }
+      for (IThrowableProxy suppressed : current.getSuppressed()) {
+        assertNoSecretInProxy(suppressed, form);
       }
     }
   }

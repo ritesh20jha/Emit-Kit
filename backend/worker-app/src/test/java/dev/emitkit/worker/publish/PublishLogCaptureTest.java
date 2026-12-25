@@ -24,6 +24,7 @@ import dev.emitkit.domain.PublishJobRecord;
 import dev.emitkit.domain.PublishJobStatus;
 import dev.emitkit.domain.storage.StorageException;
 import dev.emitkit.vcs.error.VcsAuthException;
+import dev.emitkit.worker.sandbox.CancellationToken;
 import dev.emitkit.worker.sandbox.PublishSandboxRequest;
 import dev.emitkit.worker.sandbox.PublishSandboxResult;
 import dev.emitkit.worker.sandbox.SandboxInfraException;
@@ -60,8 +61,11 @@ class PublishLogCaptureTest extends PublishRunnerTestBase {
 
     runner.run(JOB, 1, false);
 
+    var request = ArgumentCaptor.forClass(PublishSandboxRequest.class);
+    verify(sandbox).run(request.capture(), any(CancellationToken.class));
+    assertThat(request.getValue().secretValues()).isEqualTo(List.of(TOKEN));
     assertThat(job.getStatus()).isEqualTo(PublishJobStatus.SUCCEEDED);
-    assertThat(storedLog()).contains("****").doesNotContain(TOKEN).doesNotContain(ENCODED);
+    assertThat(storedLog()).contains("****").doesNotContain(TOKEN);
 
     var second = new PublishJobRecord("job2", RUN, TARGET);
     when(jobs.findByIdForUpdate("job2")).thenReturn(Optional.of(second));
@@ -76,13 +80,11 @@ class PublishLogCaptureTest extends PublishRunnerTestBase {
         .hasMessage("publish job job2 failed transiently (IllegalStateException)");
     assertThat(thrown.getCause()).isNull();
     assertNoSecretInChain(thrown, TOKEN);
-    assertNoSecretInChain(thrown, ENCODED);
     assertThat(second.getStatus()).isEqualTo(PublishJobStatus.RUNNING);
     assertNoSecret(logs.list, TOKEN);
     assertNoSecretInFields(job, TOKEN);
     assertNoSecretInFields(second, TOKEN);
     assertNoSecretInObjects(storage.objects.values(), TOKEN);
-    assertNoSecretInObjects(storage.objects.values(), ENCODED);
   }
 
   @Test
@@ -99,11 +101,10 @@ class PublishLogCaptureTest extends PublishRunnerTestBase {
 
     assertThat(job.getStatus()).isEqualTo(PublishJobStatus.FAILED);
     assertThat(job.getLogRef()).isEqualTo(LOG_KEY);
-    assertThat(storedLog()).contains("****").doesNotContain(TOKEN).doesNotContain(ENCODED);
+    assertThat(storedLog()).contains("****").doesNotContain(TOKEN);
     assertNoSecret(logs.list, TOKEN);
     assertNoSecretInFields(job, TOKEN);
     assertNoSecretInObjects(storage.objects.values(), TOKEN);
-    assertNoSecretInObjects(storage.objects.values(), ENCODED);
   }
 
   @Test
@@ -120,7 +121,6 @@ class PublishLogCaptureTest extends PublishRunnerTestBase {
     for (Throwable failure : thrown) {
       assertThat(failure).isInstanceOf(TransientException.class);
       assertNoSecretInChain(failure, TOKEN);
-      assertNoSecretInChain(failure, ENCODED);
       assertThat(failure.getCause()).isNull();
     }
     assertNoSecret(logs.list, TOKEN);
@@ -145,7 +145,6 @@ class PublishLogCaptureTest extends PublishRunnerTestBase {
 
     assertThat(thrown).isInstanceOf(TransientException.class);
     assertNoSecretInChain(thrown, TOKEN);
-    assertNoSecretInChain(thrown, ENCODED);
     assertNoSecret(logs.list, TOKEN);
     assertNoSecretInFields(job, TOKEN);
   }
@@ -159,7 +158,6 @@ class PublishLogCaptureTest extends PublishRunnerTestBase {
             "image", null, new byte[0], List.of(TOKEN), "npm publish", Duration.ofSeconds(5));
 
     assertThat(secrets.toString()).isEqualTo("PublishSecrets[redacted]");
-    assertThat(String.valueOf(secrets)).doesNotContain(TOKEN).doesNotContain("passphrase-value");
     assertThat(request.toString()).doesNotContain(TOKEN);
   }
 
@@ -188,7 +186,6 @@ class PublishLogCaptureTest extends PublishRunnerTestBase {
     assertNoSecret(logs.list, TOKEN);
     assertNoSecretInFields(job, TOKEN);
     assertNoSecretInObjects(storage.objects.values(), TOKEN);
-    assertNoSecretInObjects(storage.objects.values(), ENCODED);
   }
 
   @Test
