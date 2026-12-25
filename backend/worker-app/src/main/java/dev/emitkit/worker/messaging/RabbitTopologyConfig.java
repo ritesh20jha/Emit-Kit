@@ -50,6 +50,21 @@ class RabbitTopologyConfig {
     declarables.add(new TopicExchange(Queues.EVENTS_EXCHANGE));
     declarables.add(BindingBuilder.bind(workerControlQueue).to(controlExchange));
 
+    DirectExchange publishExchange = new DirectExchange(Queues.PUBLISH_EXCHANGE);
+    Queue publishJobsQueue = QueueBuilder.durable(Queues.PUBLISH_QUEUE).build();
+    declarables.add(publishExchange);
+    declarables.add(publishJobsQueue);
+    declarables.add(
+        BindingBuilder.bind(publishJobsQueue).to(publishExchange).with(Queues.PUBLISH_ROUTING_KEY));
+    // A parked job dead-letters back to publish.jobs once its TTL expires.
+    declarables.add(
+        QueueBuilder.durable(Queues.PUBLISH_RETRY_QUEUE)
+            .ttl((int) properties.publishRetryTtl().toMillis())
+            .deadLetterExchange(Queues.PUBLISH_EXCHANGE)
+            .deadLetterRoutingKey(Queues.PUBLISH_ROUTING_KEY)
+            .build());
+    declarables.add(QueueBuilder.durable(Queues.PUBLISH_DLQ).build());
+
     for (int i = 0; i < ttls.size(); i++) {
       declarables.add(
           QueueBuilder.durable(Queues.RETRY_QUEUES.get(i))
