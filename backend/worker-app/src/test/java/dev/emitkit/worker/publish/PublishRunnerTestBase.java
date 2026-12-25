@@ -29,9 +29,8 @@ import dev.emitkit.domain.PublishJobFinisher;
 import dev.emitkit.domain.PublishJobRecord;
 import dev.emitkit.domain.PublishJobRecordRepository;
 import dev.emitkit.domain.PublishJobStatus;
+import dev.emitkit.domain.PublishMode;
 import dev.emitkit.domain.PublishRegistry;
-import dev.emitkit.domain.SdkVersion;
-import dev.emitkit.domain.SdkVersionRepository;
 import dev.emitkit.domain.SpecSource;
 import dev.emitkit.domain.SpecSourceKind;
 import dev.emitkit.domain.SpecSourceRepository;
@@ -99,7 +98,6 @@ abstract class PublishRunnerTestBase {
   final ProjectRepository projects = mock(ProjectRepository.class);
   final GenerationRunRepository runs = mock(GenerationRunRepository.class);
   final ProjectConfigRepository configs = mock(ProjectConfigRepository.class);
-  final SdkVersionRepository releases = mock(SdkVersionRepository.class);
   final SpecSourceRepository sources = mock(SpecSourceRepository.class);
   final SecretCipher cipher = mock(SecretCipher.class);
   final VcsProvider vcsProvider = mock(VcsProvider.class);
@@ -222,7 +220,12 @@ abstract class PublishRunnerTestBase {
         .thenReturn(
             Optional.of(
                 new ProjectPublishTarget(
-                    TARGET, PROJECT, "src1", PublishGenerator.TYPESCRIPT, CREDENTIAL, "ON_MERGE")));
+                    TARGET,
+                    PROJECT,
+                    "src1",
+                    PublishGenerator.TYPESCRIPT,
+                    CREDENTIAL,
+                    PublishMode.ON_MERGE)));
     when(credentials.findById(CREDENTIAL))
         .thenReturn(
             Optional.of(
@@ -288,7 +291,7 @@ abstract class PublishRunnerTestBase {
 
   PublishJobPlanner plannerWith(List<RegistryPublisher> publishers) {
     return new PublishJobPlanner(
-        targets, credentials, projects, runs, configs, releases, sources, publishers);
+        targets, credentials, projects, runs, configs, sources, publishers);
   }
 
   PublishJobRunner runnerFor(PublishJobPlanner planner) {
@@ -325,15 +328,9 @@ abstract class PublishRunnerTestBase {
     }
   }
 
+  /** The version the run was released with, as the run row records it. */
   void stubRelease(String version) {
-    SdkVersion release = releaseOf(version);
-    when(releases.findFirstByRunId(RUN)).thenReturn(Optional.of(release));
-  }
-
-  SdkVersion releaseOf(String version) {
-    SdkVersion release = mock(SdkVersion.class);
-    when(release.getVersion()).thenReturn(version);
-    return release;
+    when(run.getSdkVersion()).thenReturn(version);
   }
 
   void seed(String repo, String tag, Map<String, String> files) {

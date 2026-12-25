@@ -12,6 +12,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -138,13 +139,17 @@ class PublishLogCaptureTest extends PublishRunnerTestBase {
   }
 
   @Test
-  void storageFailureWithToken_isTransientWithoutChain() {
+  void storageFailureWithToken_keepsSucceededPublish_andWarnHoldsNoToken() {
     storage.failWith(new StorageException("bucket refused " + TOKEN + " " + ENCODED, null));
 
-    Throwable thrown = catchThrowable(() -> runner.run(JOB, 1, false));
+    runner.run(JOB, 1, false);
 
-    assertThat(thrown).isInstanceOf(TransientException.class);
-    assertNoSecretInChain(thrown, TOKEN);
+    assertThat(job.getStatus()).isEqualTo(PublishJobStatus.SUCCEEDED);
+    assertThat(job.getRegistryUrl()).isEqualTo("https://registry.npmjs.org/emitkit-it/1.2.3");
+    assertThat(job.getLogRef()).isNull();
+    verify(sandbox, times(1)).run(any(), any());
+    assertThat(warnings()).anyMatch(m -> m.contains(JOB) && m.contains("StorageException"));
+    assertThat(warnings()).noneMatch(m -> m.contains(TOKEN) || m.contains(ENCODED));
     assertNoSecret(logs.list, TOKEN);
     assertNoSecretInFields(job, TOKEN);
   }

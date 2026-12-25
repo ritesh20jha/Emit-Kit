@@ -14,8 +14,6 @@ import dev.emitkit.domain.PublishCredentialRepository;
 import dev.emitkit.domain.PublishGenerator;
 import dev.emitkit.domain.PublishJobRecord;
 import dev.emitkit.domain.PublishRegistry;
-import dev.emitkit.domain.SdkVersion;
-import dev.emitkit.domain.SdkVersionRepository;
 import dev.emitkit.domain.SpecSource;
 import dev.emitkit.domain.SpecSourceRepository;
 import dev.emitkit.worker.steps.OutputLayout;
@@ -46,7 +44,6 @@ class PublishJobPlanner {
   private final ProjectRepository projects;
   private final GenerationRunRepository runs;
   private final ProjectConfigRepository configs;
-  private final SdkVersionRepository releases;
   private final SpecSourceRepository sources;
   private final Map<PublishRegistry, RegistryPublisher> publishers;
 
@@ -56,7 +53,6 @@ class PublishJobPlanner {
       ProjectRepository projects,
       GenerationRunRepository runs,
       ProjectConfigRepository configs,
-      SdkVersionRepository releases,
       SpecSourceRepository sources,
       List<RegistryPublisher> publishers) {
     this.targets = targets;
@@ -64,7 +60,6 @@ class PublishJobPlanner {
     this.projects = projects;
     this.runs = runs;
     this.configs = configs;
-    this.releases = releases;
     this.sources = sources;
     this.publishers =
         publishers.stream()
@@ -126,15 +121,15 @@ class PublishJobPlanner {
     if (publisher == null) {
       throw permanent("no publisher for " + generator.registry());
     }
-    SdkVersion release =
-        releases
-            .findFirstByRunId(job.getRunId())
-            .orElseThrow(() -> permanent("run has no released version"));
+    String version = run.getSdkVersion();
+    if (version == null) {
+      throw permanent("run has no released version");
+    }
     SpecSource source = specSource(run, target.getProjectId());
     ProjectConfig config =
         configs.findById(run.getConfigId()).orElseThrow(() -> permanent("run config not found"));
 
-    String tag = source.tagPrefix("sdk") + release.getVersion();
+    String tag = source.tagPrefix("sdk") + version;
     String packageDir =
         OutputLayout.outputDir(config.getOutputDir(), source) + publisher.packageSubdir(generator);
     String repo =
@@ -143,13 +138,7 @@ class PublishJobPlanner {
             : project.getRepoFullName();
     PublishTarget publishTarget =
         new PublishTarget(
-            job.getId(),
-            project.getOrgId(),
-            repo,
-            tag,
-            release.getVersion(),
-            packageDir,
-            metadata(credential));
+            job.getId(), project.getOrgId(), repo, tag, version, packageDir, metadata(credential));
     return new Plan(
         project.getOrgId(), project.getCreatedBy(), publishTarget, publisher, credential);
   }

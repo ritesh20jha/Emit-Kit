@@ -18,6 +18,7 @@ import dev.emitkit.domain.PublishJobRecord;
 import dev.emitkit.domain.PublishJobRecordRepository;
 import dev.emitkit.domain.PublishJobStatus;
 import dev.emitkit.domain.storage.StorageException;
+import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
@@ -73,6 +74,31 @@ class PublishRetryRouterTest {
         .verify(finisher)
         .finish(JOB, PublishJobStatus.FAILED, null, KEY, "PUBLISH_RETRIES_EXHAUSTED");
     order.verify(rabbit).convertAndSend("", Queues.PUBLISH_DLQ, original);
+  }
+
+  @Test
+  void giveUp_alreadyTerminalJob_doesNothing() {
+    var settled = new PublishJobRecord(JOB, "run1", TARGET);
+    settled.markRunning();
+    settled.finish(PublishJobStatus.SUCCEEDED, "https://x/y/1", KEY, Instant.now());
+    when(jobs.findById(JOB)).thenReturn(Optional.of(settled));
+
+    router.route(new PublishJob(JOB, Queues.MAX_ATTEMPTS), transientFailure());
+
+    verify(logs, never()).store(anyString(), anyString(), anyString());
+    verify(finisher, never()).finish(any(), any(), any(), any(), any());
+    verify(rabbit, never()).convertAndSend(anyString(), anyString(), any(PublishJob.class));
+  }
+
+  @Test
+  void giveUp_missingJob_doesNothing() {
+    when(jobs.findById(JOB)).thenReturn(Optional.empty());
+
+    router.route(new PublishJob(JOB, Queues.MAX_ATTEMPTS), transientFailure());
+
+    verify(logs, never()).store(anyString(), anyString(), anyString());
+    verify(finisher, never()).finish(any(), any(), any(), any(), any());
+    verify(rabbit, never()).convertAndSend(anyString(), anyString(), any(PublishJob.class));
   }
 
   @Test

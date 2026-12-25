@@ -70,11 +70,8 @@ class PublishJobListener {
       try {
         runner.run(job.jobId(), job.attempt(), redelivered);
       } catch (TransientException e) {
-        LOG.warn(
-            "publish job {} attempt {} failed transiently ({})",
-            job.jobId(),
-            job.attempt(),
-            e.getClass().getSimpleName());
+        // The runner's message names classes only, so it is safe to log.
+        LOG.warn("{}, attempt {}; routing it for retry", e.getMessage(), job.attempt());
         router.route(job, e);
       }
       channel.basicAck(deliveryTag, false);

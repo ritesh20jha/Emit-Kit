@@ -77,7 +77,7 @@ class PublishJobFinisherIT extends PostgresIT {
                 defaultSource.getId(),
                 PublishGenerator.TYPESCRIPT,
                 credential.getId(),
-                "ON_MERGE"));
+                PublishMode.ON_MERGE));
   }
 
   @Test

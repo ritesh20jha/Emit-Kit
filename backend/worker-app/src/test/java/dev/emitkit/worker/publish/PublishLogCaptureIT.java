@@ -132,6 +132,7 @@ class PublishLogCaptureIT extends PublishRunnerTestBase {
     assertThat(job.getStatus()).isEqualTo(PublishJobStatus.SUCCEEDED);
     assertThat(job.getRegistryUrl()).isEqualTo(PublishStack.REGISTRY_URL + "/emitkit-it/1.2.3");
     assertThat(storage.objects).containsKey(LOG_KEY);
+    assertThat(storedLog().lines()).as("masked Base64 line").contains("****");
     assertThat(storedLog())
         .contains("+ emitkit-it@1.2.3")
         .contains("_authToken=****")

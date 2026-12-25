@@ -11,7 +11,6 @@ import dev.emitkit.domain.ProjectPublishTargetRepository;
 import dev.emitkit.domain.ProjectRepository;
 import dev.emitkit.domain.PublishCredentialRepository;
 import dev.emitkit.domain.PublishJobRecordRepository;
-import dev.emitkit.domain.SdkVersionRepository;
 import dev.emitkit.domain.SpecSourceRepository;
 import dev.emitkit.domain.UserRepository;
 import dev.emitkit.domain.storage.ArtifactStorage;
@@ -52,7 +51,6 @@ class PublishWorkerWiringTest {
           .withBean(ProjectRepository.class, () -> mock(ProjectRepository.class))
           .withBean(GenerationRunRepository.class, () -> mock(GenerationRunRepository.class))
           .withBean(ProjectConfigRepository.class, () -> mock(ProjectConfigRepository.class))
-          .withBean(SdkVersionRepository.class, () -> mock(SdkVersionRepository.class))
           .withBean(SpecSourceRepository.class, () -> mock(SpecSourceRepository.class))
           .withBean(UserRepository.class, () -> mock(UserRepository.class))
           .withBean(OAuthAccountRepository.class, () -> mock(OAuthAccountRepository.class))

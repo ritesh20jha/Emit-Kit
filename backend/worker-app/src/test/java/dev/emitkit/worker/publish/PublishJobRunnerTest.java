@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -47,6 +48,14 @@ class PublishJobRunnerTest extends PublishRunnerTestBase {
     assertThat(job.getRegistryUrl()).isEqualTo("https://registry.npmjs.org/emitkit-it/1.2.3");
     assertThat(job.getLogRef()).isEqualTo(LOG_KEY);
     assertThat(job.getFinishedAt()).isNotNull();
+  }
+
+  @Test
+  void releasedVersionComesFromTheRun_notFromAnSdkVersionRow() {
+    runner.run(JOB, 1, false);
+
+    assertThat(job.getStatus()).isEqualTo(PublishJobStatus.SUCCEEDED);
+    assertThat(job.getRegistryUrl()).isEqualTo("https://registry.npmjs.org/emitkit-it/1.2.3");
   }
 
   @Test
@@ -202,7 +211,7 @@ class PublishJobRunnerTest extends PublishRunnerTestBase {
 
   @Test
   void runWithoutReleasedVersion_failsPermanently() {
-    when(releases.findFirstByRunId(RUN)).thenReturn(Optional.empty());
+    when(run.getSdkVersion()).thenReturn(null);
 
     runner.run(JOB, 1, false);
 
@@ -273,8 +282,25 @@ class PublishJobRunnerTest extends PublishRunnerTestBase {
 
     assertThat(thrown).isNotNull();
     assertThat(thrown.getCause()).isNull();
-    assertThat(thrown.getMessage()).contains(JOB);
+    assertThat(thrown.getMessage())
+        .isEqualTo("publish job job1 failed transiently (TransientException/RuntimeException)");
     assertThat(job.getStatus()).isEqualTo(PublishJobStatus.RUNNING);
+  }
+
+  @Test
+  void transientWrapper_namesClassesOfFailureAndCause_neverTheirMessages() {
+    when(sandbox.run(any(), any()))
+        .thenThrow(
+            new SandboxInfraException("docker " + TOKEN, new IOException("socket " + TOKEN)));
+
+    TransientException thrown =
+        catchThrowableOfType(() -> runner.run(JOB, 1, false), TransientException.class);
+
+    assertThat(thrown).isNotNull();
+    assertThat(thrown.getCause()).isNull();
+    assertThat(thrown.getMessage())
+        .isEqualTo("publish job job1 failed transiently (SandboxInfraException/IOException)");
+    SecretLogs.assertNoSecret(logs.list, TOKEN);
   }
 
   @Test
@@ -302,6 +328,7 @@ class PublishJobRunnerTest extends PublishRunnerTestBase {
 
     TransientException failure =
         catchThrowableOfType(() -> runner.run(JOB, 1, false), TransientException.class);
+    when(jobs.findById(JOB)).thenReturn(Optional.of(job));
     router.route(new PublishJob(JOB, Queues.MAX_ATTEMPTS), failure);
 
     assertThat(job.getStatus()).isEqualTo(PublishJobStatus.FAILED);
@@ -372,24 +399,25 @@ class PublishJobRunnerTest extends PublishRunnerTestBase {
 
     assertThat(thrown).isNotNull();
     assertThat(thrown.getCause()).isNull();
-    assertThat(thrown.getMessage()).doesNotContain(TOKEN);
+    assertThat(thrown.getMessage())
+        .isEqualTo("publish job job1 failed transiently (IllegalStateException)");
     assertThat(storage.objects).isEmpty();
     assertThat(job.getStatus()).isEqualTo(PublishJobStatus.RUNNING);
     SecretLogs.assertNoSecret(logs.list, TOKEN);
   }
 
   @Test
-  void storageFailureOnLogUpload_isTransient_andJobStaysRunning() {
+  void storageFailureOnLogUpload_keepsSucceededPublish_andRunsSandboxOnce() {
     storage.failWith(new StorageException("storage down", null));
 
-    TransientException thrown =
-        catchThrowableOfType(() -> runner.run(JOB, 1, false), TransientException.class);
+    runner.run(JOB, 1, false);
 
-    assertThat(thrown).isNotNull();
-    assertThat(thrown.getCause()).isNull();
-    assertThat(thrown.getMessage())
-        .isEqualTo("publish job job1 failed transiently (StorageException)");
-    assertThat(job.getStatus()).isEqualTo(PublishJobStatus.RUNNING);
+    assertThat(job.getStatus()).isEqualTo(PublishJobStatus.SUCCEEDED);
+    assertThat(job.getRegistryUrl()).isEqualTo("https://registry.npmjs.org/emitkit-it/1.2.3");
+    assertThat(job.getLogRef()).isNull();
+    assertThat(sent).hasSize(1);
+    verify(sandbox, times(1)).run(any(), any());
+    assertThat(warnings()).anyMatch(m -> m.contains(JOB) && m.contains("StorageException"));
   }
 
   @Test

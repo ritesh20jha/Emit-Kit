@@ -60,28 +60,28 @@ class PublishRetryRouter {
    * the job still finishes.
    */
   private void giveUp(PublishJob job, TransientException failure) {
+    Optional<PublishJobRecord> row = jobs.findById(job.jobId());
+    if (row.isEmpty() || row.get().getStatus().isTerminal()) {
+      LOG.info("publish job {} is already settled or gone; not dead-lettering it", job.jobId());
+      return;
+    }
     String note =
         "publish gave up after " + Queues.MAX_ATTEMPTS + " attempts: " + failure.getMessage();
     finisher.finish(
-        job.jobId(),
-        PublishJobStatus.FAILED,
-        null,
-        storeNote(job.jobId(), note),
-        RETRIES_EXHAUSTED);
+        job.jobId(), PublishJobStatus.FAILED, null, storeNote(row.get(), note), RETRIES_EXHAUSTED);
     rabbit.convertAndSend("", Queues.PUBLISH_DLQ, job);
     LOG.warn("publish job {} gave up after {} attempts", job.jobId(), job.attempt());
   }
 
   /** The note's key, or null when the note cannot be stored. Cancellation still propagates. */
-  private String storeNote(String jobId, String note) {
+  private String storeNote(PublishJobRecord row, String note) {
     try {
-      Optional<String> orgId =
-          jobs.findById(jobId).map(PublishJobRecord::getTargetId).flatMap(planner::orgIdOf);
-      return orgId.isPresent() ? logs.store(orgId.get(), jobId, note) : null;
+      Optional<String> orgId = planner.orgIdOf(row.getTargetId());
+      return orgId.isPresent() ? logs.store(orgId.get(), row.getId(), note) : null;
     } catch (CancellationException e) {
       throw e;
     } catch (RuntimeException e) {
-      LOG.warn("the log of publish job {} could not be stored", jobId);
+      LOG.warn("the log of publish job {} could not be stored", row.getId());
       return null;
     }
   }

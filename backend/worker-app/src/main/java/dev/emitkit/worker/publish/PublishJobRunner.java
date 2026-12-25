@@ -100,18 +100,13 @@ class PublishJobRunner {
     } catch (CancellationException e) {
       throw e;
     } catch (TransientException e) {
-      throw new TransientException(e.code(), transientMessage(jobId), Map.of(), null);
+      throw new TransientException(e.code(), transientFailure(jobId, e), Map.of(), null);
     } catch (AppException e) {
       outcome =
           failedBeforeSandbox(
               job, "publish failed before the sandbox ran: " + e.getClass().getSimpleName());
     } catch (RuntimeException e) {
-      // The class name is the only detail kept: the message may carry a secret.
-      throw new TransientException(
-          ErrorCode.INTERNAL,
-          transientMessage(jobId) + " (" + e.getClass().getSimpleName() + ")",
-          Map.of(),
-          null);
+      throw new TransientException(ErrorCode.INTERNAL, transientFailure(jobId, e), Map.of(), null);
     }
     finisher.finish(
         jobId, outcome.status(), outcome.registryUrl(), outcome.logRef(), outcome.failureCode());
@@ -165,14 +160,36 @@ class PublishJobRunner {
               null);
       PublishSandboxResult result = sandbox.run(request, new CancellationToken());
       String output = SecretRedactor.redact(result.output(), secretValues);
-      String logRef = logs.store(plan.orgId(), job.getId(), output);
       if (result.timedOut()) {
-        return new Outcome(PublishJobStatus.FAILED, null, logRef, SANDBOX_TIMEOUT);
+        return new Outcome(
+            PublishJobStatus.FAILED,
+            null,
+            storeLog(plan.orgId(), job.getId(), output),
+            SANDBOX_TIMEOUT);
       }
       PublishOutcome outcome = plan.publisher().classify(result.exitCode(), output);
       PublishJobStatus status = PublishJobStatus.valueOf(outcome.status().name());
       String code = status == PublishJobStatus.FAILED ? PUBLISH_FAILED : null;
-      return new Outcome(status, outcome.registryUrl(), logRef, code);
+      return new Outcome(
+          status, outcome.registryUrl(), storeLog(plan.orgId(), job.getId(), output), code);
+    }
+  }
+
+  /**
+   * Stores the sandbox's output. The sandbox already ran, so its result stands when the upload
+   * fails: the failure is logged by class and the log reference is left empty.
+   */
+  private String storeLog(String orgId, String jobId, String text) {
+    try {
+      return logs.store(orgId, jobId, text);
+    } catch (CancellationException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      LOG.warn(
+          "the log of publish job {} could not be stored ({})",
+          jobId,
+          e.getClass().getSimpleName());
+      return null;
     }
   }
 
@@ -203,7 +220,7 @@ class PublishJobRunner {
       throw e;
     } catch (RuntimeException e) {
       throw new TransientException(
-          ErrorCode.INTERNAL, transientMessage(job.getId()) + " (note not stored)", Map.of(), null);
+          ErrorCode.INTERNAL, transientFailure(job.getId(), e), Map.of(), null);
     }
     return new Outcome(PublishJobStatus.FAILED, null, logRef, PUBLISH_FAILED);
   }
@@ -223,7 +240,15 @@ class PublishJobRunner {
         .toList();
   }
 
-  private static String transientMessage(String jobId) {
-    return "publish job " + jobId + " failed transiently";
+  /**
+   * The fixed message of a transient failure: the class names of the failure and its direct cause.
+   * No message text, since a message can carry a secret.
+   */
+  private static String transientFailure(String jobId, Throwable failure) {
+    String names = failure.getClass().getSimpleName();
+    if (failure.getCause() != null) {
+      names += "/" + failure.getCause().getClass().getSimpleName();
+    }
+    return "publish job " + jobId + " failed transiently (" + names + ")";
   }
 }

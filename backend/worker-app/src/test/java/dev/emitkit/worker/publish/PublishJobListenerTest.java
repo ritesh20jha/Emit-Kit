@@ -77,6 +77,18 @@ class PublishJobListenerTest {
   }
 
   @Test
+  void routedTransientFailure_logsTheWrapperMessage() throws Exception {
+    String wrapper = "publish job job1 failed transiently (SandboxInfraException/IOException)";
+    doThrow(new TransientException(ErrorCode.INTERNAL, wrapper, Map.of(), null))
+        .when(runner)
+        .run("job1", 1, false);
+
+    listener.onJob(JOB, channel, 7L, false);
+
+    assertThat(logs.list).anyMatch(e -> e.getFormattedMessage().contains(wrapper));
+  }
+
+  @Test
   void nackWithRequeue_onUnexpectedException() throws Exception {
     doThrow(new IllegalStateException("db is gone"))
         .when(runner)

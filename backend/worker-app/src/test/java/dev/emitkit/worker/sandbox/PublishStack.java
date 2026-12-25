@@ -238,7 +238,6 @@ public final class PublishStack implements AutoCloseable {
   }
 
   private void up() {
-    pull("alpine", "3.20");
     pull("verdaccio/verdaccio", "6.11.5");
     buildTestImage();
     compose("up", "-d");
