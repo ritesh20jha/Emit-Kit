@@ -6,7 +6,7 @@ import { qk } from "@/lib/api/queryKeys";
 import { type AuditSearch, isRangeValid, toAuditQuery } from "./schemas";
 
 export type AuditEventView = components["schemas"]["AuditEventView"];
-export type PageAuditEventView = components["schemas"]["PageAuditEventView"];
+type PageAuditEventView = components["schemas"]["PageAuditEventView"];
 
 const PAGE_SIZE = 50;
 

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,7 @@ import type { FeatureFlag } from "@/lib/features";
 import type { components } from "@/lib/api/generated/schema";
 import { auditEvents, auditHandlers, auditPage } from "@/test/msw/handlers/audit";
 import { defaultMe } from "@/test/msw/handlers/me";
+import { qk } from "@/lib/api/queryKeys";
 import { server } from "@/test/msw/server";
 import { renderRoute } from "@/test/renderRoute";
 import { parseAuditSearch } from "./schemas";
@@ -478,9 +479,10 @@ describe("audit load more", () => {
     const user = userEvent.setup();
     signedIn();
     let failing = true;
+    const detail = "The audit store is busy. Try again shortly.";
     pagedAudit((cursor) =>
       cursor === "c2" && failing
-        ? HttpResponse.json({ type: "about:blank", title: "Storage", status: 500, code: "STORAGE_ERROR" }, { status: 500 })
+        ? HttpResponse.json({ type: "about:blank", title: "Storage", status: 500, code: "STORAGE_ERROR", detail }, { status: 500 })
         : undefined,
     );
     renderRoute("/orgs/org1/audit");
@@ -488,7 +490,10 @@ describe("audit load more", () => {
     await screen.findByText("project.create");
     await user.click(screen.getByRole("button", { name: "Load more" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("STORAGE_ERROR");
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText(detail)).toBeInTheDocument();
+    expect(within(alert).getByText("Load more to try again.")).toBeInTheDocument();
+    expect(alert.textContent).toBe(`${detail}Load more to try again.STORAGE_ERROR`);
     expect(screen.getByText("project.create")).toBeInTheDocument();
     failing = false;
     await user.click(screen.getByRole("button", { name: "Load more" }));
@@ -532,21 +537,40 @@ describe("audit load more", () => {
 
   it("another background refetch failure keeps the rows", async () => {
     signedIn();
-    renderRoute("/orgs/org1/audit");
+    const router = renderRoute("/orgs/org1/audit");
     await screen.findByRole("table", { name: "Audit events" });
 
-    let failures = 0;
     server.use(
-      http.get(AUDIT_PATH, () => {
-        failures += 1;
-        return HttpResponse.json({ type: "about:blank", title: "Storage", status: 500, code: "STORAGE_ERROR" }, { status: 500 });
-      }),
+      http.get(AUDIT_PATH, () =>
+        HttpResponse.json({ type: "about:blank", title: "Storage", status: 500, code: "STORAGE_ERROR" }, { status: 500 }),
+      ),
     );
     window.dispatchEvent(new Event("visibilitychange"));
 
-    await waitFor(() => expect(failures).toBe(1));
-    await waitFor(() => expect(auditCalls.length).toBeGreaterThan(1));
+    await waitFor(() => expect(auditQueryState(router)?.status).toBe("error"));
     expect(screen.getByRole("table", { name: "Audit events" })).toBeInTheDocument();
+    expect(screen.getByText("project.create")).toBeInTheDocument();
+  });
+
+  it("the filter bar stays mounted and keeps its typed value when the results fail", async () => {
+    signedIn();
+    let release = () => {};
+    server.use(
+      http.get(AUDIT_PATH, () =>
+        new Promise<Response>((resolve) => {
+          release = () => resolve(HttpResponse.json({ type: "about:blank", title: "Storage", status: 500, code: "STORAGE_ERROR" }, { status: 500 }));
+        }),
+      ),
+    );
+    renderRoute("/orgs/org1/audit?actor=u1");
+
+    const actor = await screen.findByLabelText("Actor");
+    await waitFor(() => expect(auditCalls).toHaveLength(1));
+    release();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("STORAGE_ERROR");
+    expect(screen.getByLabelText("Actor")).toBe(actor);
+    expect(actor).toHaveValue("u1");
   });
 });
 
@@ -573,5 +597,97 @@ describe("audit table layout", () => {
     const disclosure = await screen.findByRole("group", { name });
     expect(within(disclosure).getByText("Metadata")).toBeInTheDocument();
     expect(within(disclosure).getByRole("region", { name })).toHaveTextContent('"repoFullName": "acme/billing-api"');
+  });
+});
+
+/** The audit query's cached state, read from the query client the router was built with. */
+function auditQueryState(router: ReturnType<typeof renderRoute>, filters: Record<string, unknown> = {}) {
+  return router.options.context.queryClient.getQueryState(qk.orgs.audit("org1", filters));
+}
+
+describe("audit filter history and URL params", () => {
+  it("Clear all adds a history entry, so Back returns to the filters it cleared", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const router = renderRoute("/orgs/org1/audit?actor=u1");
+    await screen.findByRole("table", { name: "Audit events" });
+    const push = vi.spyOn(router.history, "push");
+    const replace = vi.spyOn(router.history, "replace");
+
+    await user.click(screen.getByRole("button", { name: "Clear all" }));
+
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("emptying the last text filter replaces the history entry", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const router = renderRoute("/orgs/org1/audit?actor=u1");
+    await screen.findByRole("table", { name: "Audit events" });
+    const push = vi.spyOn(router.history, "push");
+    const replace = vi.spyOn(router.history, "replace");
+
+    await user.clear(screen.getByLabelText("Actor"));
+
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+    expect(replace).toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("a date edit replaces the history entry", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const router = renderRoute("/orgs/org1/audit");
+    await screen.findByRole("table", { name: "Audit events" });
+    const push = vi.spyOn(router.history, "push");
+    const replace = vi.spyOn(router.history, "replace");
+
+    await user.type(screen.getByLabelText("From"), "2026-11-01");
+
+    await waitFor(() => expect(router.state.location.search).toEqual({ from: "2026-11-01" }));
+    expect(replace).toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("an unknown URL param reaches neither the request, the query key nor the URL the filter bar writes", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const router = renderRoute("/orgs/org1/audit?page=2");
+    await screen.findByRole("table", { name: "Audit events" });
+    expect(LAST_AUDIT_CALL().has("page")).toBe(false);
+
+    await user.type(screen.getByLabelText("Actor"), "u1");
+
+    await waitFor(() => expect(router.state.location.search).toEqual({ actor: "u1" }));
+    expect(LAST_AUDIT_CALL().get("actor")).toBe("u1");
+    expect(LAST_AUDIT_CALL().has("page")).toBe(false);
+    const keys = router.options.context.queryClient
+      .getQueryCache()
+      .findAll({ queryKey: ["orgs", "org1", "audit"] })
+      .map((query) => query.queryKey);
+    expect(keys.every((key) => !JSON.stringify(key).includes("page"))).toBe(true);
+  });
+
+  it("an action in the URL that is not in the list is shown in the box, not left blank", async () => {
+    signedIn();
+    renderRoute("/orgs/org1/audit?action=custom.action");
+
+    await screen.findByRole("table", { name: "Audit events" });
+    expect(screen.getByRole("combobox", { name: "Action" })).toHaveTextContent("custom.action");
+    expect(LAST_AUDIT_CALL().get("action")).toBe("custom.action");
+  });
+
+  it("an outside change after a commit (Back) updates the box", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const router = renderRoute("/orgs/org1/audit");
+    await user.type(await screen.findByLabelText("Actor"), "u1");
+    await waitFor(() => expect(router.state.location.search).toEqual({ actor: "u1" }));
+
+    await act(() => router.navigate({ to: "/orgs/$orgId/audit", params: { orgId: "org1" }, search: { actor: "zzz" } }));
+
+    await waitFor(() => expect(screen.getByLabelText("Actor")).toHaveValue("zzz"));
   });
 });

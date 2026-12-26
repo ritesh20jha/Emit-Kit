@@ -100,7 +100,8 @@ function NextPageError({ error }: { error: unknown }) {
   const feedback = failureFeedback(error);
   return (
     <div role="alert" className="flex flex-col items-center gap-1 text-center text-sm text-fg">
-      <p>{feedback.message}. Load more to try again.</p>
+      <p>{feedback.message}</p>
+      <p>Load more to try again.</p>
       {feedback.code && <code className="font-mono text-xs text-fg-muted">{feedback.code}</code>}
     </div>
   );

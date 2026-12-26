@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { FilterBar, type FilterField } from "./FilterBar";
+import { FilterBar, type FilterBarProps, type FilterField } from "./FilterBar";
 
 // Radix Select measures itself with ResizeObserver, which jsdom does not implement.
 globalThis.ResizeObserver ??= class {
@@ -38,12 +38,13 @@ function sleep(ms: number) {
 }
 
 /** The bar with a parent that does not write back, so each test sees exactly what the bar emitted. */
-function renderBar(values: Record<string, string> = {}) {
+function renderBar(values: Record<string, string> = {}, extra: Partial<FilterBarProps> = {}) {
   const onChange = vi.fn();
+  const onClear = extra.onClear;
   const user = userEvent.setup();
-  const utils = render(<FilterBar fields={FIELDS} values={values} onChange={onChange} />);
+  const utils = render(<FilterBar fields={FIELDS} values={values} onChange={onChange} {...extra} />);
   const rerenderWith = (next: Record<string, string>) =>
-    utils.rerender(<FilterBar fields={FIELDS} values={next} onChange={onChange} />);
+    utils.rerender(<FilterBar fields={FIELDS} values={next} onChange={onChange} onClear={onClear} />);
   return { user, onChange, rerenderWith };
 }
 
@@ -156,5 +157,46 @@ describe("FilterBar", () => {
     await user.type(screen.getByLabelText("From"), "2026-11-01");
 
     await waitFor(() => expect(onChange).toHaveBeenCalledWith({ from: "2026-11-01" }));
+  });
+
+  it("Clear all calls onClear instead of onChange when the bar has one", async () => {
+    const onClear = vi.fn();
+    const { user, onChange } = renderBar({ actor: "u1" }, { onClear });
+
+    await user.click(screen.getByRole("button", { name: "Clear all" }));
+
+    expect(onClear).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("Clear all moves focus to the first control, since the button unmounts", async () => {
+    const { user } = renderBar({ actor: "u1" });
+
+    await user.click(screen.getByRole("button", { name: "Clear all" }));
+
+    expect(screen.getByLabelText("Actor")).toHaveFocus();
+  });
+
+  it("text typed straight after Clear all, before the URL catches up, is kept", async () => {
+    const { user, onChange, rerenderWith } = renderBar({ actor: "old" });
+
+    await user.click(screen.getByRole("button", { name: "Clear all" }));
+    expect(screen.getByLabelText("Actor")).toHaveValue("");
+    await user.type(screen.getByLabelText("Actor"), "x");
+    rerenderWith({});
+
+    expect(screen.getByLabelText("Actor")).toHaveValue("x");
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith({ actor: "x" }));
+  });
+
+  it("a value changed from outside replaces the draft even when the bar never sent that key", async () => {
+    const { user, onChange, rerenderWith } = renderBar({ actor: "old" });
+
+    await user.type(screen.getByLabelText("Actor"), "x");
+    rerenderWith({});
+
+    expect(screen.getByLabelText("Actor")).toHaveValue("");
+    await sleep(PAUSE_MS + 50);
+    expect(onChange).not.toHaveBeenCalled();
   });
 });

@@ -8,6 +8,7 @@ const FIELDS: FilterField[] = [
     key: "action",
     label: "Action",
     kind: "select",
+    placeholder: "All actions",
     options: [
       { value: "all", label: "All actions" },
       { value: "run.trigger", label: "run.trigger" },

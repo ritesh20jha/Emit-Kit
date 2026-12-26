@@ -10,7 +10,8 @@ export const Route = createFileRoute("/_app/orgs/$orgId/audit")({
 
 function AuditRoute() {
   const { orgId } = Route.useParams();
-  const search = Route.useSearch();
+  // The router keeps URL params the route does not declare, so the page reads only the six it owns.
+  const search = parseAuditSearch({ ...Route.useSearch() });
   const navigate = Route.useNavigate();
   return (
     // Keyed by org: a switch changes only the params, and the page's data must not carry into the new org.
