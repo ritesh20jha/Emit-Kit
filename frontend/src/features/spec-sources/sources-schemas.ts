@@ -17,13 +17,14 @@ const HEADER_MAX = 1024;
 /** Header names the server refuses to send, in lower case. */
 const REFUSED_HEADERS = new Set(["host", "content-length", "transfer-encoding", "connection", "cookie", "proxy-authorization"]);
 
+/** Text the user types around, which is trimmed. The header is not: its spaces are part of the line. */
 const fields = z.object({
   name: z.string().trim().min(1, "Enter a name.").max(100, "Use at most 100 characters."),
-  slug: z.string(),
+  slug: z.string().trim(),
   kind: z.enum(["REPO_FILE", "URL"]),
-  specPath: z.string(),
-  url: z.string(),
-  packageSuffix: z.string(),
+  specPath: z.string().trim(),
+  url: z.string().trim(),
+  packageSuffix: z.string().trim(),
   /** null means keep the stored header on edit, and no header on create. */
   urlAuthHeader: z.string().nullable(),
 });
@@ -59,11 +60,16 @@ function urlProblem(url: string): string | null {
   return null;
 }
 
-/** The form's rules. The slug is checked only on create, because the slug cannot change after that. */
-function sourceRules(mode: "create" | "edit") {
+/**
+ * The form's rules. On create every value is checked. On edit the slug is not checked, because it cannot change, and a
+ * path or URL equal to the stored one is not checked either: the server accepts older values that the rules refuse.
+ */
+function sourceRules(stored?: SpecSource) {
   return fields.superRefine((value, ctx) => {
     const issue = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
-    if (mode === "create") {
+    const keepsPath = stored !== undefined && value.specPath === (stored.specPath ?? "");
+    const keepsUrl = stored !== undefined && value.url === (stored.url ?? "");
+    if (stored === undefined) {
       if (value.slug === "default") issue("slug", "default is reserved for the default source.");
       else if (!SLUG.test(value.slug)) {
         issue("slug", "Use up to 40 lowercase letters, digits or hyphens, starting with a letter or digit.");
@@ -74,11 +80,11 @@ function sourceRules(mode: "create" | "edit") {
     }
     // Only the chosen kind's fields are checked. The other kind's values stay in the form, unchecked and unsent.
     if (value.kind === "REPO_FILE") {
-      const problem = specPathProblem(value.specPath);
+      const problem = keepsPath ? null : specPathProblem(value.specPath);
       if (problem) issue("specPath", problem);
       return;
     }
-    const problem = urlProblem(value.url);
+    const problem = keepsUrl ? null : urlProblem(value.url);
     if (problem) issue("url", problem);
     if (value.urlAuthHeader !== null) {
       if (value.urlAuthHeader.length > HEADER_MAX) issue("urlAuthHeader", `Use at most ${HEADER_MAX} characters.`);
@@ -91,8 +97,12 @@ function sourceRules(mode: "create" | "edit") {
   });
 }
 
-export const createSourceSchema = sourceRules("create");
-export const editSourceSchema = sourceRules("edit");
+export const createSourceSchema = sourceRules();
+
+/** The rules for editing one stored source. */
+export function editSourceSchema(source: SpecSource) {
+  return sourceRules(source);
+}
 
 export const EMPTY_SOURCE_VALUES: SourceFormValues = {
   name: "",
@@ -136,13 +146,15 @@ export function toCreateRequest(values: SourceFormValues): CreateSpecSourceReque
 }
 
 /**
- * The PATCH body. Slug and kind are never sent. The suffix is always sent, so "" clears it. The header is null
- * when it was not replaced, which keeps the stored one.
+ * The PATCH body. Slug and kind are never sent. The suffix is always sent, so "" clears it. The path or URL is sent
+ * only when it changed. The header is null when it was not replaced, which keeps the stored one.
  */
 export function toUpdateRequest(values: SourceFormValues, source: SpecSource): UpdateSpecSourceRequest {
   const common = { name: values.name, packageSuffix: values.packageSuffix };
   if (source.kind === "URL") {
-    return { ...common, url: values.url, urlAuthHeader: values.urlAuthHeader };
+    const url = values.url === (source.url ?? "") ? {} : { url: values.url };
+    return { ...common, ...url, urlAuthHeader: values.urlAuthHeader };
   }
-  return { ...common, specPath: values.specPath };
+  const specPath = values.specPath === (source.specPath ?? "") ? {} : { specPath: values.specPath };
+  return { ...common, ...specPath };
 }

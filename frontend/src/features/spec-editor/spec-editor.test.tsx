@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, expect, test, vi } from "vitest";
 import { projectHandlers, run, runDetail } from "@/test/msw/handlers/projects";
-import { multiSpecHandlers, urlSource } from "@/test/msw/handlers/spec-sources";
+import { multiSpecHandlers, repoSource, urlSource } from "@/test/msw/handlers/spec-sources";
 import { server } from "@/test/msw/server";
 import { renderWithProviders } from "@/test/render";
 import { renderRoute, stubViewport } from "@/test/renderRoute";
@@ -315,6 +315,37 @@ test("Dry run on a second source posts specSourceId", async () => {
   await user.click(screen.getByRole("button", { name: "Dry run" }));
 
   await waitFor(() => expect(runBodies).toEqual([{ dryRun: true, specSourceId: "src-ledger" }]));
+});
+
+test("after a path edit in settings, the editor opens the file at the new path, not the cached one", async () => {
+  const user = userEvent.setup();
+  // The file at the ledger's path changes when the path is edited. The server serves the new file from then on.
+  let ledgerFile = SPEC;
+  server.use(
+    ...multiSpecHandlers(),
+    http.get("/api/v1/projects/:id/spec", ({ request }) => {
+      const specSource = new URL(request.url).searchParams.get("specSource");
+      return HttpResponse.json({ content: specSource === repoSource.id ? ledgerFile : SPEC, format: "yaml", sha: "sha1" });
+    }),
+    http.patch("/api/v1/spec-sources/:sid", () => {
+      ledgerFile = OTHER;
+      return HttpResponse.json({ ...repoSource, specPath: "openapi/ledger-v2.yaml" });
+    }),
+  );
+  const router = renderRoute("/projects/p1/editor?source=ledger");
+  expect(await mountedView().then((view) => view.state.doc.toString())).toBe(SPEC);
+
+  await router.navigate({ to: "/projects/$id/settings/sources", params: { id: "p1" }, search: { source: "ledger" } });
+  await user.click(await screen.findByRole("button", { name: "Edit Ledger" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit spec source" });
+  await user.clear(within(dialog).getByLabelText("Spec file path"));
+  await user.type(within(dialog).getByLabelText("Spec file path"), "openapi/ledger-v2.yaml");
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+  await router.navigate({ to: "/projects/$id/editor", params: { id: "p1" }, search: { source: "ledger" } });
+  await mountedView();
+  await waitFor(() => expect(editorView().state.doc.toString()).toBe(OTHER));
 });
 
 /** Accepts a run start and records its body. */

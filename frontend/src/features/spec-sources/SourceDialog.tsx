@@ -109,7 +109,7 @@ interface SourceFormProps {
 function SourceForm({ formId, source, urlEnabled, onSave, onDone }: SourceFormProps) {
   const locked = source !== undefined;
   const form = useForm<SourceFormValues>({
-    resolver: zodResolver(source ? editSourceSchema : createSourceSchema),
+    resolver: zodResolver(source ? editSourceSchema(source) : createSourceSchema),
     defaultValues: source ? sourceToValues(source) : EMPTY_SOURCE_VALUES,
   });
   const kind = useWatch({ control: form.control, name: "kind" });

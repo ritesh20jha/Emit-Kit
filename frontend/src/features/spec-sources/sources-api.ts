@@ -30,7 +30,11 @@ export function useCreateSpecSource(projectId: string) {
   });
 }
 
-/** Edits a source's name, suffix, and path or URL and header. Slug and kind are not in the body. Same refresh as create. */
+/**
+ * Edits a source's name, suffix, and path or URL and header. Slug and kind are not in the body. Same refresh as create.
+ * The project's cached specs are dropped first, because an inactive editor would otherwise reopen the file at the old
+ * path. The refetch reads the file at the new path.
+ */
 export function useUpdateSpecSource(sid: string, projectId: string) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -43,24 +47,29 @@ export function useUpdateSpecSource(sid: string, projectId: string) {
       return data as SpecSource;
     },
     gcTime: 0,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: qk.projects.one(projectId) }),
+    onSuccess: () => {
+      queryClient.removeQueries({ queryKey: qk.projects.spec(projectId), type: "inactive" });
+      return queryClient.invalidateQueries({ queryKey: qk.projects.one(projectId) });
+    },
   });
 }
 
 /**
  * Removes a source with its runs and versions. The server refuses the default source and a source with runs in
- * progress (409, with a message the dialog shows). A 404 means the source is already gone, which counts as removed.
- * On success the project is read again, as for create and update.
+ * progress (409, with a message the dialog shows). The promise resolves true when the source was removed, and false
+ * on a 404: the source is already gone, or the flag is off or the user has no access. On success the project is read
+ * again, as for create and update.
  */
 export function useDeleteSpecSource(sid: string, projectId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (): Promise<void> => {
+    mutationFn: async (): Promise<boolean> => {
       const { error, response } = await api.DELETE("/spec-sources/{sid}", {
         params: { path: { sid }, query: { confirm: true } },
       });
-      if (response.status === 404) return;
+      if (response.status === 404) return false;
       if (!response.ok) throw toAppError(response, error);
+      return true;
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: qk.projects.one(projectId) }),
   });

@@ -31,6 +31,10 @@ export const toast = {
       action,
     });
   },
+  /** A neutral note, for an outcome that is neither a success nor a failure. */
+  info(message: string) {
+    return sonner.info(message);
+  },
   dismiss(id?: string | number) {
     return sonner.dismiss(id);
   },

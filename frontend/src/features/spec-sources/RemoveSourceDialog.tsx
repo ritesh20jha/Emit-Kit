@@ -1,5 +1,5 @@
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
-import { type ReactNode, type RefObject, useEffect, useRef } from "react";
+import type { ReactNode, RefObject } from "react";
 import { AppError, failureFeedback } from "@/lib/api/appError";
 import { Button, ConfirmDialog, toast } from "@/ui";
 import type { SpecSource } from "./api";
@@ -25,16 +25,6 @@ function countLabel(count: number, noun: "run" | "version"): string {
  * failed count with Retry, a 404, or the two counts.
  */
 function UsageLines({ usage, notFound }: { usage: UseQueryResult<SpecSourceUsage, Error>; notFound: boolean }) {
-  const live = useRef<HTMLSpanElement>(null);
-  const retrying = useRef(false);
-  // After a Retry succeeds, Retry is gone, so focus moves to the counts (inside the dialog) rather than to the body.
-  useEffect(() => {
-    if (retrying.current && usage.data) {
-      retrying.current = false;
-      live.current?.focus();
-    }
-  }, [usage.data]);
-
   let content: ReactNode;
   if (usage.data) {
     content = (
@@ -47,19 +37,11 @@ function UsageLines({ usage, notFound }: { usage: UseQueryResult<SpecSourceUsage
     content = "This source was not found. It may already have been removed.";
   } else if (usage.errorUpdatedAt > 0) {
     // A refetch of a query with no data goes back to pending and clears its error, so Retry is kept by the failure
-    // time, not by isError. It stays mounted and focused, and shows a spinner while the count is read again.
+    // time, not by isError. It stays mounted, and shows a spinner while the count is read again.
     content = (
       <>
         The runs and versions could not be counted.{" "}
-        <Button
-          variant="secondary"
-          size="sm"
-          loading={usage.isFetching}
-          onClick={() => {
-            retrying.current = true;
-            void usage.refetch();
-          }}
-        >
+        <Button variant="secondary" size="sm" loading={usage.isFetching} onClick={() => void usage.refetch()}>
           Retry
         </Button>
       </>
@@ -68,7 +50,7 @@ function UsageLines({ usage, notFound }: { usage: UseQueryResult<SpecSourceUsage
     content = "Counting the runs and versions…";
   }
   return (
-    <span ref={live} tabIndex={-1} aria-live="polite" className="block focus:outline-none">
+    <span aria-live="polite" className="block">
       {content}
     </span>
   );
@@ -83,16 +65,19 @@ export function RemoveSourceDialog({ source, projectId, onOpenChange, returnFocu
   const remove = useDeleteSpecSource(source.id, projectId);
   // Confirm waits for the counts. A source already gone (404) may be confirmed, since the removal only tidies the list.
   const notFound = usage.error instanceof AppError && usage.error.status === 404;
-  const countsReady = usage.isSuccess || notFound;
+  // The counts stay usable after a failed background refresh, so confirm does not die while they are on screen.
+  const countsReady = usage.data !== undefined || notFound;
 
   async function confirmRemove() {
+    let removed: boolean;
     try {
-      await remove.mutateAsync();
+      removed = await remove.mutateAsync();
     } catch (error) {
       // The server's message (for example, a run in progress) is shown, not the code's generic line.
       throw failureFeedback(error);
     }
-    toast.success("Spec source removed");
+    if (removed) toast.success("Spec source removed");
+    else toast.info("This spec source is no longer available");
   }
 
   return (

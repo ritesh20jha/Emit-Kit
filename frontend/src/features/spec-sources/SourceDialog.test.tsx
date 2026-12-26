@@ -287,7 +287,6 @@ test("an unchanged header on edit sends urlAuthHeader null, and a replaced one s
       body: {
         name: "Billing EU",
         packageSuffix: "billing",
-        url: "https://api.example.test/openapi.yaml",
         urlAuthHeader: null,
       },
     },
@@ -303,7 +302,6 @@ test("an unchanged header on edit sends urlAuthHeader null, and a replaced one s
     body: {
       name: "Billing EU",
       packageSuffix: "billing",
-      url: "https://api.example.test/openapi.yaml",
       urlAuthHeader: "Authorization: Bearer abc",
     },
   });
@@ -435,11 +433,11 @@ test("clearing the suffix on edit sends an empty string", async () => {
   await waitFor(() => expect(patches).toHaveLength(1));
   expect(patches[0]).toEqual({
     sid: "src-billing",
-    body: { name: "Billing", packageSuffix: "", url: "https://api.example.test/openapi.yaml", urlAuthHeader: null },
+    body: { name: "Billing", packageSuffix: "", urlAuthHeader: null },
   });
 });
 
-test("an edit of a repository file sends name, suffix and path only", async () => {
+test("an edit of a repository file sends name and suffix, and not the path it kept", async () => {
   const user = userEvent.setup();
   const { patches } = setup();
   await openPage();
@@ -451,9 +449,63 @@ test("an edit of a repository file sends name, suffix and path only", async () =
   await waitFor(() => expect(patches).toHaveLength(1));
   expect(patches[0]).toEqual({
     sid: "src-ledger",
-    body: { name: "Ledger EU", packageSuffix: "ledger", specPath: "openapi/ledger.yaml" },
+    body: { name: "Ledger EU", packageSuffix: "ledger" },
   });
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+});
+
+test("an edit keeps a stored path that the rules would refuse, and does not send it", async () => {
+  const user = userEvent.setup();
+  const { patches } = setup({ sources: [defaultSource, urlSource, { ...repoSource, specPath: "api/openapi" }] });
+  await openPage();
+
+  const dialog = await openEdit(user, "Ledger");
+  await user.type(within(dialog).getByLabelText("Name"), " EU");
+  await submit(user, dialog, "Save");
+
+  await waitFor(() => expect(patches).toHaveLength(1));
+  expect(patches[0]).toEqual({ sid: "src-ledger", body: { name: "Ledger EU", packageSuffix: "ledger" } });
+});
+
+test("an edit keeps a stored http:// URL that the rules would refuse, and does not send it", async () => {
+  const user = userEvent.setup();
+  const devUrl = { ...urlSource, url: "http://dev.example.test/openapi.yaml" };
+  const { patches } = setup({ flags: ["MULTI_SPEC", "SPEC_URL"], sources: [defaultSource, devUrl, repoSource] });
+  await openPage();
+
+  const dialog = await openEdit(user, "Billing");
+  await user.type(within(dialog).getByLabelText("Name"), " EU");
+  await submit(user, dialog, "Save");
+
+  await waitFor(() => expect(patches).toHaveLength(1));
+  expect(patches[0]).toEqual({ sid: "src-billing", body: { name: "Billing EU", packageSuffix: "billing", urlAuthHeader: null } });
+});
+
+test("a changed path is checked again, and a refused one is neither shown as saved nor sent", async () => {
+  const user = userEvent.setup();
+  const { patches } = setup();
+  await openPage();
+
+  const dialog = await openEdit(user, "Ledger");
+  await user.clear(within(dialog).getByLabelText("Spec file path"));
+  await user.type(within(dialog).getByLabelText("Spec file path"), "openapi/ledger.txt");
+  await submit(user, dialog, "Save");
+
+  expect(await within(dialog).findByText("Use a .yaml, .yml or .json file.")).toBeInTheDocument();
+  expect(patches).toEqual([]);
+});
+
+test("a typed path is sent without the spaces around it", async () => {
+  const user = userEvent.setup();
+  const { posts } = setup();
+  await openPage();
+
+  const dialog = await openAdd(user);
+  await fillRepo(user, dialog, { name: "Trimmed", slug: "trimmed", specPath: " openapi/x.yaml " });
+  await submit(user, dialog, "Add source");
+
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0]).toEqual({ name: "Trimmed", slug: "trimmed", kind: "REPO_FILE", specPath: "openapi/x.yaml" });
 });
 
 test("submit posts CreateSpecSourceRequest, closes on 201 after the list refreshes, and says so", async () => {

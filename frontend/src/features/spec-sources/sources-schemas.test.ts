@@ -58,6 +58,13 @@ describe("create rules", () => {
     ]);
   });
 
+  test("the path, URL, slug and suffix are trimmed, and the header is kept as typed", () => {
+    const repo = createSourceSchema.parse({ ...repoValues, slug: " billing ", specPath: " openapi/x.yaml ", packageSuffix: " billing " });
+    expect(repo).toMatchObject({ slug: "billing", specPath: "openapi/x.yaml", packageSuffix: "billing" });
+    const url = createSourceSchema.parse({ ...urlValues, url: " https://api.example.test/openapi.yaml ", urlAuthHeader: "X-Api-Key: k " });
+    expect(url).toMatchObject({ url: "https://api.example.test/openapi.yaml", urlAuthHeader: "X-Api-Key: k " });
+  });
+
   test("the name is trimmed and must be 1 to 100 characters", () => {
     const parsed = createSourceSchema.parse({ ...repoValues, name: "  Billing  " });
     expect(parsed.name).toBe("Billing");
@@ -154,13 +161,29 @@ describe("create rules", () => {
 
 describe("edit rules", () => {
   test("the slug is not checked, so the default source's own slug passes", () => {
-    expect(problems(editSourceSchema, { ...repoValues, slug: "default" })).toEqual([]);
-    expect(problems(editSourceSchema, { ...repoValues, slug: "Upper_Case" })).toEqual([]);
+    expect(problems(editSourceSchema(defaultSource), { ...repoValues, slug: "default" })).toEqual([]);
+    expect(problems(editSourceSchema(defaultSource), { ...repoValues, slug: "Upper_Case" })).toEqual([]);
   });
 
   test("the other rules still apply", () => {
-    expect(problems(editSourceSchema, { ...repoValues, name: "" })).toEqual(["name: Enter a name."]);
-    expect(problems(editSourceSchema, { ...urlValues, url: "http://api.example.test/a.yaml" })).toEqual([
+    expect(problems(editSourceSchema(defaultSource), { ...repoValues, name: "" })).toEqual(["name: Enter a name."]);
+    expect(problems(editSourceSchema(urlSource), { ...urlValues, url: "http://api.example.test/a.yaml" })).toEqual([
+      "url: Start the URL with https://.",
+    ]);
+  });
+
+  test("a path or URL that is unchanged is not checked, so a stored value the rules refuse still saves", () => {
+    const legacy = { ...defaultSource, specPath: "api/openapi" };
+    expect(problems(editSourceSchema(legacy), sourceToValues(legacy))).toEqual([]);
+    const devUrl = { ...urlSource, url: "http://dev.example.test/openapi.yaml" };
+    expect(problems(editSourceSchema(devUrl), sourceToValues(devUrl))).toEqual([]);
+  });
+
+  test("a changed path or URL is checked again", () => {
+    expect(problems(editSourceSchema(defaultSource), { ...repoValues, specPath: "openapi/billing.txt" })).toEqual([
+      "specPath: Use a .yaml, .yml or .json file.",
+    ]);
+    expect(problems(editSourceSchema(urlSource), { ...urlValues, url: "http://api.example.test/a.yaml" })).toEqual([
       "url: Start the URL with https://.",
     ]);
   });
@@ -207,13 +230,14 @@ describe("request builders", () => {
     expect(toCreateRequest({ ...urlValues, specPath: "hidden.yaml" })).not.toHaveProperty("specPath");
   });
 
-  test("an edit of a repository file sends name, suffix and path, never slug or kind", () => {
+  test("an edit of a repository file sends name and suffix, and the path only when it changed", () => {
     const source = { ...defaultSource };
     const values = { ...sourceToValues(source), name: "Main", packageSuffix: "" };
-    expect(toUpdateRequest(values, source)).toStrictEqual({
+    expect(toUpdateRequest(values, source)).toStrictEqual({ name: "Main", packageSuffix: "" });
+    expect(toUpdateRequest({ ...values, specPath: "openapi/next.yaml" }, source)).toStrictEqual({
       name: "Main",
       packageSuffix: "",
-      specPath: "openapi/billing.yaml",
+      specPath: "openapi/next.yaml",
     });
   });
 
@@ -222,7 +246,6 @@ describe("request builders", () => {
     expect(toUpdateRequest(values, urlSource)).toStrictEqual({
       name: "Billing",
       packageSuffix: "billing",
-      url: "https://api.example.test/openapi.yaml",
       urlAuthHeader: null,
     });
   });
@@ -232,8 +255,17 @@ describe("request builders", () => {
     expect(toUpdateRequest(values, urlSource)).toStrictEqual({
       name: "Billing",
       packageSuffix: "billing",
-      url: "https://api.example.test/openapi.yaml",
       urlAuthHeader: "X-Api-Key: k1",
+    });
+  });
+
+  test("an edit of a URL source sends the URL only when it changed", () => {
+    const values = { ...sourceToValues(urlSource), url: "https://api.example.test/other.yaml" };
+    expect(toUpdateRequest(values, urlSource)).toStrictEqual({
+      name: "Billing",
+      packageSuffix: "billing",
+      url: "https://api.example.test/other.yaml",
+      urlAuthHeader: null,
     });
   });
 

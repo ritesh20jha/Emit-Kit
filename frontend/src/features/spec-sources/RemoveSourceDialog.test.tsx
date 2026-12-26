@@ -1,5 +1,6 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { onlineManager } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { components } from "@/lib/api/generated/schema";
@@ -177,6 +178,27 @@ test("a failed count shows Retry and keeps confirm disabled, and Retry recovers"
   expect(usageCalls).toHaveLength(2);
 });
 
+test("a failed background refresh keeps the counts already read and leaves confirm enabled", async () => {
+  const user = userEvent.setup();
+  const { usageCalls } = setup({
+    usage: (call) => (call === 1 ? HttpResponse.json({ runs: 3, versions: 1 }) : problem(500, { code: "INTERNAL" })()),
+  });
+  await openPage();
+
+  const dialog = await openRemove(user, "Ledger");
+  await within(dialog).findByText("3 runs");
+  // Going offline and back online refetches the stale count, which now fails. The counts stay on screen.
+  act(() => {
+    onlineManager.setOnline(false);
+    onlineManager.setOnline(true);
+  });
+  await waitFor(() => expect(usageCalls).toHaveLength(2));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+  expect(within(dialog).getByText("3 runs")).toBeInTheDocument();
+  expect(confirmButton(dialog)).toBeEnabled();
+});
+
 test("a usage 404 says the source was not found and leaves confirm enabled", async () => {
   const user = userEvent.setup();
   setup({ usage: problem(404, { code: "NOT_FOUND" }) });
@@ -203,6 +225,7 @@ test("confirming sends DELETE with confirm=true, refreshes the list and closes",
   const list = screen.getByRole("region", { name: "Spec sources list" });
   expect(within(list).queryByRole("row", { name: /Ledger/ })).not.toBeInTheDocument();
   expect(await screen.findByText("Spec source removed")).toBeInTheDocument();
+  expect(screen.queryByText("This spec source is no longer available")).not.toBeInTheDocument();
 });
 
 test("a 409 from DELETE shows the server message, keeps the dialog open and the source listed", async () => {
@@ -236,6 +259,9 @@ test("a 404 from DELETE means it is already removed: the dialog closes and the l
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   const list = screen.getByRole("region", { name: "Spec sources list" });
   await waitFor(() => expect(within(list).queryByRole("row", { name: /Ledger/ })).not.toBeInTheDocument());
+  // The source was not removed by this request, so the success note does not show.
+  expect(await screen.findByText("This spec source is no longer available")).toBeInTheDocument();
+  expect(screen.queryByText("Spec source removed")).not.toBeInTheDocument();
 });
 
 test("reopening the dialog reads the counts again, and the earlier ones never show while it reads", async () => {
@@ -325,6 +351,34 @@ test("Retry stays mounted and focused while the count is read again, and focus s
   expect(await within(dialog).findByText("2 runs")).toBeInTheDocument();
   expect(confirmButton(dialog)).toBeEnabled();
   expect(dialog.contains(document.activeElement)).toBe(true);
+});
+
+test("focus stays where the user moved it while Retry's counts load", async () => {
+  const user = userEvent.setup();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  setup({
+    usage: async (call) => {
+      if (call === 1) {
+        return HttpResponse.json({ type: "about:blank", title: "Server error", status: 500, code: "INTERNAL" }, { status: 500 });
+      }
+      await gate;
+      return HttpResponse.json({ runs: 2, versions: 1 });
+    },
+  });
+  await openPage();
+
+  const dialog = await openRemove(user, "Ledger");
+  await user.click(await within(dialog).findByRole("button", { name: "Retry" }));
+  const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+  act(() => cancel.focus());
+  expect(cancel).toHaveFocus();
+
+  release();
+  expect(await within(dialog).findByText("2 runs")).toBeInTheDocument();
+  expect(cancel).toHaveFocus();
 });
 
 test("a removed source's counts are not requested again", async () => {
