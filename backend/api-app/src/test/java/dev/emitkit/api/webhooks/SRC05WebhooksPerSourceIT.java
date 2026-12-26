@@ -100,6 +100,7 @@ class SRC05WebhooksPerSourceIT {
   private static final String SECRET = "src-05-webhook-secret";
   private static final String SPEC_PATH = "openapi.yaml";
   private static final String BILLING_PATH = "specs/billing.yaml";
+  private static final Instant BEFORE_FIRST = Instant.parse("2026-02-01T10:00:00Z");
   private static final Instant FIRST = Instant.parse("2026-03-01T10:00:00Z");
   private static final Instant SECOND = Instant.parse("2026-03-02T10:00:00Z");
 
@@ -131,6 +132,8 @@ class SRC05WebhooksPerSourceIT {
     Project project = connect(newRepo("both"));
     String billingId = billingSource(project).getId();
     String defaultId = defaultSourceId(project);
+    // Billing is created before the default source, so creation order and id order disagree.
+    setCreatedAt(billingId, BEFORE_FIRST);
 
     Response response = deliver("push", push(project.getRepoFullName(), SPEC_PATH, BILLING_PATH));
 
@@ -139,7 +142,7 @@ class SRC05WebhooksPerSourceIT {
     assertThat(runIds).hasSize(2);
     assertThat(JsonPath.<String>read(response.body(), "$.runId")).isEqualTo(runIds.get(0));
     assertThat(JsonPath.<String>read(response.body(), "$.status")).isEqualTo("queued");
-    assertThat(specSourceIds(runIds)).containsExactly(defaultId, billingId);
+    assertThat(specSourceIds(runIds)).containsExactly(billingId, defaultId);
     assertThat(runsOf(project)).allMatch(run -> run.getTrigger() == RunTrigger.WEBHOOK);
     assertThat(publishedRunIds()).containsExactlyInAnyOrderElementsOf(runIds);
   }
@@ -351,11 +354,13 @@ class SRC05WebhooksPerSourceIT {
                 SpecSourceKind.REPO_FILE,
                 BILLING_PATH,
                 null));
-    jdbc.update(
-        "update spec_sources set created_at = ? where id = ?",
-        Timestamp.from(SECOND),
-        source.getId());
+    setCreatedAt(source.getId(), SECOND);
     return source;
+  }
+
+  private void setCreatedAt(String sourceId, Instant createdAt) {
+    jdbc.update(
+        "update spec_sources set created_at = ? where id = ?", Timestamp.from(createdAt), sourceId);
   }
 
   private String defaultSourceId(Project project) {

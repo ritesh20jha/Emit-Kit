@@ -28,7 +28,11 @@ import org.springframework.transaction.support.AbstractPlatformTransactionManage
 import org.springframework.transaction.support.DefaultTransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** A failed send answers INTERNAL even when the run cannot be marked FAILED either. */
+/**
+ * Publishing after commit: a failed send answers INTERNAL even when the run cannot be marked FAILED
+ * either, a failed send does not stop the sibling sends of its transaction, and a rolled-back
+ * transaction sends nothing.
+ */
 class JobPublisherTest {
 
   @Test

@@ -16,8 +16,8 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * Queues one webhook run per repository spec file that a push to the project's default branch adds,
- * modifies or removes. The runs are created in one transaction, so a failure leaves none of them
- * behind for GitHub's redelivery to duplicate. Every other push is ignored.
+ * modifies or removes. The runs are created in one transaction, so a failure before its commit
+ * leaves none of them behind for GitHub's redelivery to duplicate. Every other push is ignored.
  */
 @Component
 class PushHandler {
