@@ -13,7 +13,7 @@ const LIST = "/api/v1/projects/:id/spec-sources";
 
 /**
  * A viewport at least 768px wide, so the table shows. jsdom has no matchMedia, and the shared stub answers only
- * max-width queries. `narrow` answers false for every query, the card list.
+ * max-width queries. `stubWidth(false)` answers false for every query, so the card list shows.
  */
 function stubWidth(wide: boolean) {
   window.matchMedia = ((query: string) => ({
@@ -29,6 +29,11 @@ beforeEach(() => {
   server.use(...projectHandlers);
 });
 
+/** The value of one labelled field in a card. */
+function field(card: HTMLElement, label: string): HTMLElement {
+  return within(card).getByText(label, { selector: "dt" }).nextElementSibling as HTMLElement;
+}
+
 /** The settings page's Spec sources panel, the region the page's content lives in. */
 async function sourcesPanel() {
   return screen.findByRole("region", { name: "Spec sources" });
@@ -41,6 +46,19 @@ test("settings sub-tabs show General and Spec sources when MULTI_SPEC is on", as
   const strip = await screen.findByRole("navigation", { name: "Project settings" });
   expect(within(strip).getByRole("link", { name: "General" })).toHaveAttribute("href", "/projects/p1/settings");
   expect(within(strip).getByRole("link", { name: "Spec sources" })).toHaveAttribute("href", "/projects/p1/settings/sources");
+});
+
+test("the sub-tabs keep the selected source in the URL", async () => {
+  server.use(...multiSpecHandlers());
+  renderRoute("/projects/p1/settings?source=billing");
+
+  const strip = await screen.findByRole("navigation", { name: "Project settings" });
+  const general = within(strip).getByRole("link", { name: "General" });
+  const sources = within(strip).getByRole("link", { name: "Spec sources" });
+  expect(general).toHaveAttribute("href", "/projects/p1/settings?source=billing");
+  expect(sources).toHaveAttribute("href", "/projects/p1/settings/sources?source=billing");
+  expect(general).toHaveAttribute("aria-current", "page");
+  expect(sources).not.toHaveAttribute("aria-current");
 });
 
 test("with MULTI_SPEC off there is no tab strip and /settings/sources shows not-found without calling the API", async () => {
@@ -85,8 +103,13 @@ test("on a narrow screen each source is a card with the same fields", async () =
 
   const list = await screen.findByRole("list", { name: "Spec sources list" });
   const billing = within(list).getByText("Billing").closest("li") as HTMLElement;
-  expect(within(billing).getByText("https://api.example.test/openapi.yaml")).toBeInTheDocument();
-  expect(within(billing).getByText("Succeeded")).toBeInTheDocument();
+  expect(field(billing, "Name")).toHaveTextContent("Billing");
+  expect(field(billing, "Slug")).toHaveTextContent("billing");
+  expect(field(billing, "Kind")).toHaveTextContent("URL");
+  expect(field(billing, "Path or URL")).toHaveTextContent("https://api.example.test/openapi.yaml");
+  expect(field(billing, "Package suffix")).toHaveTextContent("billing");
+  expect(field(billing, "Last fetch")).toHaveTextContent("Succeeded");
+  expect(field(billing, "Last fetch")).toHaveTextContent(formatDate(urlSource.lastFetch?.at ?? ""));
   expect(within(list).getAllByRole("listitem")).toHaveLength(3);
 });
 
@@ -104,6 +127,14 @@ test("list shows name, slug, kind, path or url, package suffix and last fetch st
   expect(cells[4]).toHaveTextContent("billing");
   expect(cells[5]).toHaveTextContent("Succeeded");
   expect(cells[5]).toHaveTextContent(formatDate(urlSource.lastFetch?.at ?? ""));
+
+  // The default source has no package suffix, so its cell says None.
+  const main = within(table).getByText("Main spec").closest("tr") as HTMLElement;
+  const mainCells = within(main).getAllByRole("cell");
+  expect(mainCells[1]).toHaveTextContent("default");
+  expect(mainCells[2]).toHaveTextContent("Repository file");
+  expect(mainCells[3]).toHaveTextContent("openapi/billing.yaml");
+  expect(mainCells[4]).toHaveTextContent("None");
 
   const ledger = within(table).getByText("Ledger").closest("tr") as HTMLElement;
   const ledgerCells = within(ledger).getAllByRole("cell");
@@ -196,6 +227,27 @@ test("an empty list shows the empty state", async () => {
   const panel = await sourcesPanel();
   expect(await within(panel).findByText("No spec sources yet")).toBeInTheDocument();
   expect(within(panel).queryByRole("region", { name: "Spec sources list" })).not.toBeInTheDocument();
+});
+
+test("a failed flag request shows the error, and Retry then shows the page", async () => {
+  const user = userEvent.setup();
+  let orgScopedCalls = 0;
+  server.use(
+    http.get("/api/v1/me", ({ request }) => {
+      const orgId = new URL(request.url).searchParams.get("orgId");
+      // Only the first org-scoped read fails. The unscoped /me that the _app guard reads keeps working.
+      if (orgId !== null && orgScopedCalls++ === 0) {
+        return HttpResponse.json({ type: "about:blank", title: "Server error", status: 500, code: "INTERNAL" }, { status: 500 });
+      }
+      return HttpResponse.json({ ...defaultMe, features: orgId === "org1" ? ["MULTI_SPEC"] : [] });
+    }),
+    ...multiSpecHandlers(),
+  );
+  renderRoute("/projects/p1/settings/sources");
+
+  await user.click(await screen.findByRole("button", { name: "Retry" }));
+
+  expect(await screen.findByRole("region", { name: "Spec sources list" })).toBeInTheDocument();
 });
 
 test("a 403 for the project shows the no-access state", async () => {
