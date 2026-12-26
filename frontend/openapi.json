@@ -873,6 +873,73 @@
         ],
         "type": "string"
       },
+      "DlqListResponse": {
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/DlqMessageView"
+            },
+            "type": "array"
+          },
+          "queue": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "messages",
+          "queue",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "DlqMessageView": {
+        "properties": {
+          "deathCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "deathReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "exchange": {
+            "type": "string"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "messageId": {
+            "type": "string"
+          },
+          "routingKey": {
+            "type": "string"
+          },
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "deathCount",
+          "deathReason",
+          "exchange",
+          "headers",
+          "messageId",
+          "routingKey",
+          "runId"
+        ],
+        "type": "object"
+      },
       "FeatureFlag": {
         "enum": [
           "MULTI_SPEC",
@@ -3011,6 +3078,37 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/admin/dlq": {
+      "get": {
+        "operationId": "listDeadLetters",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "queue",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DlqListResponse"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Peek up to 50 messages of a dead-letter queue without changing it",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
     "/admin/health": {
       "get": {
         "operationId": "health",

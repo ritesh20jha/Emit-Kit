@@ -198,7 +198,8 @@ class OpenApiSnapshotTest {
             "/invites/{iid}",
             "/invites/{iid}/resend",
             "/invites/{token}/accept",
-            "/admin/health");
+            "/admin/health",
+            "/admin/dlq");
   }
 
   /** Status codes the contract promises beyond the 200 default. */

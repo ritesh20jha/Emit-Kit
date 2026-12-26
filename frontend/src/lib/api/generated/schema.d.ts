@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/admin/dlq": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Peek up to 50 messages of a dead-letter queue without changing it */
+        get: operations["listDeadLetters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/health": {
         parameters: {
             query?: never;
@@ -1111,6 +1128,23 @@ export interface components {
         };
         /** @enum {string} */
         Decision: "APPROVED" | "REJECTED";
+        DlqListResponse: {
+            messages: components["schemas"]["DlqMessageView"][];
+            queue: string;
+            truncated: boolean;
+        };
+        DlqMessageView: {
+            /** Format: int64 */
+            deathCount: number;
+            deathReason: string | null;
+            exchange: string;
+            headers: {
+                [key: string]: string;
+            };
+            messageId: string;
+            routingKey: string;
+            runId: string | null;
+        };
         /** @enum {string} */
         FeatureFlag: "MULTI_SPEC" | "SPEC_URL" | "API_TOKENS" | "INVITES" | "AUDIT_LOG" | "NOTIFICATIONS" | "IN_APP_FEED" | "SCHEDULES" | "PR_PREVIEWS" | "SDK_GO" | "SDK_CSHARP" | "SDK_KOTLIN" | "OUTPUT_POSTMAN" | "OUTPUT_MOCK" | "OUTPUT_REACT_QUERY" | "OUTPUT_DOCS_SITE" | "SDK_TESTS" | "TEMPLATE_OVERRIDES" | "DIRECT_PUBLISH" | "ANALYTICS" | "OPS_HEALTH";
         FeedFrame: {
@@ -1637,6 +1671,28 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    listDeadLetters: {
+        parameters: {
+            query: {
+                queue: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DlqListResponse"];
+                };
+            };
+        };
+    };
     health: {
         parameters: {
             query?: never;
