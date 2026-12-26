@@ -25,7 +25,11 @@ export function SpecDiffPage({ projectId, specSourceId, search, onSearchChange }
     <QueryBody query={snapshots} label="the saved versions" noAccess="view this project">
       {(list) =>
         list.length < 2 ? (
-          <EmptyState icon={GitCompare} title="Nothing to compare yet" description="A comparison needs two saved versions of the spec. Each save adds one." />
+          <EmptyState
+            icon={GitCompare}
+            title="Nothing to compare yet"
+            description={`A comparison needs two saved versions of the spec. ${specSourceId === undefined ? "Each save adds one." : "Each new version adds one."}`}
+          />
         ) : (
           <Comparison projectId={projectId} specSourceId={specSourceId} snapshots={list} search={search} onSearchChange={onSearchChange} />
         )

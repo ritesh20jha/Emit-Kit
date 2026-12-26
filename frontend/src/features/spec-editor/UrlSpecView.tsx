@@ -27,7 +27,7 @@ export function UrlSpecView({ projectId, source }: { projectId: string; source: 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3 text-sm">
-        <span className="text-fg-muted">{`This spec is fetched from ${source.url ?? ""}`}</span>
+        <span className="min-w-0 break-all text-fg-muted">{`This spec is fetched from ${source.url ?? ""}`}</span>
         {canRun && (
           <Button size="sm" loading={startRun.isPending} onClick={() => startRun.mutate(false)}>
             Run

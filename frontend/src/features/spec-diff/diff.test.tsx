@@ -116,4 +116,13 @@ test("fewer than two saved versions show an empty state", async () => {
   renderRoute("/projects/p1/diff");
 
   expect(await screen.findByRole("heading", { name: "Nothing to compare yet" })).toBeInTheDocument();
+  expect(screen.getByText("A comparison needs two saved versions of the spec. Each save adds one.")).toBeInTheDocument();
+});
+
+test("a non-default source's empty state says each new version adds one", async () => {
+  server.use(...multiSpecHandlers(), http.get("/api/v1/projects/:id/spec/snapshots", () => HttpResponse.json([SNAPSHOTS[0]])));
+  renderRoute("/projects/p1/diff?source=ledger");
+
+  expect(await screen.findByRole("heading", { name: "Nothing to compare yet" })).toBeInTheDocument();
+  expect(screen.getByText("A comparison needs two saved versions of the spec. Each new version adds one.")).toBeInTheDocument();
 });
