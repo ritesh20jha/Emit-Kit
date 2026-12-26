@@ -37,6 +37,7 @@ import dev.emitkit.common.messaging.Queues;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -75,6 +76,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.rabbitmq.RabbitMQContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -110,6 +112,7 @@ class HLT03DlqIT {
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
   private static final String DLQ = "/api/v1/admin/dlq";
+  private static final String HEALTH = "/api/v1/admin/health";
   private static final String PAYLOAD_RUN = "{\"runId\":\"01JXRUN1\",\"kind\":\"generation\"}";
   private static final String REFUSING_FUNCTION = "hlt03_refuse_audit";
 
@@ -121,6 +124,7 @@ class HLT03DlqIT {
   @Autowired private ConnectionFactory connectionFactory;
   @Autowired private PlatformTransactionManager transactions;
   @MockitoSpyBean private AuditRecorder recorder;
+  @Autowired private RabbitMQContainer rabbitContainer;
 
   private User caller;
   private User admin;
@@ -152,6 +156,9 @@ class HLT03DlqIT {
   void tearDown() {
     rabbitAdmin.deleteQueue(Queues.DLQ);
     rabbitAdmin.deleteQueue(Queues.PUBLISH_DLQ);
+    for (String name : Queues.RETRY_QUEUES) {
+      rabbitAdmin.deleteQueue(name);
+    }
   }
 
   @Test
@@ -163,6 +170,7 @@ class HLT03DlqIT {
         .andExpect(jsonPath("$.queue").value(Queues.DLQ))
         .andExpect(jsonPath("$.messages[0].messageId").value("m-1"))
         .andExpect(jsonPath("$.messages[0].runId").value("01JXRUN1"))
+        .andExpect(jsonPath("$.messages[0].jobId").value(nullValue()))
         .andExpect(jsonPath("$.messages[0].deathReason").value("rejected"))
         .andExpect(jsonPath("$.messages[0].deathCount").value(3))
         .andExpect(jsonPath("$.messages[0].exchange").value(""))
@@ -287,7 +295,8 @@ class HLT03DlqIT {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.queue").value(Queues.PUBLISH_DLQ))
         .andExpect(jsonPath("$.messages[0].messageId").value("p-1"))
-        .andExpect(jsonPath("$.messages[0].runId").value(nullValue()));
+        .andExpect(jsonPath("$.messages[0].runId").value(nullValue()))
+        .andExpect(jsonPath("$.messages[0].jobId").value("j-1"));
   }
 
   @Test
@@ -553,6 +562,20 @@ class HLT03DlqIT {
     assertPlatformRow(rows.getFirst(), admin, "dlq.discard", id);
     assertThat(metadata(rows.getFirst()).get("queue").asString()).isEqualTo(Queues.DLQ);
     assertThat(metadata(rows.getFirst()).get("runId").isNull()).isTrue();
+    assertThat(metadata(rows.getFirst()).get("jobId").isNull()).isTrue();
+  }
+
+  @Test
+  void discard_publishDlq_auditRowCarriesTheJobId() throws Exception {
+    String id = newId();
+    publish(Queues.PUBLISH_DLQ, id, "{\"jobId\":\"j-9\"}", Map.of());
+
+    discard(Queues.PUBLISH_DLQ, id, admin).andExpect(status().isOk());
+
+    List<Map<String, Object>> rows = rowsForTarget(id);
+    assertThat(rows).hasSize(1);
+    assertThat(metadata(rows.getFirst()).get("jobId").asString()).isEqualTo("j-9");
+    assertThat(metadata(rows.getFirst()).get("runId").isNull()).isTrue();
   }
 
   @Test
@@ -624,18 +647,24 @@ class HLT03DlqIT {
     assertThat(log.list)
         .anySatisfy(event -> {
           assertThat(event.getLevel()).isEqualTo(Level.ERROR);
-          assertThat(event.getFormattedMessage()).contains(id).contains("dlq.discard");
+          assertThat(event.getFormattedMessage())
+              .contains(id)
+              .contains("dlq.discard")
+              .contains("01JXRUN1")
+              .contains("may not have been kept");
         });
   }
 
   @Test
   void unknownMessageId_returns404AndLeavesQueueIntact() throws Exception {
     String id = newId();
+    String missing = newId();
     publish(Queues.DLQ, id, PAYLOAD_RUN, Map.of());
 
-    discard(Queues.DLQ, "nope", admin).andExpect(status().isNotFound());
+    discard(Queues.DLQ, missing, admin).andExpect(status().isNotFound());
 
     assertThat(readyCount(Queues.DLQ)).isEqualTo(1);
+    assertThat(rowsForTarget(missing)).isEmpty();
   }
 
   @Test
@@ -668,6 +697,7 @@ class HLT03DlqIT {
     discard(Queues.DLQ, id, caller).andExpect(status().isNotFound());
 
     assertThat(readyCount(Queues.DLQ)).isEqualTo(1);
+    assertThat(rowsForTarget(id)).isEmpty();
   }
 
   @Test
@@ -691,6 +721,131 @@ class HLT03DlqIT {
     discard(Queues.DLQ, id, admin).andExpect(status().isNotFound());
 
     assertThat(readyCount(Queues.DLQ)).isEqualTo(1);
+    assertThat(rowsForTarget(id)).isEmpty();
+  }
+
+  @Test
+  void healthCountsEveryDeadLetter_whileAnActionHoldsMessagesForLessThanTheWait() throws Exception {
+    declareRetryQueues();
+    String first = newId();
+    String second = newId();
+    String third = newId();
+    publish(Queues.DLQ, first, PAYLOAD_RUN, Map.of());
+    publish(Queues.DLQ, second, PAYLOAD_RUN, Map.of());
+    publish(Queues.DLQ, third, PAYLOAD_RUN, Map.of());
+    CountDownLatch entered = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    holdAuditWrite("dlq.discard", second, entered, release);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      Future<Integer> discarding =
+          pool.submit(
+              () -> discard(Queues.DLQ, second, admin).andReturn().getResponse().getStatus());
+      assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+      Future<ResultActions> health =
+          pool.submit(() -> mvc.perform(get(HEALTH).with(signedInAs(admin))));
+      Thread.sleep(200);
+      release.countDown();
+
+      // The discard holds first unacked until it finishes, so only a read after it counts both.
+      health
+          .get(30, TimeUnit.SECONDS)
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.rabbitmq.available").value(true))
+          .andExpect(jsonPath("$.rabbitmq.queues[4].name").value(Queues.DLQ))
+          .andExpect(jsonPath("$.rabbitmq.queues[4].messages").value(2));
+      assertThat(discarding.get(30, TimeUnit.SECONDS)).isEqualTo(200);
+    } finally {
+      release.countDown();
+      pool.shutdownNow();
+    }
+  }
+
+  @Test
+  void healthStillAnswersInTime_whileAnActionHoldsMessagesLongerThanTheWait() throws Exception {
+    declareRetryQueues();
+    String held = newId();
+    String other = newId();
+    publish(Queues.DLQ, held, PAYLOAD_RUN, Map.of());
+    publish(Queues.DLQ, other, PAYLOAD_RUN, Map.of());
+    CountDownLatch entered = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    holdAuditWrite("dlq.discard", held, entered, release);
+    ExecutorService pool = Executors.newFixedThreadPool(1);
+    try {
+      Future<Integer> discarding =
+          pool.submit(() -> discard(Queues.DLQ, held, admin).andReturn().getResponse().getStatus());
+      assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+
+      long started = System.nanoTime();
+      mvc.perform(get(HEALTH).with(signedInAs(admin)))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.rabbitmq.available").value(true));
+      assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(2));
+
+      release.countDown();
+      assertThat(discarding.get(30, TimeUnit.SECONDS)).isEqualTo(200);
+    } finally {
+      release.countDown();
+      pool.shutdownNow();
+    }
+  }
+
+  @Test
+  void actionGivesConflict_whenAnotherRequestHoldsTheLockLongerThanTheWait() throws Exception {
+    String held = newId();
+    String waiting = newId();
+    publish(Queues.DLQ, held, PAYLOAD_RUN, Map.of());
+    publish(Queues.DLQ, waiting, PAYLOAD_RUN, Map.of());
+    CountDownLatch entered = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    holdAuditWrite("dlq.discard", held, entered, release);
+    ExecutorService pool = Executors.newFixedThreadPool(1);
+    try {
+      Future<Integer> discarding =
+          pool.submit(() -> discard(Queues.DLQ, held, admin).andReturn().getResponse().getStatus());
+      assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+
+      discard(Queues.DLQ, waiting, admin)
+          .andExpect(status().isConflict())
+          .andExpect(jsonPath("$.code").value("CONFLICT"));
+
+      release.countDown();
+      assertThat(discarding.get(30, TimeUnit.SECONDS)).isEqualTo(200);
+    } finally {
+      release.countDown();
+      pool.shutdownNow();
+    }
+    assertThat(rowsForTarget(waiting)).isEmpty();
+    assertThat(readyCount(Queues.DLQ)).isEqualTo(1);
+  }
+
+  @Test
+  void requeueUnderMemoryAlarm_failsInTime_andKeepsTheMessage() throws Exception {
+    String id = newId();
+    publish(Queues.DLQ, id, PAYLOAD_RUN, Map.of());
+    rabbitctl("set_vm_memory_high_watermark", "absolute", "1");
+    ExecutorService pool = Executors.newSingleThreadExecutor();
+    try {
+      Future<ResultActions> answer = pool.submit(() -> requeue(Queues.DLQ, id, admin));
+      answer.get(20, TimeUnit.SECONDS).andExpect(status().is5xxServerError());
+    } finally {
+      rabbitctl("set_vm_memory_high_watermark", "0.4");
+      awaitTrue(
+          () ->
+              rabbitContainer
+                      .execInContainer("rabbitmq-diagnostics", "-q", "check_local_alarms")
+                      .getExitCode()
+                  == 0,
+          Duration.ofSeconds(60));
+      pool.shutdownNow();
+    }
+
+    // The close that gives the message back runs after the held publish, so once the message is
+    // ready again the publish has already reached the jobs queue; that duplicate is accepted.
+    awaitTrue(() -> readyCount(Queues.DLQ) == 1, Duration.ofSeconds(60));
+    assertThat(rowsForTarget(id)).isEmpty();
+    rabbitAdmin.purgeQueue(Queues.JOBS_QUEUE);
   }
 
   /**
@@ -708,6 +863,49 @@ class HLT03DlqIT {
                     })
                 .when(recorder)
                 .record(any(), eq(action), any(), eq(id), any()));
+  }
+
+  private void declareRetryQueues() {
+    for (String name : Queues.RETRY_QUEUES) {
+      rabbitAdmin.declareQueue(QueueBuilder.durable(name).build());
+    }
+  }
+
+  /**
+   * Makes the audit write of {@code action} on {@code id} signal {@code entered}, then wait for
+   * {@code release}.
+   */
+  private void holdAuditWrite(
+      String action, String id, CountDownLatch entered, CountDownLatch release) {
+    new TransactionTemplate(transactions)
+        .executeWithoutResult(status ->
+            doAnswer(
+                    invocation -> {
+                      entered.countDown();
+                      release.await(30, TimeUnit.SECONDS);
+                      return invocation.callRealMethod();
+                    })
+                .when(recorder)
+                .record(any(), eq(action), any(), eq(id), any()));
+  }
+
+  /** Runs rabbitmqctl in the broker container and fails the test when it does not succeed. */
+  private void rabbitctl(String... args) throws Exception {
+    String[] command = new String[args.length + 1];
+    command[0] = "rabbitmqctl";
+    System.arraycopy(args, 0, command, 1, args.length);
+    assertThat(rabbitContainer.execInContainer(command).getExitCode()).isZero();
+  }
+
+  /** Polls {@code condition} until it holds, failing after {@code within}. */
+  private static void awaitTrue(Callable<Boolean> condition, Duration within) throws Exception {
+    long deadline = System.nanoTime() + within.toNanos();
+    while (!condition.call()) {
+      if (System.nanoTime() > deadline) {
+        throw new AssertionError("condition not met within " + within);
+      }
+      Thread.sleep(200);
+    }
   }
 
   private void declareDeadLetterQueues() {

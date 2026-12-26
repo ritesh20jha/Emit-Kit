@@ -36,6 +36,7 @@ public class HealthService {
   private final QueueStatsReader queues;
   private final WorkerHeartbeatReader workers;
   private final RateLimitStore rateLimits;
+  private final DlqService dlq;
 
   /**
    * Two platform threads for the broker reads, owned by this service. The client's channel RPC
@@ -54,10 +55,14 @@ public class HealthService {
           new ThreadPoolExecutor.AbortPolicy());
 
   public HealthService(
-      QueueStatsReader queues, WorkerHeartbeatReader workers, RateLimitStore rateLimits) {
+      QueueStatsReader queues,
+      WorkerHeartbeatReader workers,
+      RateLimitStore rateLimits,
+      DlqService dlq) {
     this.queues = queues;
     this.workers = workers;
     this.rateLimits = rateLimits;
+    this.dlq = dlq;
   }
 
   public HealthResponse health() {
@@ -92,7 +97,12 @@ public class HealthService {
     names.add(Queues.JOBS_QUEUE);
     names.addAll(Queues.RETRY_QUEUES);
     names.add(Queues.DLQ);
-    return names.stream().map(queues::read).map(HealthService::toView).toList();
+    return names.stream().map(this::readQueue).map(HealthService::toView).toList();
+  }
+
+  /** The DLQ is read while no DLQ request holds messages, so its depth counts every one of them. */
+  private QueueStats readQueue(String name) {
+    return Queues.DLQ.equals(name) ? dlq.readWhileIdle(() -> queues.read(name)) : queues.read(name);
   }
 
   /** The innermost cause, which names the broker's reason (a 404 channel close, a timeout). */

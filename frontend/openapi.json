@@ -955,6 +955,12 @@
             },
             "type": "object"
           },
+          "jobId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "messageId": {
             "type": "string"
           },
@@ -973,6 +979,7 @@
           "deathReason",
           "exchange",
           "headers",
+          "jobId",
           "messageId",
           "routingKey",
           "runId"
@@ -3150,7 +3157,7 @@
     },
     "/admin/dlq/{queue}/discard": {
       "post": {
-        "operationId": "discard",
+        "operationId": "discardDeadLetter",
         "parameters": [
           {
             "in": "path",
@@ -3191,7 +3198,7 @@
     },
     "/admin/dlq/{queue}/requeue": {
       "post": {
-        "operationId": "requeue",
+        "operationId": "requeueDeadLetter",
         "parameters": [
           {
             "in": "path",

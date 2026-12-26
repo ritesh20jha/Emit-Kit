@@ -31,7 +31,7 @@ export interface paths {
         get?: never;
         put?: never;
         /** Remove one dead-lettered message for good, audited */
-        post: operations["discard"];
+        post: operations["discardDeadLetter"];
         delete?: never;
         options?: never;
         head?: never;
@@ -48,7 +48,7 @@ export interface paths {
         get?: never;
         put?: never;
         /** Send one dead-lettered message back to its queue, audited */
-        post: operations["requeue"];
+        post: operations["requeueDeadLetter"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1185,6 +1185,7 @@ export interface components {
             headers: {
                 [key: string]: string;
             };
+            jobId: string | null;
             messageId: string;
             routingKey: string;
             runId: string | null;
@@ -1737,7 +1738,7 @@ export interface operations {
             };
         };
     };
-    discard: {
+    discardDeadLetter: {
         parameters: {
             query?: never;
             header?: never;
@@ -1763,7 +1764,7 @@ export interface operations {
             };
         };
     };
-    requeue: {
+    requeueDeadLetter: {
         parameters: {
             query?: never;
             header?: never;

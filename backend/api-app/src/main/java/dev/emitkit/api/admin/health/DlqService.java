@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -60,8 +61,18 @@ public class DlqService {
   /** How long a request waits for another DLQ request to finish. */
   private static final Duration LOCK_WAIT = Duration.ofSeconds(10);
 
-  /** How long a requeue waits for the broker to confirm its publish. */
+  /** How long a read waits for a running DLQ request before it reads without the lock. */
+  private static final Duration IDLE_WAIT = Duration.ofMillis(500);
+
+  /**
+   * How long a requeue waits for the broker to confirm its publish; a timeout fails the requeue.
+   */
   private static final long CONFIRM_TIMEOUT_MILLIS = 5_000;
+
+  /**
+   * How long a physical close may take before the request moves on and the close finishes alone.
+   */
+  private static final Duration CLOSE_WAIT = Duration.ofSeconds(5);
 
   private static final String X_DEATH = "x-death";
 
@@ -110,7 +121,7 @@ public class DlqService {
    */
   public DlqListResponse list(String queue) {
     routeOf(queue); // rejects a queue the API does not serve
-    List<PeekedMessage> peeked = withPrivateChannel(channel -> peek(channel, queue));
+    List<PeekedMessage> peeked = withPrivateChannel(queue, null, channel -> peek(channel, queue));
     return new DlqListResponse(
         queue, peeked.size() == PEEK_LIMIT, peeked.stream().map(this::view).toList());
   }
@@ -142,6 +153,27 @@ public class DlqService {
   }
 
   /**
+   * Reads {@code read} while no DLQ request holds messages unacked, so the read counts every
+   * message. Waits at most {@link #IDLE_WAIT} for the lock; when it is not free by then, reads
+   * without it, so a read is never delayed for longer than that.
+   */
+  <T> T readWhileIdle(Supplier<T> read) {
+    boolean locked = false;
+    try {
+      locked = lock.tryLock(IDLE_WAIT.toMillis(), TimeUnit.MILLISECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+    try {
+      return read.get();
+    } finally {
+      if (locked) {
+        lock.unlock();
+      }
+    }
+  }
+
+  /**
    * The id an operator sees for a message: its AMQP {@code message_id} when set, otherwise the
    * start of the SHA-256 of the payload. The same message gets the same id on every peek.
    */
@@ -154,10 +186,10 @@ public class DlqService {
 
   /**
    * Runs {@code work} on a new channel while holding the lock, then closes the channel physically.
-   * A physical close returns the messages the work left unacked to their queue. A failed close is
-   * logged and not thrown, so it never fails work that succeeded.
+   * A physical close returns the messages the work left unacked to their queue. A failed or slow
+   * close is logged and not thrown, so it never fails work that succeeded.
    */
-  <T> T withPrivateChannel(ChannelWork<T> work) {
+  <T> T withPrivateChannel(String queue, @Nullable String messageId, ChannelWork<T> work) {
     acquireLock();
     try (Connection connection = connections.createConnection()) {
       Channel proxy = connection.createChannel(false);
@@ -166,7 +198,7 @@ public class DlqService {
       } catch (IOException e) {
         throw new AmqpIOException(e);
       } finally {
-        closeChannel(proxy);
+        closeChannel(proxy, queue, messageId);
       }
     } finally {
       lock.unlock();
@@ -190,23 +222,28 @@ public class DlqService {
 
   private DlqActionResponse act(String queue, String messageId, Action action) {
     Route route = routeOf(queue);
-    return withPrivateChannel(channel -> {
-      Delivery target = find(channel, queue, messageId);
-      if (target == null) {
-        throw new AppException(ErrorCode.NOT_FOUND, "message not in the first 1000");
-      }
-      Map<String, @Nullable Object> metadata = new HashMap<>();
-      metadata.put("queue", queue);
-      metadata.put("runId", runId(target.body()));
-      audit.record(null, action.auditAction, "DLQ_MESSAGE", messageId, metadata);
-      entities.flush();
-      if (action == Action.REQUEUE) {
-        publish(channel, route, target);
-      }
-      channel.basicAck(target.deliveryTag(), false);
-      logIfNotCommitted(queue, action, messageId);
-      return new DlqActionResponse(queue, messageId, action.outcome);
-    });
+    return withPrivateChannel(
+        queue,
+        messageId,
+        channel -> {
+          Delivery target = find(channel, queue, messageId);
+          if (target == null) {
+            throw new AppException(ErrorCode.NOT_FOUND, "message not in the first " + SCAN_LIMIT);
+          }
+          PayloadIds ids = payloadIds(target.body());
+          Map<String, @Nullable Object> metadata = new HashMap<>();
+          metadata.put("queue", queue);
+          metadata.put("runId", ids.runId());
+          metadata.put("jobId", ids.jobId());
+          audit.record(null, action.auditAction, "DLQ_MESSAGE", messageId, metadata);
+          entities.flush();
+          if (action == Action.REQUEUE) {
+            publish(channel, route, target);
+          }
+          channel.basicAck(target.deliveryTag(), false);
+          logIfNotCommitted(queue, action, messageId, ids);
+          return new DlqActionResponse(queue, messageId, action.outcome);
+        });
   }
 
   /**
@@ -246,7 +283,9 @@ public class DlqService {
         withoutDeathHeader(target.properties()),
         target.body());
     try {
-      channel.waitForConfirmsOrDie(CONFIRM_TIMEOUT_MILLIS);
+      if (!channel.waitForConfirms(CONFIRM_TIMEOUT_MILLIS)) {
+        throw new IOException("the broker rejected the publish");
+      }
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new IOException("interrupted while waiting for the publish confirm", e);
@@ -271,19 +310,23 @@ public class DlqService {
 
   /**
    * Logs at ERROR when the transaction does not commit after the ack. The message is then gone from
-   * the queue and its audit row was rolled back, so the operator has to look at it.
+   * the queue, and its audit row may not have been kept, so the operator has to look at it.
    */
-  private static void logIfNotCommitted(String queue, Action action, String messageId) {
+  private static void logIfNotCommitted(
+      String queue, Action action, String messageId, PayloadIds ids) {
     TransactionSynchronizationManager.registerSynchronization(
         new TransactionSynchronization() {
           @Override
           public void afterCompletion(int status) {
             if (status != STATUS_COMMITTED) {
               LOG.error(
-                  "DLQ action {} on {} acked message {} but did not commit; no audit row was kept",
+                  "DLQ action {} on {} acked message {} (runId {}, jobId {}) but the transaction"
+                      + " did not commit; its audit row may not have been kept",
                   action.auditAction,
                   queue,
-                  messageId);
+                  messageId,
+                  ids.runId(),
+                  ids.jobId());
             }
           }
         });
@@ -334,10 +377,12 @@ public class DlqService {
   }
 
   private DlqMessageView view(PeekedMessage message) {
+    PayloadIds ids = payloadIds(message.body());
     List<Map<?, ?>> deaths = deaths(message.headers());
     return new DlqMessageView(
         messageId(message.amqpMessageId(), message.body()),
-        runId(message.body()),
+        ids.runId(),
+        ids.jobId(),
         deathReason(deaths),
         deathCount(deaths),
         message.exchange(),
@@ -345,18 +390,23 @@ public class DlqService {
         visibleHeaders(message.headers()));
   }
 
-  /** The {@code runId} of a JSON object payload, or null for any other payload. */
-  private @Nullable String runId(byte[] body) {
+  /** The ids a JSON object payload names. Any other payload names neither. */
+  private PayloadIds payloadIds(byte[] body) {
     try {
       JsonNode node = json.readTree(body);
       if (node == null || !node.isObject()) {
-        return null;
+        return PayloadIds.NONE;
       }
-      JsonNode runId = node.get("runId");
-      return runId != null && runId.isString() ? runId.asString() : null;
+      return new PayloadIds(textField(node, "runId"), textField(node, "jobId"));
     } catch (JacksonException e) {
-      return null;
+      return PayloadIds.NONE;
     }
+  }
+
+  /** The text of a string field, or null when the field is absent or not a string. */
+  private static @Nullable String textField(JsonNode node, String name) {
+    JsonNode field = node.get(name);
+    return field != null && field.isString() ? field.asString() : null;
   }
 
   /** The entries RabbitMQ adds to {@code x-death}, one per queue the message died in. */
@@ -411,16 +461,37 @@ public class DlqService {
 
   /**
    * Closes the channel for real rather than handing it back to the connection cache, which would
-   * keep the unacked messages out of the queue. A failure is logged: the broker requeues the
-   * messages once it notices the channel is gone.
+   * keep the unacked messages out of the queue. The close runs on its own thread, because the
+   * broker may not answer it for a long time, and this waits at most {@link #CLOSE_WAIT}. A close
+   * that is still running after that finishes by itself; the broker requeues the messages then.
    */
-  private static void closeChannel(Channel channel) {
+  private static void closeChannel(Channel channel, String queue, @Nullable String messageId) {
+    String subject = subject(queue, messageId);
+    Thread closer =
+        Thread.ofVirtual().name("dlq-channel-close").start(() -> closePhysically(channel, subject));
+    try {
+      if (!closer.join(CLOSE_WAIT)) {
+        LOG.warn("Closing the DLQ channel for {} took over {} s", subject, CLOSE_WAIT.toSeconds());
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      LOG.warn("Interrupted while closing the DLQ channel for {}", subject);
+    }
+  }
+
+  /** Closes the channel physically on the calling thread, which is where the flag applies. */
+  private static void closePhysically(Channel channel, String subject) {
     RabbitUtils.setPhysicalCloseRequired(channel, true);
     try {
       channel.close();
     } catch (IOException | TimeoutException | RuntimeException e) {
-      LOG.warn("Could not close a DLQ channel; the broker requeues its unacked messages", e);
+      LOG.warn("Could not close the DLQ channel for {}", subject, e);
     }
+  }
+
+  /** How a log line names what a request worked on. */
+  private static String subject(String queue, @Nullable String messageId) {
+    return messageId == null ? "queue " + queue : "message " + messageId + " on " + queue;
   }
 
   private static byte[] sha256(byte[] payload) {
@@ -429,6 +500,11 @@ public class DlqService {
     } catch (NoSuchAlgorithmException e) {
       throw new IllegalStateException("every JVM provides SHA-256", e);
     }
+  }
+
+  /** The ids a payload names; both are null when the payload names neither. */
+  private record PayloadIds(@Nullable String runId, @Nullable String jobId) {
+    static final PayloadIds NONE = new PayloadIds(null, null);
   }
 
   /** One message as the broker handed it over, still unacked. */

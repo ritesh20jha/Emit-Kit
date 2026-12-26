@@ -36,14 +36,14 @@ public class DlqController {
 
   @PostMapping("/{queue}/requeue")
   @Operation(summary = "Send one dead-lettered message back to its queue, audited")
-  public DlqActionResponse requeue(
+  public DlqActionResponse requeueDeadLetter(
       @PathVariable("queue") String queue, @Valid @RequestBody DlqActionRequest request) {
     return dlq.requeue(queue, request.messageId());
   }
 
   @PostMapping("/{queue}/discard")
   @Operation(summary = "Remove one dead-lettered message for good, audited")
-  public DlqActionResponse discard(
+  public DlqActionResponse discardDeadLetter(
       @PathVariable("queue") String queue, @Valid @RequestBody DlqActionRequest request) {
     return dlq.discard(queue, request.messageId());
   }
