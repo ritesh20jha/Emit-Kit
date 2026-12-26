@@ -1,11 +1,12 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { EditorView } from "@codemirror/view";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { specHandlers } from "@/test/msw/handlers/spec";
-import { projectHandlers } from "@/test/msw/handlers/projects";
 import { defaultMe } from "@/test/msw/handlers/me";
-import { defaultSource, repoSource, urlSource } from "@/test/msw/handlers/spec-sources";
+import { projectHandlers } from "@/test/msw/handlers/projects";
+import { defaultSource, multiSpecHandlers, repoSource, urlSource } from "@/test/msw/handlers/spec-sources";
 import { server } from "@/test/msw/server";
 import { renderRoute, stubViewport } from "@/test/renderRoute";
 import { parseSourceSearch, selectedSourceSlug, withSource } from "./source-param";
@@ -53,6 +54,22 @@ function serveSources(sources = ALL, features = ["MULTI_SPEC"]) {
 async function settleList() {
   await waitFor(() => expect(listServed).toBe(true));
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+}
+
+/** The specSource of each spec request, in order. Null is a request with no source, the default. */
+function specSources(): (string | null)[] {
+  return requested
+    .map((url) => new URL(url))
+    .filter((url) => url.pathname === "/api/v1/projects/p1/spec")
+    .map((url) => url.searchParams.get("specSource"));
+}
+
+/** Adds a line at the end of the editor, through the view's dispatch, the same path as typing. */
+async function editAtEnd(text: string) {
+  await waitFor(() => expect(document.querySelector(".cm-content")).not.toBeNull());
+  const view = EditorView.findFromDOM(document.querySelector<HTMLElement>(".cm-editor") as HTMLElement);
+  if (!view) throw new Error("editor view not found");
+  act(() => view.dispatch({ changes: { from: view.state.doc.length, insert: text } }));
 }
 
 /** The query string of the current URL as a plain object. */
@@ -185,6 +202,99 @@ test("tab links keep ?source= across Editor, Diff, Runs and Versions", async () 
     const link = await screen.findByRole("link", { name });
     expect(new URL(link.getAttribute("href") ?? "", "http://app.test").searchParams.get("source")).toBe("billing");
   }
+});
+
+test("a non-default slug in the URL keeps spec queries and Save off until the sources list has loaded", async () => {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  server.use(
+    http.get(LIST, async () => {
+      await gate;
+      return HttpResponse.json(ALL);
+    }),
+    ...multiSpecHandlers(),
+  );
+  renderRoute("/projects/p1/editor?source=ledger");
+
+  await waitFor(() => expect(requested.some((url) => url.includes("/spec-sources"))).toBe(true));
+  expect(specSources()).toEqual([]);
+  expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+
+  release();
+  expect(await screen.findByRole("button", { name: "Save" })).toBeInTheDocument();
+  expect(specSources()).toEqual(["src-ledger"]);
+});
+
+test("a failed sources list with a non-default slug shows an error, not the default source", async () => {
+  server.use(http.get(LIST, () => HttpResponse.json({ detail: "boom" }, { status: 500 })), ...multiSpecHandlers());
+  const router = renderRoute("/projects/p1/editor?source=ledger");
+
+  await waitFor(() => expect(requested.some((url) => url.includes("/spec-sources"))).toBe(true));
+  expect((await screen.findAllByRole("alert")).length).toBeGreaterThan(0);
+  expect(specSources()).toEqual([]);
+  expect(router.state.location.search).toEqual({ source: "ledger" });
+});
+
+test("a failed flag request with a non-default slug shows an error, not the default source", async () => {
+  server.use(
+    http.get("/api/v1/me", ({ request }) =>
+      new URL(request.url).searchParams.get("orgId") === "org1"
+        ? HttpResponse.json({ detail: "boom" }, { status: 500 })
+        : HttpResponse.json(defaultMe),
+    ),
+  );
+  renderRoute("/projects/p1/editor?source=ledger");
+
+  await waitFor(() => expect(requested.some((url) => url.includes("/me?orgId=org1"))).toBe(true));
+  expect((await screen.findAllByRole("alert")).length).toBeGreaterThan(0);
+  expect(specSources()).toEqual([]);
+  expect(requested.some((url) => url.includes("/spec-sources"))).toBe(false);
+});
+
+test("switching source with unsaved edits asks first", async () => {
+  const user = userEvent.setup();
+  serveSources();
+  const router = renderRoute("/projects/p1/editor");
+  await editAtEnd("\n# draft");
+
+  await user.click(await screen.findByRole("combobox", { name: "Spec source" }));
+  await user.click(await screen.findByRole("option", { name: "Ledger" }));
+  const dialog = await screen.findByRole("dialog", { name: "Leave with unsaved changes?" });
+  expect(router.state.location.search).toEqual({});
+
+  await user.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(router.state.location.search).toEqual({});
+
+  await user.click(await screen.findByRole("combobox", { name: "Spec source" }));
+  await user.click(await screen.findByRole("option", { name: "Ledger" }));
+  await user.click(within(await screen.findByRole("dialog", { name: "Leave with unsaved changes?" })).getByRole("button", { name: "Discard changes" }));
+
+  await waitFor(() => expect(router.state.location.search).toEqual({ source: "ledger" }));
+  expect(router.state.location.pathname).toBe("/projects/p1/editor");
+});
+
+test("a URL source with no fetched spec offers Run", async () => {
+  server.use(
+    http.get("/api/v1/projects/:id/spec", () => HttpResponse.json({ code: "SPEC_NOT_FOUND", title: "Not found", status: 404 }, { status: 404 })),
+    ...multiSpecHandlers(),
+  );
+  renderRoute("/projects/p1/editor?source=billing");
+
+  expect(await screen.findByRole("heading", { name: "Nothing fetched yet" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Run" })).toBeInTheDocument();
+  expect(specSources()).toEqual(["src-billing"]);
+});
+
+test("a viewer sees no Run button on a URL source", async () => {
+  server.use(...multiSpecHandlers("VIEWER"));
+  renderRoute("/projects/p1/editor?source=billing");
+
+  expect(await screen.findByRole("heading", { name: "acme/billing-api" })).toBeInTheDocument();
+  expect(await screen.findByText(`This spec is fetched from ${urlSource.url}`)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Run" })).not.toBeInTheDocument();
 });
 
 test("parseSourceSearch keeps a valid slug, drops an invalid one and reads numbers as text", () => {

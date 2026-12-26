@@ -1,5 +1,6 @@
 import { http, HttpResponse } from "msw";
 import type { components } from "@/lib/api/generated/schema";
+import { defaultMe } from "./me";
 
 type SpecSource = components["schemas"]["SpecSourceView"];
 
@@ -55,3 +56,18 @@ export const repoSource: SpecSource = {
 export const specSourcesHandler = http.get("/api/v1/projects/:id/spec-sources", () =>
   HttpResponse.json([defaultSource]),
 );
+
+/**
+ * MULTI_SPEC on for org1, the three sources listed, and the user's role in org1. One set of handlers, because a later
+ * /me override would replace the flag.
+ */
+export function multiSpecHandlers(role: components["schemas"]["Role"] = "ADMIN") {
+  return [
+    http.get("/api/v1/me", ({ request }) => {
+      const orgId = new URL(request.url).searchParams.get("orgId");
+      const orgs = defaultMe.orgs.map((org) => ({ ...org, role }));
+      return HttpResponse.json({ ...defaultMe, orgs, features: orgId === "org1" ? ["MULTI_SPEC"] : [] });
+    }),
+    http.get("/api/v1/projects/:id/spec-sources", () => HttpResponse.json([defaultSource, urlSource, repoSource])),
+  ];
+}

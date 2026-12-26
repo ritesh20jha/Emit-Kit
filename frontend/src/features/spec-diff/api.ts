@@ -10,25 +10,27 @@ export type OpRef = components["schemas"]["OpRef"];
 export type Change = components["schemas"]["Change"];
 export type ChangeKind = components["schemas"]["ChangeKind"];
 
-/** The saved versions of the spec, newest first. */
-export function snapshotsQuery(projectId: string) {
+/** The saved versions of one spec source, newest first. */
+export function snapshotsQuery(projectId: string, specSourceId?: string) {
   return queryOptions({
-    queryKey: qk.projects.snapshots(projectId),
+    queryKey: qk.projects.snapshots(projectId, specSourceId),
     queryFn: async (): Promise<SnapshotSummary[]> => {
-      const { data, error, response } = await api.GET("/projects/{id}/spec/snapshots", { params: { path: { id: projectId } } });
+      const { data, error, response } = await api.GET("/projects/{id}/spec/snapshots", {
+        params: { path: { id: projectId }, query: { specSource: specSourceId } },
+      });
       if (!response.ok) throw toAppError(response, error);
       return data as SnapshotSummary[];
     },
   });
 }
 
-/** What changed between two saved versions. `from` is the older one and `to` the newer. */
-export function specDiffQuery(projectId: string, from: string, to: string) {
+/** What changed between two saved versions of one spec source. `from` is the older one and `to` the newer. */
+export function specDiffQuery(projectId: string, from: string, to: string, specSourceId?: string) {
   return queryOptions({
-    queryKey: qk.projects.specDiff(projectId, from, to),
+    queryKey: qk.projects.specDiff(projectId, from, to, specSourceId),
     queryFn: async (): Promise<SpecDiff> => {
       const { data, error, response } = await api.GET("/projects/{id}/spec/diff", {
-        params: { path: { id: projectId }, query: { from, to } },
+        params: { path: { id: projectId }, query: { from, to, specSource: specSourceId } },
       });
       if (!response.ok) throw toAppError(response, error);
       return data as SpecDiff;

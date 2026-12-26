@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { projectHandlers } from "@/test/msw/handlers/projects";
+import { multiSpecHandlers } from "@/test/msw/handlers/spec-sources";
 import { server } from "@/test/msw/server";
 import { renderRoute, stubViewport } from "@/test/renderRoute";
 
@@ -17,7 +18,8 @@ const THEIRS_2 = "openapi: 3.0.3\ninfo:\n  title: Billing\n  version: 3.0.0\npat
 const CONFLICT = { code: "SPEC_CONFLICT", status: 409, currentSha: "theirs" };
 const SERVER_ERROR = { code: "INTERNAL", status: 500, title: "Server error" };
 
-let putBodies: { content: string; sha: string }[] = [];
+/** Each PUT the editor sent, with the specSource it carried (null for the default source). */
+let putBodies: { content: string; sha: string; specSource: string | null }[] = [];
 
 beforeEach(() => {
   stubViewport();
@@ -29,7 +31,9 @@ beforeEach(() => {
   HTMLElement.prototype.hasPointerCapture ??= () => false;
   putBodies = [];
   server.events.on("request:start", async ({ request }) => {
-    if (request.method === "PUT") putBodies.push(await request.clone().json());
+    if (request.method === "PUT") {
+      putBodies.push({ ...(await request.clone().json()), specSource: new URL(request.url).searchParams.get("specSource") });
+    }
   });
   // The first read is the spec the editor opens with. Every later read is the server's newer version.
   let gets = 0;
@@ -173,17 +177,49 @@ test("Reload discards mine after confirming", async () => {
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
 
+test("a conflict on a second source: Reload reads that source", async () => {
+  const user = userEvent.setup();
+  const gets: (string | null)[] = [];
+  server.use(
+    ...multiSpecHandlers(),
+    http.get("/api/v1/projects/:id/spec", ({ request }) => {
+      gets.push(new URL(request.url).searchParams.get("specSource"));
+      return HttpResponse.json(gets.length === 1 ? { content: SPEC, format: "yaml", sha: "sha1" } : { content: THEIRS, format: "yaml", sha: "theirs" });
+    }),
+    http.put("/api/v1/projects/p1/spec", () => HttpResponse.json(CONFLICT, { status: 409 })),
+  );
+  await saveWithEdits("mine", "/projects/p1/editor?source=ledger");
+  const conflict = await screen.findByRole("dialog", { name: /someone else changed this file/i });
+
+  await user.click(within(conflict).getByRole("button", { name: "Reload" }));
+  await user.click(within(await screen.findByRole("dialog", { name: "Discard your edits?" })).getByRole("button", { name: "Discard edits" }));
+
+  await waitFor(() => expect(editorView().state.doc.toString()).toBe(THEIRS));
+  expect([...new Set(gets)]).toEqual(["src-ledger"]);
+});
+
+test("a conflict on a second source: Save merged PUTs with that source", async () => {
+  server.use(...multiSpecHandlers(), http.put("/api/v1/projects/p1/spec", () => HttpResponse.json(CONFLICT, { status: 409 })));
+  await openMerge("/projects/p1/editor?source=ledger");
+
+  typeAtEnd(mergePanes()[1], "\n# merged");
+  await userEvent.click(screen.getByRole("button", { name: "Save merged" }));
+
+  await waitFor(() => expect(lastPutBody()).toMatchObject({ sha: "theirs", specSource: "src-ledger" }));
+  expect([...new Set(putBodies.map((body) => body.specSource))]).toEqual(["src-ledger"]);
+});
+
 /** Saves an edit into a conflict, then opens Compare and waits until Save merged can be used. */
-async function openMerge() {
-  await saveWithEdits("mine");
+async function openMerge(path = "/projects/p1/editor") {
+  await saveWithEdits("mine", path);
   await screen.findByRole("dialog", { name: /someone else changed this file/i });
   await userEvent.click(screen.getByRole("button", { name: "Compare" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Save merged" })).toBeEnabled());
 }
 
 /** Opens the editor, adds `text` to the end of the spec and clicks Save. */
-async function saveWithEdits(text: string) {
-  await openEditor();
+async function saveWithEdits(text: string, path = "/projects/p1/editor") {
+  await openEditor(path);
   typeAtEnd(editorView(), `\n# ${text}`);
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
 }
@@ -195,8 +231,8 @@ function lastPutBody(): { content: string; sha: string } {
   return body;
 }
 
-async function openEditor() {
-  renderRoute("/projects/p1/editor");
+async function openEditor(path: string) {
+  renderRoute(path);
   await waitFor(() => expect(document.querySelector(".cm-content")).not.toBeNull());
 }
 

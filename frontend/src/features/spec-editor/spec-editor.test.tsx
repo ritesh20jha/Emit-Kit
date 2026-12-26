@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, expect, test, vi } from "vitest";
 import { projectHandlers, run, runDetail } from "@/test/msw/handlers/projects";
+import { multiSpecHandlers, urlSource } from "@/test/msw/handlers/spec-sources";
 import { server } from "@/test/msw/server";
 import { renderWithProviders } from "@/test/render";
 import { renderRoute, stubViewport } from "@/test/renderRoute";
@@ -227,6 +228,102 @@ test("the settled text follows the text only after 500 ms without a change", () 
     vi.useRealTimers();
   }
 });
+
+test("URL source opens read-only with the fetched-from note", async () => {
+  server.use(...multiSpecHandlers());
+  renderRoute("/projects/p1/editor?source=billing");
+
+  expect(await screen.findByText(`This spec is fetched from ${urlSource.url}`)).toBeInTheDocument();
+  expect((await mountedView()).state.readOnly).toBe(true);
+});
+
+test("URL source shows a Run button and no save button", async () => {
+  server.use(...multiSpecHandlers());
+  renderRoute("/projects/p1/editor?source=billing");
+
+  expect(await screen.findByRole("button", { name: "Run" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Save & generate" })).not.toBeInTheDocument();
+});
+
+test("REPO_FILE source keeps the editor writable", async () => {
+  server.use(...multiSpecHandlers());
+  renderRoute("/projects/p1/editor?source=ledger");
+
+  expect((await mountedView()).state.readOnly).toBe(false);
+  typeAtEnd("\n# edit");
+  expect(await screen.findByRole("button", { name: "Save" })).toBeEnabled();
+});
+
+test("editor requests the spec for the selected source", async () => {
+  const requested: (string | null)[] = [];
+  server.use(
+    ...multiSpecHandlers(),
+    http.get("/api/v1/projects/:id/spec", ({ request }) => {
+      requested.push(new URL(request.url).searchParams.get("specSource"));
+      return HttpResponse.json({ content: SPEC, format: "yaml", sha: "sha1" });
+    }),
+  );
+  const router = renderRoute("/projects/p1/editor?source=ledger");
+  await mountedView();
+
+  expect([...new Set(requested)]).toEqual(["src-ledger"]);
+  expect(router.state.location.pathname).toBe("/projects/p1/editor");
+  expect(router.state.location.search).toEqual({ source: "ledger" });
+});
+
+test("saving on a second source PUTs with specSource=<id>", async () => {
+  const user = userEvent.setup();
+  let saved: unknown;
+  server.use(
+    ...multiSpecHandlers(),
+    http.put("/api/v1/projects/:id/spec", async ({ request }) => {
+      saved = { specSource: new URL(request.url).searchParams.get("specSource"), body: await request.json() };
+      return HttpResponse.json(SAVE_DONE);
+    }),
+  );
+  const router = renderRoute("/projects/p1/editor?source=ledger");
+  await mountedView();
+  typeAtEnd("\n# edit");
+
+  await user.click(await screen.findByRole("button", { name: "Save" }));
+
+  await waitFor(() => expect(saved).toEqual({ specSource: "src-ledger", body: { content: `${SPEC}\n# edit`, generate: false, sha: "sha1" } }));
+  expect(router.state.location.pathname).toBe("/projects/p1/editor");
+});
+
+test("Run on a URL source posts specSourceId", async () => {
+  const user = userEvent.setup();
+  const runBodies: unknown[] = [];
+  server.use(...multiSpecHandlers(), startedRuns(runBodies));
+  const router = renderRoute("/projects/p1/editor?source=billing");
+
+  await user.click(await screen.findByRole("button", { name: "Run" }));
+
+  await waitFor(() => expect(runBodies).toEqual([{ dryRun: false, specSourceId: "src-billing" }]));
+  expect(router.state.location.pathname).toBe("/projects/p1/editor");
+  expect(router.state.location.search).toEqual({ source: "billing" });
+});
+
+test("Dry run on a second source posts specSourceId", async () => {
+  const user = userEvent.setup();
+  const runBodies: unknown[] = [];
+  server.use(...multiSpecHandlers(), startedRuns(runBodies));
+  renderRoute("/projects/p1/editor?source=ledger");
+  await mountedView();
+
+  await user.click(screen.getByRole("button", { name: "Dry run" }));
+
+  await waitFor(() => expect(runBodies).toEqual([{ dryRun: true, specSourceId: "src-ledger" }]));
+});
+
+/** Accepts a run start and records its body. */
+function startedRuns(bodies: unknown[]) {
+  return http.post("/api/v1/projects/:id/runs", async ({ request }) => {
+    bodies.push(await request.json());
+    return HttpResponse.json(runDetail(run("r9", "QUEUED", "MANUAL", 0, null)), { status: 201 });
+  });
+}
 
 /** Renders the editor route and waits for the lazily loaded editor to mount. */
 async function openEditor(path = "/projects/p1/editor") {

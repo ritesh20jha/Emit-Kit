@@ -11,31 +11,39 @@ import { TextDiff } from "./TextDiff";
 
 export interface SpecDiffPageProps {
   projectId: string;
+  /** The spec source being compared. Undefined is the default source. */
+  specSourceId?: string;
   search: DiffSearch;
   /** Writes the next search. Choosing a version adds a history entry. */
   onSearchChange: (next: DiffSearch) => void;
 }
 
 /** The changes between two saved versions of the spec. The versions come from the URL and default to the last two. */
-export function SpecDiffPage({ projectId, search, onSearchChange }: SpecDiffPageProps) {
-  const snapshots = useQuery(snapshotsQuery(projectId));
+export function SpecDiffPage({ projectId, specSourceId, search, onSearchChange }: SpecDiffPageProps) {
+  const snapshots = useQuery(snapshotsQuery(projectId, specSourceId));
   return (
     <QueryBody query={snapshots} label="the saved versions" noAccess="view this project">
       {(list) =>
         list.length < 2 ? (
           <EmptyState icon={GitCompare} title="Nothing to compare yet" description="A comparison needs two saved versions of the spec. Each save adds one." />
         ) : (
-          <Comparison projectId={projectId} snapshots={list} search={search} onSearchChange={onSearchChange} />
+          <Comparison projectId={projectId} specSourceId={specSourceId} snapshots={list} search={search} onSearchChange={onSearchChange} />
         )
       }
     </QueryBody>
   );
 }
 
-function Comparison({ projectId, snapshots, search, onSearchChange }: Omit<SpecDiffPageProps, "search"> & { snapshots: SnapshotSummary[]; search: DiffSearch }) {
+function Comparison({
+  projectId,
+  specSourceId,
+  snapshots,
+  search,
+  onSearchChange,
+}: Omit<SpecDiffPageProps, "search"> & { snapshots: SnapshotSummary[]; search: DiffSearch }) {
   const to = search.to ?? snapshots[0]?.id ?? "";
   const from = search.from ?? snapshots[1]?.id ?? "";
-  const diff = useQuery(specDiffQuery(projectId, from, to));
+  const diff = useQuery(specDiffQuery(projectId, from, to, specSourceId));
   return (
     <div className="flex flex-col gap-4">
       <SnapshotPicker snapshots={snapshots} from={from} to={to} onChange={onSearchChange} />
