@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { CodeBlock, type ResponsiveColumn, ResponsiveTable } from "@/ui";
 import type { AuditEventView } from "./api";
 
@@ -15,9 +16,15 @@ export function AuditTable({ events }: { events: AuditEventView[] }) {
             <CreatedAt event={event} />
             <ActionName event={event} />
           </div>
-          <Actor event={event} />
-          <Target event={event} />
-          <Metadata event={event} />
+          <CardRow label="Actor">
+            <Actor event={event} />
+          </CardRow>
+          <CardRow label="Target">
+            <Target event={event} />
+          </CardRow>
+          <CardRow label="Metadata">
+            <Metadata event={event} />
+          </CardRow>
         </div>
       )}
     />
@@ -31,6 +38,16 @@ const COLUMNS: ResponsiveColumn<AuditEventView>[] = [
   { key: "target", header: "Target", cell: (event) => <Target event={event} /> },
   { key: "metadata", header: "Metadata", cell: (event) => <Metadata event={event} /> },
 ];
+
+/** One labelled line of a card, the label on the left as MembersTable's cards do. */
+function CardRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-2">
+      <span className="text-fg-muted">{label}</span>
+      {children}
+    </div>
+  );
+}
 
 /** Local time for reading; the UTC instant the row was stored with is in the title. */
 function CreatedAt({ event }: { event: AuditEventView }) {
@@ -62,14 +79,15 @@ function Target({ event }: { event: AuditEventView }) {
   return <span className="font-mono text-sm text-fg">{target}</span>;
 }
 
-/** Empty metadata is a dash. Otherwise the JSON sits behind a disclosure that starts closed. */
+/** Empty metadata is a dash. Otherwise the JSON sits behind a disclosure that starts closed. The name says which event it is. */
 function Metadata({ event }: { event: AuditEventView }) {
   if (Object.keys(event.metadata).length === 0) return <span className="text-fg-muted">—</span>;
+  const name = `Metadata for ${event.action} at ${event.createdAt}`;
   return (
-    <details className="text-sm">
+    <details aria-label={name} className="text-sm">
       <summary className="cursor-pointer text-fg-muted hover:text-fg">Metadata</summary>
       <div className="mt-2">
-        <CodeBlock code={JSON.stringify(event.metadata, null, 2)} language="json" />
+        <CodeBlock code={JSON.stringify(event.metadata, null, 2)} language="json" label={name} />
       </div>
     </details>
   );

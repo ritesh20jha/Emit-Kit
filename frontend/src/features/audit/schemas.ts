@@ -36,7 +36,15 @@ function asDay(value: unknown): string | undefined {
 
 /** Reads the search params. A value that is not usable is dropped, so a stale or hand-typed link still opens the page. */
 export function parseAuditSearch(search: Record<string, unknown>): AuditSearch {
-  const result: AuditSearch = {};
+  // Every key is set, so a dropped value is cleared: the router merges this result over the raw search, which would keep it.
+  const result: AuditSearch = {
+    actor: undefined,
+    action: undefined,
+    targetType: undefined,
+    targetId: undefined,
+    from: undefined,
+    to: undefined,
+  };
   for (const key of TEXT_KEYS) {
     const text = asText(search[key]);
     if (text !== undefined) result[key] = text;
@@ -46,4 +54,58 @@ export function parseAuditSearch(search: Record<string, unknown>): AuditSearch {
     if (day !== undefined) result[key] = day;
   }
   return result;
+}
+
+/** The action names of v2 §4.3 that carry an org. dlq.* rows have no org, so they never appear here. */
+export const AUDIT_ACTIONS = [
+  "project.create",
+  "project.delete",
+  "config.update",
+  "spec.update",
+  "run.trigger",
+  "run.cancel",
+  "run.rerun",
+  "run.approve",
+  "run.reject",
+  "member.role_change",
+  "member.invite",
+  "member.remove",
+  "token.create",
+  "token.revoke",
+  "publish.credentials_update",
+  "notification.channel_update",
+] as const;
+
+/** The API's audit filters. from and to are instants: the first moment of the first day, and the first moment after the last day. */
+export interface AuditQueryFilters {
+  actor?: string;
+  action?: string;
+  targetType?: string;
+  targetId?: string;
+  from?: string;
+  to?: string;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The day after a YYYY-MM-DD day. UTC arithmetic, so no time zone or daylight saving moves it. */
+function dayAfter(day: string): string {
+  return new Date(Date.parse(`${day}T00:00:00Z`) + DAY_MS).toISOString().slice(0, 10);
+}
+
+/** The filters the API takes. Each day is whole: `from` starts its first moment, and `to` is the first moment after its day, so that day is in range. */
+export function toAuditQuery(search: AuditSearch): AuditQueryFilters {
+  const query: AuditQueryFilters = {};
+  for (const key of TEXT_KEYS) {
+    const value = search[key];
+    if (value !== undefined) query[key] = value;
+  }
+  if (search.from !== undefined) query.from = `${search.from}T00:00:00Z`;
+  if (search.to !== undefined) query.to = `${dayAfter(search.to)}T00:00:00Z`;
+  return query;
+}
+
+/** An empty range or one that runs forward. Equal days are a range of one day. */
+export function isRangeValid(search: AuditSearch): boolean {
+  return search.from === undefined || search.to === undefined || search.from <= search.to;
 }

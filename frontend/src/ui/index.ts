@@ -19,6 +19,7 @@ export {
 export { EmptyState, type EmptyStateProps } from "./EmptyState";
 export { ErrorState, type ErrorStateProps } from "./ErrorState";
 export { FieldError, type FieldErrorProps } from "./FieldError";
+export { FilterBar, type FilterBarProps, type FilterField, type FilterOption } from "./FilterBar";
 export { FormField, type FormFieldProps } from "./FormField";
 export { IconButton, type IconButtonProps } from "./IconButton";
 export { Input, type InputProps } from "./Input";

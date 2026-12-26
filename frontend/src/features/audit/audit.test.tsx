@@ -1,7 +1,7 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FeatureFlag } from "@/lib/features";
 import type { components } from "@/lib/api/generated/schema";
 import { auditEvents, auditHandlers, auditPage } from "@/test/msw/handlers/audit";
@@ -21,6 +21,11 @@ const ORG_SCOPED_FAILURE = { type: "about:blank", title: "Server error", status:
 
 /** Every audit request the page sends, so a test can check what went over the wire. */
 let auditCalls: URLSearchParams[] = [];
+
+// jsdom lacks the pointer-capture and scroll APIs that Radix Select calls when it opens.
+Element.prototype.hasPointerCapture = () => false;
+Element.prototype.releasePointerCapture = () => {};
+Element.prototype.scrollIntoView = () => {};
 
 /** jsdom has no matchMedia. Responsive tables read min-width, so the stub answers both kinds. */
 function stubViewport(width: number) {
@@ -129,6 +134,15 @@ describe("audit log page", () => {
     renderRoute("/orgs/org1/audit");
 
     expect(await screen.findByText(NO_ACCESS)).toBeInTheDocument();
+    expect(auditCalls).toHaveLength(0);
+  });
+
+  it("a viewer with the flag off sees 'not available', not 'no access': the flag is checked first", async () => {
+    signedIn("VIEWER", []);
+    renderRoute("/orgs/org1/audit");
+
+    expect(await screen.findByText(NOT_AVAILABLE)).toBeInTheDocument();
+    expect(screen.queryByText(NO_ACCESS)).not.toBeInTheDocument();
     expect(auditCalls).toHaveLength(0);
   });
 
@@ -244,5 +258,320 @@ describe("parseAuditSearch", () => {
   it("drops dates that are not real calendar days, or not YYYY-MM-DD", () => {
     expect(parseAuditSearch({ from: "2026-02-30", to: "2026-13-01" })).toEqual({});
     expect(parseAuditSearch({ from: "2026-2-1", to: "not-a-date" })).toEqual({});
+  });
+});
+
+/** Two pages: the first holds one event and a cursor, the second the other event and no cursor. */
+function pagedAudit(onCursor?: (cursor: string | null) => Response | undefined) {
+  server.use(
+    http.get(AUDIT_PATH, ({ request }) => {
+      const cursor = new URL(request.url).searchParams.get("cursor");
+      const custom = onCursor?.(cursor);
+      if (custom) return custom;
+      return HttpResponse.json(
+        cursor === "c2" ? { items: [auditEvents[1]], nextCursor: null } : { items: [auditEvents[0]], nextCursor: "c2" },
+      );
+    }),
+  );
+}
+
+const LAST_AUDIT_CALL = (): URLSearchParams => {
+  const last = auditCalls.at(-1);
+  if (last === undefined) throw new Error("no audit request was sent");
+  return last;
+};
+
+describe("audit filters in the URL", () => {
+  it("filters are read from the URL on load", async () => {
+    signedIn();
+    renderRoute("/orgs/org1/audit?actor=u1&action=run.trigger&targetType=run&targetId=r9&from=2026-11-01&to=2026-11-30");
+
+    await screen.findByRole("table", { name: "Audit events" });
+    expect(screen.getByLabelText("Actor")).toHaveValue("u1");
+    expect(screen.getByRole("combobox", { name: "Action" })).toHaveTextContent("run.trigger");
+    expect(screen.getByLabelText("Target type")).toHaveValue("run");
+    expect(screen.getByLabelText("Target id")).toHaveValue("r9");
+    expect(screen.getByLabelText("From")).toHaveValue("2026-11-01");
+    expect(screen.getByLabelText("To")).toHaveValue("2026-11-30");
+    expect(LAST_AUDIT_CALL().get("actor")).toBe("u1");
+    expect(LAST_AUDIT_CALL().get("action")).toBe("run.trigger");
+    expect(LAST_AUDIT_CALL().get("targetId")).toBe("r9");
+  });
+
+  it("the numeric target id in the URL is read back as text in the box and the request", async () => {
+    signedIn();
+    renderRoute("/orgs/org1/audit?targetId=123");
+
+    await screen.findByRole("table", { name: "Audit events" });
+    expect(screen.getByLabelText("Target id")).toHaveValue("123");
+    expect(LAST_AUDIT_CALL().get("targetId")).toBe("123");
+  });
+
+  it("changing a filter writes it to the URL and refetches from the first page", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    pagedAudit();
+    const router = renderRoute("/orgs/org1/audit");
+
+    await user.click(await screen.findByRole("button", { name: "Load more" }));
+    await waitFor(() => expect(LAST_AUDIT_CALL().get("cursor")).toBe("c2"));
+    await user.type(screen.getByLabelText("Target type"), "run");
+
+    await waitFor(() => expect(router.state.location.search).toEqual({ targetType: "run" }));
+    expect(LAST_AUDIT_CALL().get("cursor")).toBeNull();
+    expect(LAST_AUDIT_CALL().get("targetType")).toBe("run");
+  });
+
+  it("choosing an action writes the URL at once as a new history entry, and typing replaces the entry", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const router = renderRoute("/orgs/org1/audit");
+    const push = vi.spyOn(router.history, "push");
+    const replace = vi.spyOn(router.history, "replace");
+
+    await user.click(await screen.findByRole("combobox", { name: "Action" }));
+    await user.click(await screen.findByRole("option", { name: "run.trigger" }));
+
+    await waitFor(() => expect(router.state.location.search).toEqual({ action: "run.trigger" }));
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(replace).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText("Actor"), "u1");
+    await waitFor(() => expect(router.state.location.search).toEqual({ action: "run.trigger", actor: "u1" }));
+    expect(replace).toHaveBeenCalled();
+  });
+
+  it("the Action select shows 'All actions' when no action is set, and choosing it removes the filter", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const router = renderRoute("/orgs/org1/audit?action=run.trigger");
+
+    await screen.findByRole("table", { name: "Audit events" });
+    await user.click(screen.getByRole("combobox", { name: "Action" }));
+    await user.click(await screen.findByRole("option", { name: "All actions" }));
+
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+    expect(screen.getByRole("combobox", { name: "Action" })).toHaveTextContent("All actions");
+  });
+
+  it("clear all removes every filter from the URL and from the request", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const router = renderRoute("/orgs/org1/audit?actor=u1&action=run.trigger&from=2026-11-01");
+
+    await screen.findByRole("table", { name: "Audit events" });
+    await user.click(screen.getByRole("button", { name: "Clear all" }));
+
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+    expect(screen.getByLabelText("Actor")).toHaveValue("");
+    expect(LAST_AUDIT_CALL().get("actor")).toBeNull();
+    expect(LAST_AUDIT_CALL().get("action")).toBeNull();
+  });
+
+  it("the text in the box keeps a trailing space while the URL holds the trimmed value", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const router = renderRoute("/orgs/org1/audit");
+
+    await user.type(await screen.findByLabelText("Actor"), "u1 ");
+
+    await waitFor(() => expect(router.state.location.search).toEqual({ actor: "u1" }));
+    expect(screen.getByLabelText("Actor")).toHaveValue("u1 ");
+  });
+
+  it("the filter bar keeps focus while the results reload", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    renderRoute("/orgs/org1/audit");
+
+    const targetType = await screen.findByLabelText("Target type");
+    await user.click(targetType);
+    await user.type(targetType, "r");
+
+    await waitFor(() => expect(LAST_AUDIT_CALL().get("targetType")).toBe("r"));
+    await screen.findByRole("table", { name: "Audit events" });
+    expect(targetType).toHaveFocus();
+  });
+
+  it.each([
+    ["2026-11-01", "2026-11-30", "2026-11-01T00:00:00Z", "2026-12-01T00:00:00Z"],
+    ["2026-12-01", "2026-12-01", "2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"],
+    ["2026-01-01", "2026-12-31", "2026-01-01T00:00:00Z", "2027-01-01T00:00:00Z"],
+    ["2026-01-01", "2028-02-29", "2026-01-01T00:00:00Z", "2028-03-01T00:00:00Z"],
+  ])("from %s to %s is sent as the instants from %s and before %s", async (from, to, sentFrom, sentTo) => {
+    signedIn();
+    renderRoute(`/orgs/org1/audit?from=${from}&to=${to}`);
+
+    await screen.findByRole("table", { name: "Audit events" });
+    expect(LAST_AUDIT_CALL().get("from")).toBe(sentFrom);
+    expect(LAST_AUDIT_CALL().get("to")).toBe(sentTo);
+  });
+
+  it("from after to shows 'From must be on or before To', sends no request, and shows no table or empty state", async () => {
+    signedIn();
+    renderRoute("/orgs/org1/audit?from=2026-12-02&to=2026-12-01");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("From must be on or before To");
+    expect(screen.queryByRole("table", { name: "Audit events" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Loading audit events…")).not.toBeInTheDocument();
+    expect(screen.queryByText("No audit events match these filters")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("From")).toHaveValue("2026-12-02");
+    expect(auditCalls).toHaveLength(0);
+  });
+
+  it("an invalid date in the URL is ignored", async () => {
+    signedIn();
+    renderRoute("/orgs/org1/audit?from=2026-02-30");
+
+    await screen.findByRole("table", { name: "Audit events" });
+    expect(LAST_AUDIT_CALL().get("from")).toBeNull();
+    expect(screen.getByLabelText("From")).toHaveValue("");
+  });
+});
+
+describe("audit load more", () => {
+  it("load more appends the next page using nextCursor", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    pagedAudit();
+    renderRoute("/orgs/org1/audit");
+
+    const table = await screen.findByRole("table", { name: "Audit events" });
+    expect(within(table).queryByText("run.trigger")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+
+    expect(await within(table).findByText("run.trigger")).toBeInTheDocument();
+    expect(within(table).getByText("project.create")).toBeInTheDocument();
+    expect(LAST_AUDIT_CALL().get("cursor")).toBe("c2");
+    expect(LAST_AUDIT_CALL().get("limit")).toBe("50");
+  });
+
+  it("load more is hidden when nextCursor is null", async () => {
+    signedIn();
+    renderRoute("/orgs/org1/audit");
+
+    await screen.findByRole("table", { name: "Audit events" });
+    expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+  });
+
+  it("while the next page loads, load more is busy and a second click sends nothing", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    server.use(
+      http.get(AUDIT_PATH, ({ request }) => {
+        if (new URL(request.url).searchParams.get("cursor") === "c2") return new Promise<never>(() => {});
+        return HttpResponse.json({ items: [auditEvents[0]], nextCursor: "c2" });
+      }),
+    );
+    renderRoute("/orgs/org1/audit");
+
+    const loadMore = await screen.findByRole("button", { name: "Load more" });
+    await user.click(loadMore);
+
+    await waitFor(() => expect(loadMore).toHaveAttribute("aria-busy", "true"));
+    expect(loadMore).toHaveAttribute("aria-disabled", "true");
+    await user.click(loadMore);
+    expect(auditCalls.filter((params) => params.get("cursor") === "c2")).toHaveLength(1);
+  });
+
+  it("a failed next page keeps the rows, says so, and Load more retries it", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    let failing = true;
+    pagedAudit((cursor) =>
+      cursor === "c2" && failing
+        ? HttpResponse.json({ type: "about:blank", title: "Storage", status: 500, code: "STORAGE_ERROR" }, { status: 500 })
+        : undefined,
+    );
+    renderRoute("/orgs/org1/audit");
+
+    await screen.findByText("project.create");
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("STORAGE_ERROR");
+    expect(screen.getByText("project.create")).toBeInTheDocument();
+    failing = false;
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+
+    expect(await screen.findByText("run.trigger")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("a 403 on the next page shows NoAccessState even with rows cached", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    pagedAudit((cursor) =>
+      cursor === "c2"
+        ? HttpResponse.json({ type: "about:blank", title: "Forbidden", status: 403, code: "FORBIDDEN" }, { status: 403 })
+        : undefined,
+    );
+    renderRoute("/orgs/org1/audit");
+
+    await screen.findByText("project.create");
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+
+    expect(await screen.findByText(NO_ACCESS)).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Audit events" })).not.toBeInTheDocument();
+  });
+
+  it("a 403 on a background refetch shows NoAccessState even with rows cached", async () => {
+    signedIn();
+    renderRoute("/orgs/org1/audit");
+    await screen.findByRole("table", { name: "Audit events" });
+
+    server.use(
+      http.get(AUDIT_PATH, () =>
+        HttpResponse.json({ type: "about:blank", title: "Forbidden", status: 403, code: "FORBIDDEN" }, { status: 403 }),
+      ),
+    );
+    window.dispatchEvent(new Event("visibilitychange"));
+
+    expect(await screen.findByText(NO_ACCESS)).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Audit events" })).not.toBeInTheDocument();
+  });
+
+  it("another background refetch failure keeps the rows", async () => {
+    signedIn();
+    renderRoute("/orgs/org1/audit");
+    await screen.findByRole("table", { name: "Audit events" });
+
+    let failures = 0;
+    server.use(
+      http.get(AUDIT_PATH, () => {
+        failures += 1;
+        return HttpResponse.json({ type: "about:blank", title: "Storage", status: 500, code: "STORAGE_ERROR" }, { status: 500 });
+      }),
+    );
+    window.dispatchEvent(new Event("visibilitychange"));
+
+    await waitFor(() => expect(failures).toBe(1));
+    await waitFor(() => expect(auditCalls.length).toBeGreaterThan(1));
+    expect(screen.getByRole("table", { name: "Audit events" })).toBeInTheDocument();
+  });
+});
+
+describe("audit table layout", () => {
+  it("below 768 px each card labels its actor, target and metadata", async () => {
+    stubViewport(400);
+    signedIn();
+    renderRoute("/orgs/org1/audit");
+
+    const list = await screen.findByRole("list", { name: "Audit events" });
+    const card = within(list).getAllByRole("listitem")[0];
+    if (card === undefined) throw new Error("no card rendered");
+    expect(within(card).getByText("Actor", { selector: "span" })).toBeInTheDocument();
+    expect(within(card).getByText("Target", { selector: "span" })).toBeInTheDocument();
+    expect(within(card).getByText("Metadata", { selector: "span" })).toBeInTheDocument();
+    expect(within(card).getByText("project p1")).toBeInTheDocument();
+  });
+
+  it("each metadata disclosure and its JSON have a name that says which event they belong to", async () => {
+    signedIn();
+    renderRoute("/orgs/org1/audit");
+
+    const name = "Metadata for project.create at 2026-12-20T09:15:00Z";
+    const disclosure = await screen.findByRole("group", { name });
+    expect(within(disclosure).getByText("Metadata")).toBeInTheDocument();
+    expect(within(disclosure).getByRole("region", { name })).toHaveTextContent('"repoFullName": "acme/billing-api"');
   });
 });

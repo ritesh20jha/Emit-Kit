@@ -3,10 +3,10 @@ import { toAppError } from "@/lib/api/appError";
 import { api } from "@/lib/api/client";
 import type { components } from "@/lib/api/generated/schema";
 import { qk } from "@/lib/api/queryKeys";
-import type { AuditSearch } from "./schemas";
+import { type AuditSearch, isRangeValid, toAuditQuery } from "./schemas";
 
 export type AuditEventView = components["schemas"]["AuditEventView"];
-type PageAuditEventView = components["schemas"]["PageAuditEventView"];
+export type PageAuditEventView = components["schemas"]["PageAuditEventView"];
 
 const PAGE_SIZE = 50;
 
@@ -14,10 +14,12 @@ const PAGE_SIZE = 50;
 export function auditQuery(orgId: string, filters: AuditSearch) {
   return infiniteQueryOptions({
     queryKey: qk.orgs.audit(orgId, { ...filters }),
+    // An inverted range is never sent: the page shows a message instead.
+    enabled: isRangeValid(filters),
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam }): Promise<PageAuditEventView> => {
       const { data, error, response } = await api.GET("/orgs/{orgId}/audit", {
-        params: { path: { orgId }, query: { ...filters, cursor: pageParam, limit: PAGE_SIZE } },
+        params: { path: { orgId }, query: { ...toAuditQuery(filters), cursor: pageParam, limit: PAGE_SIZE } },
       });
       if (!response.ok) throw toAppError(response, error);
       return asPage(data);
