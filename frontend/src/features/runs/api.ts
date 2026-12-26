@@ -22,12 +22,12 @@ const hasMovingRun = (page: PageRunSummary | undefined): boolean =>
   page?.items.some((run) => MOVING.has(run.status)) ?? false;
 
 /**
- * One page of the project's runs for these filters, polled while a run is queued or running. The router's search also
- * carries any unknown URL keys, so only the three run filters are taken, for both the request and the cache key.
+ * One page of one spec source's runs for these filters, polled while a run is queued or running. The router's search
+ * also carries any unknown URL keys, so only the three run filters are taken, for both the request and the cache key.
  * The previous page stays on screen while a new filter or page loads.
  */
-export function runsQuery(projectId: string, { status, trigger, cursor }: RunSearch) {
-  const filters = { status, trigger, cursor };
+export function runsQuery(projectId: string, { status, trigger, cursor }: RunSearch, specSourceId?: string) {
+  const filters = { status, trigger, cursor, specSource: specSourceId };
   return queryOptions({
     queryKey: qk.runs.list(projectId, filters),
     queryFn: async (): Promise<PageRunSummary> => {
@@ -42,14 +42,17 @@ export function runsQuery(projectId: string, { status, trigger, cursor }: RunSea
   });
 }
 
-/** Starts a run of the project's current spec. A dry run generates without publishing. Where the user goes next is the caller's choice. */
-export function useStartRun(projectId: string) {
+/**
+ * Starts a run of one spec source (the default when no id is given). A dry run generates without publishing. Where the
+ * user goes next is the caller's choice.
+ */
+export function useStartRun(projectId: string, specSourceId?: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (dryRun: boolean): Promise<RunDetail> => {
       const { data, error, response } = await api.POST("/projects/{id}/runs", {
         params: { path: { id: projectId } },
-        body: { dryRun },
+        body: { dryRun, specSourceId },
       });
       if (!response.ok) throw toAppError(response, error);
       return data as RunDetail;

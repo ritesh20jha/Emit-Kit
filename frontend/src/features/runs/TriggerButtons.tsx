@@ -5,10 +5,10 @@ import { usePermission } from "@/lib/auth/permissions";
 import { Button } from "@/ui";
 import { useStartRun } from "./api";
 
-/** Trigger run and Dry run. Both show only when the user may start a run, and both open the new run. */
-export function TriggerButtons({ project }: { project: ProjectDetail }) {
+/** Trigger run and Dry run for the selected source. Both show only when the user may start a run, and both open the new run. */
+export function TriggerButtons({ project, specSourceId }: { project: ProjectDetail; specSourceId?: string }) {
   const canTrigger = usePermission("RUN_TRIGGER", project.orgId);
-  const start = useStartRun(project.id);
+  const start = useStartRun(project.id, specSourceId);
   const navigate = useNavigate();
   if (!canTrigger) return null;
   const open = (dryRun: boolean) => start.mutate(dryRun, { onSuccess: (run) => void navigate({ to: runPath(run.id) }) });

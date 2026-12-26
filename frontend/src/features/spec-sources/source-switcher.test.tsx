@@ -314,3 +314,28 @@ test("selectedSourceSlug defaults, and withSource leaves ?source out for the def
     search: { source: "billing" },
   });
 });
+
+test.each(["/projects/p1/runs?source=ledger", "/projects/p1/versions?source=ledger"])(
+  "%s sends no list request while the sources list is loading, then the selected source",
+  async (path) => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get(LIST, async () => {
+        await gate;
+        return HttpResponse.json(ALL);
+      }),
+      ...multiSpecHandlers(),
+    );
+    renderRoute(path);
+    const listRequests = () => requested.filter((url) => /\/api\/v1\/projects\/p1\/(runs|versions)(\?|$)/.test(url));
+
+    await waitFor(() => expect(requested.some((url) => url.includes("/spec-sources"))).toBe(true));
+    expect(listRequests()).toEqual([]);
+
+    release();
+    await waitFor(() => expect(listRequests().map((url) => new URL(url).searchParams.get("specSource"))).toEqual(["src-ledger"]));
+  },
+);

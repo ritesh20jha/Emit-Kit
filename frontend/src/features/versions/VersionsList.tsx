@@ -8,9 +8,9 @@ import { formatDate } from "@/lib/utils/dates";
 import { Badge, EmptyState } from "@/ui";
 import { changeTypeLabel, type VersionResponse, versionsQuery } from "./api";
 
-/** Version history, newest first. Each row expands to its changelog. */
-export function VersionsList({ projectId }: { projectId: string }) {
-  const query = useQuery(versionsQuery(projectId));
+/** Version history of one spec source, newest first. Each row expands to its changelog. */
+export function VersionsList({ projectId, specSourceId }: { projectId: string; specSourceId?: string }) {
+  const query = useQuery(versionsQuery(projectId, specSourceId));
   return (
     <div className="flex flex-col gap-3">
       <h2 className="text-sm font-medium text-fg">Version history</h2>
