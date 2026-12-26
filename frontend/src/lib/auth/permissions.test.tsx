@@ -11,6 +11,7 @@ const ROLES: Role[] = ["ADMIN", "EDITOR", "VIEWER"];
 const ALL_PERMISSIONS: Permission[] = [
   "ORG_VIEW", "PROJECT_VIEW", "RUN_VIEW", "SPEC_VIEW", "PROJECT_CREATE", "PROJECT_DELETE", "CONFIG_EDIT",
   "SPEC_EDIT", "RUN_TRIGGER", "RUN_CANCEL", "RUN_RERUN", "RUN_APPROVE", "MEMBER_ROLE_EDIT", "ANALYTICS_VIEW",
+  "AUDIT_VIEW",
 ];
 
 // Written from the v1 spec §3 table, independently of the implementation's map.

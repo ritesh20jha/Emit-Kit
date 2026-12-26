@@ -16,6 +16,8 @@ export const qk = {
     all: ["orgs"],
     one: (id: string) => ["orgs", id],
     members: (id: string) => ["orgs", id, "members"],
+    /** One page of audit rows for these filters. The filters are the key, so each view caches on its own. */
+    audit: (orgId: string, filters: Record<string, unknown>) => ["orgs", orgId, "audit", filters],
   },
   vcsRepos: (orgId: string, q: string) => ["orgs", orgId, "vcs-repos", q],
   specCheck: (orgId: string, repo: string, path: string, branch: string) => [

@@ -18,13 +18,15 @@ export type Permission =
   | "RUN_RERUN"
   | "RUN_APPROVE"
   | "MEMBER_ROLE_EDIT"
-  | "ANALYTICS_VIEW";
+  | "ANALYTICS_VIEW"
+  | "AUDIT_VIEW";
 
 /** Copied from the backend's role table (v1 spec §3). The permissions test checks every role against it. */
 const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   ADMIN: [
     "ORG_VIEW", "PROJECT_VIEW", "RUN_VIEW", "SPEC_VIEW", "PROJECT_CREATE", "PROJECT_DELETE", "CONFIG_EDIT",
     "SPEC_EDIT", "RUN_TRIGGER", "RUN_CANCEL", "RUN_RERUN", "RUN_APPROVE", "MEMBER_ROLE_EDIT", "ANALYTICS_VIEW",
+    "AUDIT_VIEW",
   ],
   EDITOR: [
     "ORG_VIEW", "PROJECT_VIEW", "RUN_VIEW", "SPEC_VIEW", "PROJECT_CREATE", "SPEC_EDIT",
