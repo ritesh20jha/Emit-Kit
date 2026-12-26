@@ -27,6 +27,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.AmqpIOException;
+import org.springframework.amqp.rabbit.connection.ChannelProxy;
 import org.springframework.amqp.rabbit.connection.Connection;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.connection.RabbitUtils;
@@ -75,13 +76,13 @@ public class DlqService {
 
   /** An action on one message: its audit name and the outcome it reports. */
   private enum Action {
-    REQUEUE("dlq.requeue", DlqActionResponse.Outcome.REQUEUED),
-    DISCARD("dlq.discard", DlqActionResponse.Outcome.DISCARDED);
+    REQUEUE("dlq.requeue", DlqActionOutcome.REQUEUED),
+    DISCARD("dlq.discard", DlqActionOutcome.DISCARDED);
 
     private final String auditAction;
-    private final DlqActionResponse.Outcome outcome;
+    private final DlqActionOutcome outcome;
 
-    Action(String auditAction, DlqActionResponse.Outcome outcome) {
+    Action(String auditAction, DlqActionOutcome outcome) {
       this.auditAction = auditAction;
       this.outcome = outcome;
     }
@@ -159,17 +160,26 @@ public class DlqService {
   <T> T withPrivateChannel(ChannelWork<T> work) {
     acquireLock();
     try (Connection connection = connections.createConnection()) {
-      Channel channel = connection.createChannel(false);
+      Channel proxy = connection.createChannel(false);
       try {
-        return work.apply(channel);
+        return work.apply(targetOf(proxy));
       } catch (IOException e) {
         throw new AmqpIOException(e);
       } finally {
-        closeChannel(channel);
+        closeChannel(proxy);
       }
     } finally {
       lock.unlock();
     }
+  }
+
+  /**
+   * The channel under the caching proxy. The work runs on it, not on the proxy: the proxy swaps a
+   * closed channel for a new one on any call but ack and nack, so publishes and confirms would
+   * silently go out on a different channel. A closed target throws instead.
+   */
+  private static Channel targetOf(Channel channel) {
+    return channel instanceof ChannelProxy proxy ? proxy.getTargetChannel() : channel;
   }
 
   /** Work on a private channel that may fail with a broker I/O error. */

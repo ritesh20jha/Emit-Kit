@@ -1162,11 +1162,13 @@ export interface components {
         };
         /** @enum {string} */
         Decision: "APPROVED" | "REJECTED";
+        /** @enum {string} */
+        DlqActionOutcome: "REQUEUED" | "DISCARDED";
         DlqActionRequest: {
             messageId: string;
         };
         DlqActionResponse: {
-            action: components["schemas"]["Outcome"];
+            action: components["schemas"]["DlqActionOutcome"];
             messageId: string;
             queue: string;
         };
@@ -1348,8 +1350,6 @@ export interface components {
             role: components["schemas"]["Role"];
             slug: string;
         };
-        /** @enum {string} */
-        Outcome: "REQUEUED" | "DISCARDED";
         /** @enum {string} */
         OutputKind: "SDK" | "CLI" | "MCP" | "DOCS" | "POSTMAN" | "MOCK" | "REACT_QUERY" | "DOCS_SITE";
         /** @enum {string} */

@@ -14,13 +14,4 @@ import io.swagger.v3.oas.annotations.media.Schema;
 public record DlqActionResponse(
     @Schema(requiredMode = REQUIRED) String queue,
     @Schema(requiredMode = REQUIRED) String messageId,
-    @Schema(requiredMode = REQUIRED) Outcome action) {
-
-  /** What an action did with the message. */
-  public enum Outcome {
-    /** Published back to the queue its work came from. */
-    REQUEUED,
-    /** Removed from the dead-letter queue for good. */
-    DISCARDED
-  }
-}
+    @Schema(requiredMode = REQUIRED) DlqActionOutcome action) {}

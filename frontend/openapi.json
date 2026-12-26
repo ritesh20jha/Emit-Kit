@@ -873,6 +873,13 @@
         ],
         "type": "string"
       },
+      "DlqActionOutcome": {
+        "enum": [
+          "REQUEUED",
+          "DISCARDED"
+        ],
+        "type": "string"
+      },
       "DlqActionRequest": {
         "properties": {
           "messageId": {
@@ -889,7 +896,7 @@
       "DlqActionResponse": {
         "properties": {
           "action": {
-            "$ref": "#/components/schemas/Outcome"
+            "$ref": "#/components/schemas/DlqActionOutcome"
           },
           "messageId": {
             "type": "string"
@@ -1622,13 +1629,6 @@
           "slug"
         ],
         "type": "object"
-      },
-      "Outcome": {
-        "enum": [
-          "REQUEUED",
-          "DISCARDED"
-        ],
-        "type": "string"
       },
       "OutputKind": {
         "enum": [

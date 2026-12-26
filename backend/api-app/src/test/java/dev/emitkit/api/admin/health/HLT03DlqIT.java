@@ -2,9 +2,11 @@ package dev.emitkit.api.admin.health;
 
 import static dev.emitkit.common.flags.FeatureFlag.OPS_HEALTH;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
@@ -40,11 +42,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -54,6 +58,7 @@ import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.DirectExchange;
 import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.QueueBuilder;
+import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -456,6 +461,74 @@ class HLT03DlqIT {
   }
 
   @Test
+  void channelClosedMidAction_requeue_failsAndLeavesMessageInDlq() throws Exception {
+    String id = newId();
+    publish(Queues.DLQ, id, PAYLOAD_RUN, Map.of());
+    dropConnectionAfterAudit("dlq.requeue", id);
+
+    requeue(Queues.DLQ, id, admin).andExpect(status().is5xxServerError());
+
+    assertThat(rowsForTarget(id)).isEmpty();
+    assertThat(readyCount(Queues.DLQ)).isEqualTo(1);
+    assertThat(readyCount(Queues.JOBS_QUEUE)).isZero();
+  }
+
+  @Test
+  void channelClosedMidAction_discard_failsAndLeavesMessageInDlq() throws Exception {
+    String id = newId();
+    publish(Queues.DLQ, id, PAYLOAD_RUN, Map.of());
+    dropConnectionAfterAudit("dlq.discard", id);
+
+    discard(Queues.DLQ, id, admin).andExpect(status().is5xxServerError());
+
+    assertThat(rowsForTarget(id)).isEmpty();
+    assertThat(readyCount(Queues.DLQ)).isEqualTo(1);
+    assertThat(readyCount(Queues.JOBS_QUEUE)).isZero();
+  }
+
+  @Test
+  void actionWaitsForAnotherRequestHoldingTheLock() throws Exception {
+    String a = newId();
+    String b = newId();
+    publish(Queues.DLQ, a, PAYLOAD_RUN, Map.of());
+    publish(Queues.DLQ, b, PAYLOAD_RUN, Map.of());
+    CountDownLatch entered = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    // The discard of b holds a unacked while it is inside the audit write, so a requeue of a
+    // must wait for it, or it would find the queue empty.
+    new TransactionTemplate(transactions)
+        .executeWithoutResult(status ->
+            doAnswer(
+                    invocation -> {
+                      entered.countDown();
+                      release.await(30, TimeUnit.SECONDS);
+                      return invocation.callRealMethod();
+                    })
+                .when(recorder)
+                .record(any(), eq("dlq.discard"), any(), eq(b), any()));
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      Future<Integer> first =
+          pool.submit(() -> discard(Queues.DLQ, b, admin).andReturn().getResponse().getStatus());
+      assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+      Future<Integer> second =
+          pool.submit(() -> requeue(Queues.DLQ, a, admin).andReturn().getResponse().getStatus());
+
+      assertThatThrownBy(() -> second.get(1, TimeUnit.SECONDS))
+          .isInstanceOf(TimeoutException.class);
+      release.countDown();
+
+      assertThat(first.get(30, TimeUnit.SECONDS)).isEqualTo(200);
+      assertThat(second.get(30, TimeUnit.SECONDS)).isEqualTo(200);
+    } finally {
+      release.countDown();
+      pool.shutdownNow();
+    }
+    assertThat(fetch(Queues.JOBS_QUEUE).getProps().getMessageId()).isEqualTo(a);
+    assertThat(readyCount(Queues.DLQ)).isZero();
+  }
+
+  @Test
   void discard_acksAndRemovesTheMessage() throws Exception {
     String id = newId();
     publish(Queues.DLQ, id, PAYLOAD_RUN, Map.of());
@@ -618,6 +691,23 @@ class HLT03DlqIT {
     discard(Queues.DLQ, id, admin).andExpect(status().isNotFound());
 
     assertThat(readyCount(Queues.DLQ)).isEqualTo(1);
+  }
+
+  /**
+   * Writes the audit row for the action on {@code id}, then drops the connection, which closes the
+   * channel the action is still using.
+   */
+  private void dropConnectionAfterAudit(String action, String id) {
+    new TransactionTemplate(transactions)
+        .executeWithoutResult(status ->
+            doAnswer(
+                    invocation -> {
+                      invocation.callRealMethod();
+                      ((CachingConnectionFactory) connectionFactory).resetConnection();
+                      return null;
+                    })
+                .when(recorder)
+                .record(any(), eq(action), any(), eq(id), any()));
   }
 
   private void declareDeadLetterQueues() {
