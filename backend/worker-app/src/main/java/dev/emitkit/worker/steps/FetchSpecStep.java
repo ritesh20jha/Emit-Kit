@@ -5,6 +5,8 @@ import static dev.emitkit.domain.StepName.FETCH_SPEC;
 import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.domain.GenerationRunRepository;
 import dev.emitkit.domain.Project;
+import dev.emitkit.domain.SpecSource;
+import dev.emitkit.domain.SpecSourceKind;
 import dev.emitkit.domain.StepName;
 import dev.emitkit.vcs.FileContent;
 import dev.emitkit.vcs.VcsClient;
@@ -22,8 +24,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Reads the spec at the head of the project's default branch and records that commit on the run
- * (spec v1 §5.1, step 1). A revoked token fails the run and is not retried.
+ * Reads the run's spec source at the head of the project's default branch and records that commit
+ * on the run (spec v1 §5.1, step 1). A revoked token fails the run and is not retried. A URL source
+ * is not read yet, so a run of one fails before any VCS call.
  */
 @Component
 @ConditionalOnProperty(prefix = "emitkit.worker.pipeline", name = "enabled", havingValue = "true")
@@ -54,10 +57,16 @@ public class FetchSpecStep implements PipelineStep {
 
   @Override
   public StepResult execute(RunContext ctx) {
+    SpecSource source = ctx.source();
+    if (source.getKind() == SpecSourceKind.URL) {
+      // SRC-07 replaces this branch. Checked first, so no repository name or VCS call is needed.
+      return new StepResult.Fail(
+          ErrorCode.NOT_IMPLEMENTED, "URL spec sources are fetched once SRC-07 lands");
+    }
     Project project = ctx.project();
     String repo = project.getRepoFullName();
     String branch = project.getDefaultBranch();
-    String path = project.getSpecPath();
+    String path = source.getSpecPath();
     if (!REPO_NAME.matcher(repo).matches()) {
       return new StepResult.Fail(ErrorCode.SPEC_NOT_FOUND, "invalid repository name: " + repo);
     }

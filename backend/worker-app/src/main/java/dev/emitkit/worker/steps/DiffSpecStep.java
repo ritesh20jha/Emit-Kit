@@ -22,8 +22,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Diffs the run's spec against the spec of the last successful run that was not a dry run (spec v1
- * §5.1, step 4). The diff is kept on the run for CALC_VERSION.
+ * Diffs the run's spec against the spec of the last successful run of the same spec source that was
+ * not a dry run (spec v1 §5.1, step 4). The diff is kept on the run for CALC_VERSION.
  */
 @Component
 @ConditionalOnProperty(prefix = "emitkit.worker.pipeline", name = "enabled", havingValue = "true")
@@ -59,7 +59,7 @@ public class DiffSpecStep implements PipelineStep {
     GenerationRun run = ctx.run();
     ApiModel current = ApiModelJson.fromJson(snapshot(run).getApiModel());
     Optional<ApiModel> baseline =
-        runs.findLastSuccessfulNonDryRun(run.getProjectId())
+        runs.findLastSuccessfulNonDryRunBySpecSourceId(ctx.source().getId())
             .filter(previous -> !previous.getId().equals(run.getId()))
             .map(GenerationRun::getSpecSnapshotId)
             .flatMap(snapshots::findById)

@@ -32,8 +32,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Parses the fetched spec into a snapshot shared by content hash (spec v1 §5.1, step 2). The run
- * then points at the snapshot, and the content is dropped from the FETCH_SPEC output.
+ * Parses the fetched spec into a snapshot shared by content hash within its spec source (spec v1
+ * §5.1, step 2). The run then points at the snapshot, and the content is dropped from the
+ * FETCH_SPEC output.
  */
 @Component
 @ConditionalOnProperty(prefix = "emitkit.worker.pipeline", name = "enabled", havingValue = "true")
@@ -83,7 +84,7 @@ public class ParseSpecStep implements PipelineStep {
     }
     String content = fetched.content();
     String hash = sha256Hex(content);
-    String projectId = run.getProjectId();
+    String sourceId = ctx.source().getId();
     // Parsed on every run, even when the hash is already stored. A stored row may predate a parser
     // or serialisation fix, and storeAndPoint repairs it from this parse.
     ParseResult parsed = PARSER.parse(content);
@@ -94,12 +95,13 @@ public class ParseSpecStep implements PipelineStep {
     SpecSnapshot fresh =
         new SpecSnapshot(
             null,
-            projectId,
+            run.getProjectId(),
             hash,
             content,
             ApiModelJson.toJson(parsed.model()),
             parsed.infoVersion());
-    String snapshotId = save(run.getId(), projectId, hash, fresh, fetched.commitSha());
+    fresh.setSpecSourceId(sourceId);
+    String snapshotId = save(run.getId(), sourceId, hash, fresh, fetched.commitSha());
     if (snapshotId == null) {
       return new StepResult.Park();
     }
@@ -112,21 +114,22 @@ public class ParseSpecStep implements PipelineStep {
    * winner's has committed, so one retry finds the winner's row. A second failure propagates.
    */
   private @Nullable String save(
-      String runId, String projectId, String hash, SpecSnapshot fresh, String commitSha) {
+      String runId, String sourceId, String hash, SpecSnapshot fresh, String commitSha) {
     try {
-      return storeAndPoint(runId, projectId, hash, fresh, commitSha);
+      return storeAndPoint(runId, sourceId, hash, fresh, commitSha);
     } catch (DataIntegrityViolationException e) {
-      return storeAndPoint(runId, projectId, hash, fresh, commitSha);
+      return storeAndPoint(runId, sourceId, hash, fresh, commitSha);
     }
   }
 
   /**
-   * In one transaction: stores {@code fresh} unless the hash is already stored, in which case the
-   * stored row is repaired to match it. Points the run at the snapshot, and replaces the FETCH_SPEC
-   * output with its commit alone. Returns null, and writes nothing, if the run has become terminal.
+   * In one transaction: stores {@code fresh} unless the hash is already stored for the spec source,
+   * in which case the stored row is repaired to match it. Points the run at the snapshot, and
+   * replaces the FETCH_SPEC output with its commit alone. Returns null, and writes nothing, if the
+   * run has become terminal.
    */
   private @Nullable String storeAndPoint(
-      String runId, String projectId, String hash, SpecSnapshot fresh, String commitSha) {
+      String runId, String sourceId, String hash, SpecSnapshot fresh, String commitSha) {
     return transactions.execute(tx ->
         runs.findByIdForUpdate(runId)
             .filter(run -> !run.getStatus().isTerminal())
@@ -134,7 +137,7 @@ public class ParseSpecStep implements PipelineStep {
               // saveAndFlush, so a unique-key violation surfaces inside this transaction.
               String id =
                   snapshots
-                      .findByProjectIdAndContentHash(projectId, hash)
+                      .findBySpecSourceIdAndContentHash(sourceId, hash)
                       .map(stored -> repair(stored, fresh))
                       .orElseGet(() -> snapshots.saveAndFlush(fresh))
                       .getId();
