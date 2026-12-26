@@ -341,6 +341,19 @@ class SRC04PerSourcePipelineIT {
     GenerationRun billingRun = queueRun(billing, T2);
     assertThat(calcVersion(billingRun, billing))
         .isEqualTo(new StepResult.Continue(new CalcVersionStep.Output("5.0.0", true)));
+
+    // The mcp tag alone gives 5.0.0 above. A higher billing sdk tag must be read too: 6.0.0 ->
+    // 7.0.0.
+    vcs.createTag(repo, "billing/sdk/v6.0.0", head);
+    GenerationRun billingAgain = queueRun(billing, T3);
+    assertThat(calcVersion(billingAgain, billing))
+        .isEqualTo(new StepResult.Continue(new CalcVersionStep.Output("7.0.0", true)));
+
+    // A higher default tag is not billing's: billing still continues from 6.0.0.
+    vcs.createTag(repo, "sdk/v9.0.0", head);
+    GenerationRun billingLast = queueRun(billing, T3.plusSeconds(60));
+    assertThat(calcVersion(billingLast, billing))
+        .isEqualTo(new StepResult.Continue(new CalcVersionStep.Output("7.0.0", true)));
   }
 
   @Test
