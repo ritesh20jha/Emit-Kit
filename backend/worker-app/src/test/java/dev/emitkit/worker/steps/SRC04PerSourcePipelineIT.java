@@ -1,5 +1,6 @@
 package dev.emitkit.worker.steps;
 
+import static dev.emitkit.domain.StepName.CALC_VERSION;
 import static dev.emitkit.domain.StepName.DIFF_SPEC;
 import static dev.emitkit.domain.StepName.FETCH_SPEC;
 import static dev.emitkit.domain.StepName.PARSE_SPEC;
@@ -10,6 +11,7 @@ import dev.emitkit.ai.AiProperties;
 import dev.emitkit.ai.ChatModelFactory;
 import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.common.secret.SecretCipher;
+import dev.emitkit.domain.ChangeType;
 import dev.emitkit.domain.DomainEventPublisher;
 import dev.emitkit.domain.FeatureFlags;
 import dev.emitkit.domain.GenerationRun;
@@ -26,6 +28,8 @@ import dev.emitkit.domain.ProjectRepository;
 import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
+import dev.emitkit.domain.SdkVersion;
+import dev.emitkit.domain.SdkVersionRepository;
 import dev.emitkit.domain.SpecSnapshot;
 import dev.emitkit.domain.SpecSnapshotRepository;
 import dev.emitkit.domain.SpecSource;
@@ -183,6 +187,7 @@ class SRC04PerSourcePipelineIT {
   @Autowired private SpecSourceRepository specSources;
   @Autowired private GenerationRunRepository runs;
   @Autowired private SpecSnapshotRepository snapshots;
+  @Autowired private SdkVersionRepository sdkVersions;
   @Autowired private PlatformTransactionManager transactions;
 
   @TempDir Path workRoot;
@@ -299,6 +304,69 @@ class SRC04PerSourcePipelineIT {
     // The column is JSON, so PostgreSQL reformats the text. Compare the parsed documents.
     assertThat(JSON.readTree(reload(billingSecond.getId()).getDiffSummary()))
         .isEqualTo(JSON.readTree(JSON.writeValueAsString(expected)));
+  }
+
+  @Test
+  void calcVersion_usesLastReleaseOfSameSourceOnly() throws Exception {
+    commit(SPEC_PATH, PETS);
+    commit(BILLING_PATH, BILLING_V1);
+    recordRelease(defaultSource, "1.4.0");
+
+    // Billing has no release of its own: its first release is 0.1.0, not a bump of default's 1.4.0.
+    GenerationRun billingRun = queueRun(billing, T1);
+    assertThat(calcVersion(billingRun, billing))
+        .isEqualTo(new StepResult.Continue(new CalcVersionStep.Output("0.1.0", true)));
+    assertThat(reload(billingRun.getId()).getSdkVersion()).isEqualTo("0.1.0");
+    assertThat(reload(billingRun.getId()).getChangeType()).isEqualTo(ChangeType.MINOR);
+
+    // Default still continues from its own 1.4.0: PETS adds an operation, a minor bump.
+    GenerationRun defaultRun = queueRun(defaultSource, T2);
+    assertThat(calcVersion(defaultRun, defaultSource))
+        .isEqualTo(new StepResult.Continue(new CalcVersionStep.Output("1.5.0", true)));
+  }
+
+  @Test
+  void calcVersion_highestTagOfSourcePrefixOnly() throws Exception {
+    commit(SPEC_PATH, PETS);
+    String head = commit(BILLING_PATH, BILLING_V1);
+    vcs.createTag(repo, "sdk/v2.0.0", head);
+    vcs.createTag(repo, "billing/sdk/v3.1.0", head);
+    // Higher than billing's sdk tag: billing reads its mcp tags too, and default never does.
+    vcs.createTag(repo, "billing/mcp/v4.0.0", head);
+
+    // No release is recorded for either source, so each continues from its own highest tag.
+    GenerationRun defaultRun = queueRun(defaultSource, T1);
+    assertThat(calcVersion(defaultRun, defaultSource))
+        .isEqualTo(new StepResult.Continue(new CalcVersionStep.Output("3.0.0", true)));
+    GenerationRun billingRun = queueRun(billing, T2);
+    assertThat(calcVersion(billingRun, billing))
+        .isEqualTo(new StepResult.Continue(new CalcVersionStep.Output("5.0.0", true)));
+  }
+
+  @Test
+  void finalize_sameVersionInTwoSources_bothRecorded() throws Exception {
+    assertThat(finalize(releasingRun(defaultSource, "1.0.0"), defaultSource))
+        .isEqualTo(new StepResult.Continue(new FinalizeStep.Output("1.0.0", true)));
+    assertThat(finalize(releasingRun(billing, "1.0.0"), billing))
+        .isEqualTo(new StepResult.Continue(new FinalizeStep.Output("1.0.0", true)));
+
+    assertThat(sdkVersions.findByProjectIdOrderByCreatedAtDesc(project.getId()))
+        .hasSize(2)
+        .extracting(SdkVersion::getSpecSourceId)
+        .containsExactlyInAnyOrder(defaultSource.getId(), billing.getId());
+  }
+
+  @Test
+  void finalize_duplicateInOneSource_isAlreadyReleased() throws Exception {
+    finalize(releasingRun(billing, "1.0.0"), billing);
+
+    GenerationRun again = releasingRun(billing, "1.0.0");
+    assertThat(finalize(again, billing))
+        .isEqualTo(new StepResult.Continue(new FinalizeStep.Output("1.0.0", false)));
+
+    assertThat(reload(again.getId()).getStatus()).isEqualTo(RunStatus.SUCCESS);
+    assertThat(sdkVersions.countBySpecSourceId(billing.getId())).isEqualTo(1);
+    assertThat(sdkVersions.countBySpecSourceId(defaultSource.getId())).isZero();
   }
 
   @Test
@@ -601,6 +669,62 @@ class SRC04PerSourcePipelineIT {
             null, project.getId(), config.getId(), RunTrigger.MANUAL, false, createdAt);
     run.setSpecSourceId(source.getId());
     return runs.saveAndFlush(run);
+  }
+
+  /** A released version of one source, recorded as FINALIZE records it. */
+  private void recordRelease(SpecSource source, String version) {
+    GenerationRun previous = queueRun(source, T0);
+    SdkVersion release =
+        new SdkVersion(
+            null, project.getId(), version, previous.getId(), ChangeType.MINOR, "", null);
+    release.setSpecSourceId(source.getId());
+    sdkVersions.saveAndFlush(release);
+  }
+
+  /**
+   * FETCH_SPEC, PARSE_SPEC and DIFF_SPEC of a queued run, then CALC_VERSION, whose result it
+   * returns.
+   */
+  private StepResult calcVersion(GenerationRun run, SpecSource source) throws Exception {
+    String id = run.getId();
+    runStep(new FetchSpecStep(runs, transactions), id, source);
+    runStep(new ParseSpecStep(runs, snapshots, transactions), id, source);
+    runStep(new DiffSpecStep(runs, snapshots, transactions), id, source);
+    return runStep(new CalcVersionStep(runs, snapshots, sdkVersions, transactions), id, source);
+  }
+
+  /**
+   * Runs one step on a run and keeps its output on the run, as the pipeline does for the next step.
+   */
+  private StepResult runStep(PipelineStep step, String runId, SpecSource source) throws Exception {
+    StepResult result = step.execute(context(reload(runId), source, () -> vcs));
+    if (result instanceof StepResult.Continue continued) {
+      GenerationRun run = reload(runId);
+      run.setStepOutputs(StepOutputs.with(run.getStepOutputs(), step.name(), continued.output()));
+      runs.saveAndFlush(run);
+    }
+    return result;
+  }
+
+  /** A queued run of {@code source} that CALC_VERSION has left as a change to {@code version}. */
+  private GenerationRun releasingRun(SpecSource source, String version) {
+    GenerationRun run = queueRun(source, T1);
+    run.setSdkVersion(version);
+    run.setChangeType(ChangeType.MINOR);
+    run.setStepOutputs(
+        StepOutputs.with("{}", CALC_VERSION, new CalcVersionStep.Output(version, true)));
+    return runs.saveAndFlush(run);
+  }
+
+  /** FINALIZE of a run, whose result it returns. */
+  private StepResult finalize(GenerationRun run, SpecSource source) throws Exception {
+    return new FinalizeStep(
+            new WorkDir(workRoot),
+            runs,
+            sdkVersions,
+            transactions,
+            new RunEvents(mock(DomainEventPublisher.class), projects))
+        .execute(context(reload(run.getId()), source, () -> vcs));
   }
 
   /** Marks a run SUCCESS, so the next diff of its source can compare against it. */
