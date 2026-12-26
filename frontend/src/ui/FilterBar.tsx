@@ -53,6 +53,8 @@ export function FilterBar({ fields, values, onChange, onClear }: FilterBarProps)
       return !(sentText !== undefined && (values[key] ?? "").trim() === sentText.trim());
     });
     if (outside.length === 0) return;
+    // A key changed from outside has no echo left to match, so its next change from outside is not an echo either.
+    sent.current = omit(sent.current, outside);
     setTyped((current) => omit(current, outside));
     setDraft((current) => omit(current, outside));
   }, [values]);

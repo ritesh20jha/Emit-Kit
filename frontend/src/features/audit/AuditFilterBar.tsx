@@ -1,8 +1,5 @@
 import { FilterBar, type FilterField, type FilterOption } from "@/ui";
-import { AUDIT_ACTIONS, type AuditSearch, parseAuditSearch } from "./schemas";
-
-/** Radix Select reserves "" for no selection, so the Action option that means "no filter" is a named value. */
-const ALL_ACTIONS = "all";
+import { ALL_ACTIONS, AUDIT_ACTIONS, type AuditSearch, parseAuditSearch } from "./schemas";
 
 /** The keys this bar owns. The router keeps other URL params, and none of them may reach the filters. */
 const FILTER_KEYS = ["actor", "action", "targetType", "targetId", "from", "to"] as const;

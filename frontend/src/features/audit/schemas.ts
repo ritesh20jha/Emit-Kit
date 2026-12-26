@@ -10,6 +10,9 @@ export interface AuditSearch {
   to?: string;
 }
 
+/** The Action select's "no filter" option. Radix Select reserves "" for no selection, so the option is a named value. */
+export const ALL_ACTIONS = "all";
+
 const TEXT_KEYS = ["actor", "action", "targetType", "targetId"] as const;
 const DATE_KEYS = ["from", "to"] as const;
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -47,7 +50,8 @@ export function parseAuditSearch(search: Record<string, unknown>): AuditSearch {
   };
   for (const key of TEXT_KEYS) {
     const text = asText(search[key]);
-    if (text !== undefined) result[key] = text;
+    if (text === undefined || (key === "action" && text === ALL_ACTIONS)) continue;
+    result[key] = text;
   }
   for (const key of DATE_KEYS) {
     const day = asDay(search[key]);

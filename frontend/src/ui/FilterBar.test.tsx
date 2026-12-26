@@ -189,6 +189,21 @@ describe("FilterBar", () => {
     await waitFor(() => expect(onChange).toHaveBeenLastCalledWith({ actor: "x" }));
   });
 
+  it("an outside removal of a value that came back from outside is not mistaken for the bar's echo", async () => {
+    const { user, onChange, rerenderWith } = renderBar({ actor: "u1" });
+
+    await user.click(screen.getByRole("button", { name: "Clear all" }));
+    rerenderWith({});
+    rerenderWith({ actor: "u1" });
+    await user.type(screen.getByLabelText("Actor"), "x");
+    rerenderWith({});
+
+    expect(screen.getByLabelText("Actor")).toHaveValue("");
+    await sleep(PAUSE_MS + 50);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith({});
+  });
+
   it("a value changed from outside replaces the draft even when the bar never sent that key", async () => {
     const { user, onChange, rerenderWith } = renderBar({ actor: "old" });
 

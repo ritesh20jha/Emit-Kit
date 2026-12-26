@@ -248,6 +248,11 @@ describe("parseAuditSearch", () => {
     expect(parseAuditSearch({ actor: "", action: "   ", targetType: " run " })).toEqual({ targetType: "run" });
   });
 
+  it("treats the Action sentinel 'all' as unset, so a URL cannot send it as an action", () => {
+    expect(parseAuditSearch({ action: "all" })).toEqual({});
+    expect(parseAuditSearch({ action: "run.trigger" })).toEqual({ action: "run.trigger" });
+  });
+
   it("drops values that are neither text nor a number", () => {
     expect(parseAuditSearch({ actor: true, targetId: null, action: ["run.trigger"] })).toEqual({});
   });
@@ -668,6 +673,17 @@ describe("audit filter history and URL params", () => {
       .findAll({ queryKey: ["orgs", "org1", "audit"] })
       .map((query) => query.queryKey);
     expect(keys.every((key) => !JSON.stringify(key).includes("page"))).toBe(true);
+  });
+
+  it("action=all in the URL is no filter: nothing is sent, the box shows 'All actions' once", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    renderRoute("/orgs/org1/audit?action=all");
+
+    await screen.findByRole("table", { name: "Audit events" });
+    expect(LAST_AUDIT_CALL().has("action")).toBe(false);
+    await user.click(screen.getByRole("combobox", { name: "Action" }));
+    expect(await screen.findAllByRole("option", { name: "All actions" })).toHaveLength(1);
   });
 
   it("an action in the URL that is not in the list is shown in the box, not left blank", async () => {
