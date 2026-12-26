@@ -1,11 +1,19 @@
 import { formatDate } from "@/lib/utils/dates";
-import { Badge, type ResponsiveColumn, ResponsiveTable, StatusPill } from "@/ui";
+import { Badge, Button, type ResponsiveColumn, ResponsiveTable, StatusPill } from "@/ui";
 import type { SpecSource } from "./api";
 
 const KIND_LABEL: Record<SpecSource["kind"], string> = { REPO_FILE: "Repository file", URL: "URL" };
 
+export interface SourceListProps {
+  sources: SpecSource[];
+  /** Adds an Edit button to each row it allows. Omit it for a read-only list. The opener is the button clicked. */
+  onEdit?: (source: SpecSource, opener: HTMLButtonElement) => void;
+  /** Whether a row gets Edit. Every row does by default. */
+  isEditable?: (source: SpecSource) => boolean;
+}
+
 /** The project's spec sources: a table from 768px up, cards below. Each row shows the source's last fetch. */
-export function SourceList({ sources }: { sources: SpecSource[] }) {
+export function SourceList({ sources, onEdit, isEditable = () => true }: SourceListProps) {
   const columns: ResponsiveColumn<SpecSource>[] = [
     { key: "name", header: "Name", cell: (source) => <SourceName source={source} /> },
     { key: "slug", header: "Slug", cell: (source) => <span className="font-mono break-all">{source.slug}</span> },
@@ -22,6 +30,24 @@ export function SourceList({ sources }: { sources: SpecSource[] }) {
     },
     { key: "lastFetch", header: "Last fetch", cell: (source) => <LastFetch source={source} /> },
   ];
+  if (onEdit) {
+    columns.push({
+      key: "actions",
+      header: <span className="sr-only">Actions</span>,
+      cell: (source) =>
+        isEditable(source) && (
+          // The label starts with the visible word, so the name says which source the button edits.
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={`Edit ${source.name}`}
+            onClick={(event) => onEdit(source, event.currentTarget)}
+          >
+            Edit
+          </Button>
+        ),
+    });
+  }
 
   return (
     <ResponsiveTable

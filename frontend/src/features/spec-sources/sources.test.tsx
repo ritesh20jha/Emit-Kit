@@ -262,3 +262,22 @@ test("a 403 for the project shows the no-access state", async () => {
   expect(await screen.findByText("You need admin access to view this project. Ask an org admin.")).toBeInTheDocument();
 });
 
+
+test("an admin gets an Add source button and an Edit button named for each repository source", async () => {
+  server.use(...multiSpecHandlers("ADMIN"));
+  renderRoute("/projects/p1/settings/sources");
+
+  expect(await screen.findByRole("button", { name: "Add source" })).toBeInTheDocument();
+  for (const name of ["Main spec", "Ledger"]) {
+    expect(await screen.findByRole("button", { name: `Edit ${name}` })).toBeInTheDocument();
+  }
+});
+
+test("with SPEC_URL off a URL source has no Edit button, and the other sources keep theirs", async () => {
+  server.use(...multiSpecHandlers("ADMIN"));
+  renderRoute("/projects/p1/settings/sources");
+
+  await screen.findByRole("button", { name: "Edit Ledger" });
+  expect(screen.queryByRole("button", { name: "Edit Billing" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Edit Main spec" })).toBeInTheDocument();
+});

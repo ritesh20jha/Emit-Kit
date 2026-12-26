@@ -1,0 +1,144 @@
+import { z } from "zod";
+import type { components } from "@/lib/api/generated/schema";
+import type { SpecSource } from "./api";
+
+type CreateSpecSourceRequest = components["schemas"]["CreateSpecSourceRequest"];
+type UpdateSpecSourceRequest = components["schemas"]["UpdateSpecSourceRequest"];
+
+/** The slug rule the server applies (SpecSourceService). */
+const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const PACKAGE_SUFFIX = /^[a-z0-9-]{1,30}$/;
+const SPEC_FILE = /\.(yaml|yml|json)$/i;
+/** One `Name: value` line. Stricter than the server needs, so the form never sends a line it would refuse. */
+const HEADER_LINE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+:[ \t]*[\x21-\x7e][\x20-\x7e\t]*$/;
+const SPEC_PATH_MAX = 255;
+const URL_MAX = 2048;
+const HEADER_MAX = 1024;
+
+const fields = z.object({
+  name: z.string().trim().min(1, "Enter a name.").max(100, "Use at most 100 characters."),
+  slug: z.string(),
+  kind: z.enum(["REPO_FILE", "URL"]),
+  specPath: z.string(),
+  url: z.string(),
+  packageSuffix: z.string(),
+  /** null means keep the stored header on edit, and no header on create. */
+  urlAuthHeader: z.string().nullable(),
+});
+
+export type SourceFormValues = z.infer<typeof fields>;
+
+/** Every field the form has, so a server field error can be matched to one. */
+export const SOURCE_FIELDS = Object.keys(fields.shape) as (keyof SourceFormValues)[];
+
+/** The first problem with a repository path, or null. The rules the server applies to specPath. */
+function specPathProblem(path: string): string | null {
+  if (path.trim() === "") return "Enter the path to the spec file.";
+  if (path.length > SPEC_PATH_MAX) return `Use at most ${SPEC_PATH_MAX} characters.`;
+  if (!SPEC_FILE.test(path)) return "Use a .yaml, .yml or .json file.";
+  const bad = path.split("/").some((part) => part === "" || part === "." || part === "..");
+  return bad ? "Use a relative path with no empty, '.' or '..' parts." : null;
+}
+
+/** The first problem with a spec URL, or null. The server also decides on http:// in dev. */
+function urlProblem(url: string): string | null {
+  if (url === "") return "Enter the spec URL.";
+  if (url.length > URL_MAX) return `Use at most ${URL_MAX} characters.`;
+  if (!url.startsWith("https://")) return "Start the URL with https://.";
+  if (/\s/.test(url)) return "The URL must not contain spaces.";
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return "Enter a valid URL.";
+  }
+  if (parsed.hostname === "") return "The URL needs a host.";
+  if (parsed.username !== "" || parsed.password !== "") return "Remove the user name and password from the URL.";
+  return null;
+}
+
+/** The form's rules. The slug is checked only on create, because the slug cannot change after that. */
+function sourceRules(mode: "create" | "edit") {
+  return fields.superRefine((value, ctx) => {
+    const issue = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
+    if (mode === "create") {
+      if (value.slug === "default") issue("slug", "default is reserved for the default source.");
+      else if (!SLUG.test(value.slug)) {
+        issue("slug", "Use up to 40 lowercase letters, digits or hyphens, starting with a letter or digit.");
+      }
+    }
+    if (value.packageSuffix !== "" && !PACKAGE_SUFFIX.test(value.packageSuffix)) {
+      issue("packageSuffix", "Use 1 to 30 lowercase letters, digits or hyphens, or leave it empty.");
+    }
+    // Only the chosen kind's fields are checked. The other kind's values stay in the form, unchecked and unsent.
+    if (value.kind === "REPO_FILE") {
+      const problem = specPathProblem(value.specPath);
+      if (problem) issue("specPath", problem);
+      return;
+    }
+    const problem = urlProblem(value.url);
+    if (problem) issue("url", problem);
+    if (value.urlAuthHeader !== null) {
+      if (value.urlAuthHeader.length > HEADER_MAX) issue("urlAuthHeader", `Use at most ${HEADER_MAX} characters.`);
+      else if (!HEADER_LINE.test(value.urlAuthHeader)) {
+        issue("urlAuthHeader", "Use the form Name: value on one line, such as Authorization: Bearer <token>.");
+      }
+    }
+  });
+}
+
+export const createSourceSchema = sourceRules("create");
+export const editSourceSchema = sourceRules("edit");
+
+export const EMPTY_SOURCE_VALUES: SourceFormValues = {
+  name: "",
+  slug: "",
+  kind: "REPO_FILE",
+  specPath: "",
+  url: "",
+  packageSuffix: "",
+  urlAuthHeader: null,
+};
+
+/** The form's starting values for an existing source. The stored header is never filled in. */
+export function sourceToValues(source: SpecSource): SourceFormValues {
+  return {
+    name: source.name,
+    slug: source.slug,
+    kind: source.kind,
+    specPath: source.specPath ?? "",
+    url: source.url ?? "",
+    packageSuffix: source.packageSuffix ?? "",
+    urlAuthHeader: null,
+  };
+}
+
+/** The POST body. Only the chosen kind's fields are sent, and an empty suffix or header is left out. */
+export function toCreateRequest(values: SourceFormValues): CreateSpecSourceRequest {
+  const common = {
+    name: values.name,
+    slug: values.slug,
+    ...(values.packageSuffix === "" ? {} : { packageSuffix: values.packageSuffix }),
+  };
+  if (values.kind === "URL") {
+    return {
+      ...common,
+      kind: "URL",
+      url: values.url,
+      ...(values.urlAuthHeader ? { urlAuthHeader: values.urlAuthHeader } : {}),
+    };
+  }
+  return { ...common, kind: "REPO_FILE", specPath: values.specPath };
+}
+
+/**
+ * The PATCH body. Slug and kind are never sent. The suffix is always sent, so "" clears it. The header is null
+ * when it was not replaced, which keeps the stored one.
+ */
+export function toUpdateRequest(values: SourceFormValues, source: SpecSource): UpdateSpecSourceRequest {
+  const common = { name: values.name, packageSuffix: values.packageSuffix };
+  if (source.kind === "URL") {
+    return { ...common, url: values.url, urlAuthHeader: values.urlAuthHeader };
+  }
+  return { ...common, specPath: values.specPath };
+}
