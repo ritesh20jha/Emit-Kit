@@ -49,6 +49,7 @@ export function AuditFilterBar({ search, onSearchChange }: AuditFilterBarProps) 
       values={values}
       onChange={commit}
       onClear={() => onSearchChange({}, { replace: false })}
+      label="Audit filters"
     />
   );
 }

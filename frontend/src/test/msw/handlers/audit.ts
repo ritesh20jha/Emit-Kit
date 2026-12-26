@@ -55,36 +55,13 @@ function pageAfter(cursor: string | null, limit: number): PageAuditEventView {
 
 const CSV_HEADER = "id,created_at,actor_type,actor_id,action,target_type,target_id,metadata,ip,user_agent";
 
-/** One CSV cell: empty for null, quoted when it holds a comma, quote or line break. */
-function csvCell(value: string | null): string {
-  if (value === null) return "";
-  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
-}
-
-function csvRow(event: AuditEventView): string {
-  return [
-    event.id,
-    event.createdAt,
-    event.actorType,
-    event.actorId,
-    event.action,
-    event.targetType,
-    event.targetId,
-    JSON.stringify(event.metadata),
-    event.ip,
-    event.userAgent,
-  ]
-    .map(csvCell)
-    .join(",");
-}
-
 /** The list and the CSV export share one URL, so the handler branches on format=csv. Tests override it. */
 export const auditHandlers = [
   http.get("/api/v1/orgs/:orgId/audit", ({ params, request }) => {
     const url = new URL(request.url);
     if (url.searchParams.get("format") === "csv") {
-      const body = [CSV_HEADER, ...auditEvents.map(csvRow)].join("\r\n");
-      return new HttpResponse(body, {
+      // The header row only: the tests read the export's answer, not its rows.
+      return new HttpResponse(CSV_HEADER, {
         headers: {
           "Content-Type": "text/csv; charset=utf-8",
           "Content-Disposition": `attachment; filename="audit-${params.orgId}.csv"`,

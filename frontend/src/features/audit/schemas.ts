@@ -16,6 +16,9 @@ export const ALL_ACTIONS = "all";
 const TEXT_KEYS = ["actor", "action", "targetType", "targetId"] as const;
 const DATE_KEYS = ["from", "to"] as const;
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** The years a date may have. 1000 keeps a year being typed (0020) out of the URL; 9998 keeps the day after 9999-12-31 at four digits. */
+const FIRST_YEAR = 1000;
+const LAST_YEAR = 9998;
 
 /**
  * The router reads each search value as JSON, so a typed `?targetId=123` arrives as the number 123.
@@ -28,10 +31,12 @@ function asText(value: unknown): string | undefined {
   return trimmed === "" ? undefined : trimmed;
 }
 
-/** A YYYY-MM-DD day that exists. Date rolls 2026-02-30 over into March, so the day must survive a round trip. */
+/** A YYYY-MM-DD day that exists, in a year from 1000 to 9998. Date rolls 2026-02-30 over into March, so the day must survive a round trip. */
 function asDay(value: unknown): string | undefined {
   const day = asText(value);
   if (day === undefined || !ISO_DAY.test(day)) return undefined;
+  const year = Number(day.slice(0, 4));
+  if (year < FIRST_YEAR || year > LAST_YEAR) return undefined;
   const time = Date.parse(`${day}T00:00:00Z`);
   if (Number.isNaN(time)) return undefined;
   return new Date(time).toISOString().slice(0, 10) === day ? day : undefined;

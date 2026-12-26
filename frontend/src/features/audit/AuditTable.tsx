@@ -22,8 +22,8 @@ export function AuditTable({ events }: { events: AuditEventView[] }) {
           <CardRow label="Target">
             <Target event={event} />
           </CardRow>
-          <CardRow label="Metadata">
-            <Metadata event={event} />
+          <CardRow label="Metadata" stacked>
+            <Metadata event={event} fill />
           </CardRow>
         </div>
       )}
@@ -39,10 +39,13 @@ const COLUMNS: ResponsiveColumn<AuditEventView>[] = [
   { key: "metadata", header: "Metadata", cell: (event) => <Metadata event={event} /> },
 ];
 
-/** One labelled line of a card, the label on the left as MembersTable's cards do. */
-function CardRow({ label, children }: { label: string; children: ReactNode }) {
+/**
+ * One labelled line of a card, the label on the left as MembersTable's cards do. A stacked row puts the content
+ * under the label, at the card's full width, for content that can be wider than the card.
+ */
+function CardRow({ label, stacked = false, children }: { label: string; stacked?: boolean; children: ReactNode }) {
   return (
-    <div className="flex items-start justify-between gap-2">
+    <div className={stacked ? "flex flex-col gap-1" : "flex items-start justify-between gap-2"}>
       <span className="text-fg-muted">{label}</span>
       {children}
     </div>
@@ -79,12 +82,15 @@ function Target({ event }: { event: AuditEventView }) {
   return <span className="font-mono text-sm text-fg">{target}</span>;
 }
 
-/** Empty metadata is a dash. Otherwise the JSON sits behind a disclosure that starts closed. The name says which event it is. */
-function Metadata({ event }: { event: AuditEventView }) {
+/**
+ * Empty metadata is a dash. Otherwise the JSON sits behind a disclosure that starts closed. The name says which event it is.
+ * In a card, `fill` gives the disclosure the card's width, so the JSON scrolls inside the card instead of pushing past it.
+ */
+function Metadata({ event, fill = false }: { event: AuditEventView; fill?: boolean }) {
   if (Object.keys(event.metadata).length === 0) return <span className="text-fg-muted">—</span>;
   const name = `Metadata for ${event.action} at ${event.createdAt}`;
   return (
-    <details aria-label={name} className="text-sm">
+    <details aria-label={name} className={fill ? "min-w-0 w-full text-sm" : "text-sm"}>
       <summary className="cursor-pointer text-fg-muted hover:text-fg">Metadata</summary>
       <div className="mt-2">
         <CodeBlock code={JSON.stringify(event.metadata, null, 2)} language="json" label={name} />

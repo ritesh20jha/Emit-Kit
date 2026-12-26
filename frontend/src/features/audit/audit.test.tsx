@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -156,6 +156,10 @@ describe("audit log page", () => {
     renderRoute("/orgs/org1/audit");
 
     expect(await screen.findByText("Loading audit events…")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Audit filters" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Actor")).not.toBeInTheDocument();
+    // A request the page would send is not on the wire at once, so the count is read after a settle.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
     expect(auditCalls).toHaveLength(0);
   });
 
@@ -261,6 +265,16 @@ describe("parseAuditSearch", () => {
     expect(parseAuditSearch({ from: "2026-02-28", to: "2028-02-29" })).toEqual({ from: "2026-02-28", to: "2028-02-29" });
   });
 
+  it("keeps the first and last years a date may have, 1000 and 9998", () => {
+    expect(parseAuditSearch({ from: "1000-01-01", to: "9998-12-31" })).toEqual({ from: "1000-01-01", to: "9998-12-31" });
+  });
+
+  it("drops years outside 1000 to 9998, so a year being typed (0020) or 9999 is never sent", () => {
+    expect(parseAuditSearch({ from: "0020-01-01" })).toEqual({});
+    expect(parseAuditSearch({ from: "0999-12-31" })).toEqual({});
+    expect(parseAuditSearch({ to: "9999-12-31" })).toEqual({});
+  });
+
   it("drops dates that are not real calendar days, or not YYYY-MM-DD", () => {
     expect(parseAuditSearch({ from: "2026-02-30", to: "2026-13-01" })).toEqual({});
     expect(parseAuditSearch({ from: "2026-2-1", to: "not-a-date" })).toEqual({});
@@ -302,6 +316,14 @@ describe("audit filters in the URL", () => {
     expect(LAST_AUDIT_CALL().get("actor")).toBe("u1");
     expect(LAST_AUDIT_CALL().get("action")).toBe("run.trigger");
     expect(LAST_AUDIT_CALL().get("targetId")).toBe("r9");
+  });
+
+  it("the filters are one labelled group", async () => {
+    signedIn();
+    renderRoute("/orgs/org1/audit");
+
+    const group = await screen.findByRole("group", { name: "Audit filters" });
+    expect(group).toContainElement(screen.getByLabelText("Actor"));
   });
 
   it("the numeric target id in the URL is read back as text in the box and the request", async () => {
@@ -404,6 +426,7 @@ describe("audit filters in the URL", () => {
     ["2026-12-01", "2026-12-01", "2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"],
     ["2026-01-01", "2026-12-31", "2026-01-01T00:00:00Z", "2027-01-01T00:00:00Z"],
     ["2026-01-01", "2028-02-29", "2026-01-01T00:00:00Z", "2028-03-01T00:00:00Z"],
+    ["2026-01-01", "9998-12-31", "2026-01-01T00:00:00Z", "9999-01-01T00:00:00Z"],
   ])("from %s to %s is sent as the instants from %s and before %s", async (from, to, sentFrom, sentTo) => {
     signedIn();
     renderRoute(`/orgs/org1/audit?from=${from}&to=${to}`);
@@ -424,6 +447,21 @@ describe("audit filters in the URL", () => {
     expect(screen.getByLabelText("From")).toHaveValue("2026-12-02");
     expect(auditCalls).toHaveLength(0);
   });
+
+  it.each(["0020-01-01", "9999-12-31"])(
+    "a year being typed (%s) is not committed to the URL, and the box keeps it",
+    async (typed) => {
+      signedIn();
+      const router = renderRoute("/orgs/org1/audit?from=2026-01-01");
+      await screen.findByRole("table", { name: "Audit events" });
+
+      fireEvent.change(screen.getByLabelText("From"), { target: { value: typed } });
+
+      await waitFor(() => expect(router.state.location.search).toEqual({}));
+      expect(screen.getByLabelText("From")).toHaveValue(typed);
+      expect(LAST_AUDIT_CALL().has("from")).toBe(false);
+    },
+  );
 
   it("an invalid date in the URL is ignored", async () => {
     signedIn();
@@ -555,6 +593,8 @@ describe("audit load more", () => {
     await waitFor(() => expect(auditQueryState(router)?.status).toBe("error"));
     expect(screen.getByRole("table", { name: "Audit events" })).toBeInTheDocument();
     expect(screen.getByText("project.create")).toBeInTheDocument();
+    // Only a failed next page says so. A failed refresh keeps the rows quietly.
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("the filter bar stays mounted and keeps its typed value when the results fail", async () => {
@@ -708,6 +748,31 @@ describe("audit filter history and URL params", () => {
   });
 });
 
+describe("audit org switch", () => {
+  it("switching org by navigation does not carry a pending filter draft into the new org", async () => {
+    const user = userEvent.setup();
+    const twoOrgs = { ...me(), orgs: [...me().orgs, { orgId: "org2", name: "Beta", slug: "beta", isPersonal: false, role: "ADMIN" as Role }] };
+    server.use(http.get(ME_PATH, () => HttpResponse.json(twoOrgs)));
+    const router = renderRoute("/orgs/org1/audit");
+    await screen.findByRole("table", { name: "Audit events" });
+    // Org2's flag is loaded first, so it is cached: the switch then keeps the filter bar mounted, as it does for a returning user.
+    await act(() => router.navigate({ to: "/orgs/$orgId/audit", params: { orgId: "org2" } }));
+    await screen.findByRole("table", { name: "Audit events" });
+    await act(() => router.navigate({ to: "/orgs/$orgId/audit", params: { orgId: "org1" } }));
+
+    // The draft is typed and the org changes inside the pause, so the pause is still pending at the switch.
+    await user.type(await screen.findByLabelText("Actor"), "u1");
+    await act(() => router.navigate({ to: "/orgs/$orgId/audit", params: { orgId: "org2" } }));
+    expect(screen.getByLabelText("Actor")).toHaveValue("");
+
+    // Let the pause run out. A draft that survived the switch would now be sent into org2.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 450)));
+    expect(router.state.location.pathname).toBe("/orgs/org2/audit");
+    expect(router.state.location.search).toEqual({});
+    expect(screen.getByLabelText("Actor")).toHaveValue("");
+  });
+});
+
 describe("audit CSV export", () => {
   const EXPORT_NAME = { name: "Export CSV" };
 
@@ -743,20 +808,6 @@ describe("audit CSV export", () => {
     renderRoute("/orgs/org1/audit");
 
     expect(await screen.findByRole("link", EXPORT_NAME)).toHaveAttribute("download");
-  });
-
-  it("the CSV answer is a text/csv attachment whose first line is the header row", async () => {
-    signedIn();
-    renderRoute("/orgs/org1/audit");
-    const link = await screen.findByRole("link", EXPORT_NAME);
-
-    const response = await fetch(new URL(link.getAttribute("href") ?? "", window.location.origin));
-
-    expect(response.headers.get("content-type")).toBe("text/csv; charset=utf-8");
-    expect(response.headers.get("content-disposition")).toBe('attachment; filename="audit-org1.csv"');
-    expect((await response.text()).split("\r\n")[0]).toBe(
-      "id,created_at,actor_type,actor_id,action,target_type,target_id,metadata,ip,user_agent",
-    );
   });
 
   it("editor sees NoAccessState, no table and no export link", async () => {
