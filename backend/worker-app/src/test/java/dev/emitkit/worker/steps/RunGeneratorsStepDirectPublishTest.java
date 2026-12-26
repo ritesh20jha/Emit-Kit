@@ -246,7 +246,8 @@ class RunGeneratorsStepDirectPublishTest {
                   throw new UnsupportedOperationException("no VCS in this step");
                 },
                 RunLogger.NOOP,
-                new CancellationRegistry(runs)));
+                new CancellationRegistry(runs),
+                sources.findDefault(project.getId()).orElseThrow()));
     assertThat(result).isInstanceOf(StepResult.Continue.class);
   }
 

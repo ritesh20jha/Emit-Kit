@@ -28,6 +28,7 @@ import dev.emitkit.domain.RunApprovalRepository;
 import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
+import dev.emitkit.domain.SpecSourceRepository;
 import dev.emitkit.domain.StepName;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
@@ -120,6 +121,7 @@ class WRK05BreakingGateTest {
   @Autowired private OrganizationRepository orgs;
   @Autowired private ProjectRepository projects;
   @Autowired private ProjectConfigRepository configs;
+  @Autowired private SpecSourceRepository specSources;
   @Autowired private GenerationRunRepository runs;
   @Autowired private RunApprovalRepository approvals;
   @Autowired private PlatformTransactionManager transactions;
@@ -284,6 +286,7 @@ class WRK05BreakingGateTest {
         runs,
         projects,
         configs,
+        specSources,
         unused,
         transactions,
         new CancellationRegistry(runs),
@@ -405,7 +408,8 @@ class WRK05BreakingGateTest {
           throw new UnsupportedOperationException("no VCS in this step");
         },
         log,
-        new CancellationRegistry(runs));
+        new CancellationRegistry(runs),
+        specSources.findDefault(project.getId()).orElseThrow());
   }
 
   private GenerationRun reload(String runId) {

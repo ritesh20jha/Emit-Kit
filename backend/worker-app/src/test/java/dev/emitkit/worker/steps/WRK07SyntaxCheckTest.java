@@ -28,6 +28,7 @@ import dev.emitkit.worker.sandbox.SandboxProperties;
 import dev.emitkit.worker.sandbox.SandboxRequest;
 import dev.emitkit.worker.sandbox.SandboxResult;
 import dev.emitkit.worker.sandbox.SandboxRunner;
+import dev.emitkit.worker.support.DefaultSpecSource;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.reflect.Proxy;
@@ -417,7 +418,8 @@ class WRK07SyntaxCheckTest {
           throw new AssertionError("the syntax check does not use VCS");
         },
         log,
-        registry);
+        registry,
+        DefaultSpecSource.of("project-1", "openapi.yaml"));
   }
 
   /** A run repository whose first lookup fails, as a database error would. */

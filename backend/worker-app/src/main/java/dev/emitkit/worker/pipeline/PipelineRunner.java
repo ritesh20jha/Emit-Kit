@@ -11,6 +11,8 @@ import dev.emitkit.domain.ProjectConfigRepository;
 import dev.emitkit.domain.ProjectRepository;
 import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
+import dev.emitkit.domain.SpecSource;
+import dev.emitkit.domain.SpecSourceRepository;
 import dev.emitkit.domain.StepName;
 import dev.emitkit.domain.StepRunStatus;
 import dev.emitkit.vcs.VcsClient;
@@ -49,6 +51,10 @@ public class PipelineRunner {
 
   private static final Logger LOG = LoggerFactory.getLogger(PipelineRunner.class);
 
+  /** Fails a run whose spec source is missing, before any step runs. */
+  private static final StepResult.Fail MISSING_SOURCE =
+      new StepResult.Fail(ErrorCode.SPEC_NOT_FOUND, "spec source missing");
+
   private static final EnumSet<StepName> FILE_STEPS =
       EnumSet.range(StepName.RUN_GENERATORS, StepName.PACKAGE_ARTIFACT);
 
@@ -56,6 +62,7 @@ public class PipelineRunner {
   private final GenerationRunRepository runs;
   private final ProjectRepository projects;
   private final ProjectConfigRepository configs;
+  private final SpecSourceRepository specSources;
   private final VcsProvider vcsProvider;
   private final TransactionTemplate transactions;
   private final CancellationRegistry cancellation;
@@ -71,6 +78,7 @@ public class PipelineRunner {
       GenerationRunRepository runs,
       ProjectRepository projects,
       ProjectConfigRepository configs,
+      SpecSourceRepository specSources,
       VcsProvider vcsProvider,
       PlatformTransactionManager transactionManager,
       CancellationRegistry cancellation,
@@ -83,6 +91,7 @@ public class PipelineRunner {
         runs,
         projects,
         configs,
+        specSources,
         vcsProvider,
         transactionManager,
         cancellation,
@@ -98,6 +107,7 @@ public class PipelineRunner {
       GenerationRunRepository runs,
       ProjectRepository projects,
       ProjectConfigRepository configs,
+      SpecSourceRepository specSources,
       VcsProvider vcsProvider,
       PlatformTransactionManager transactionManager,
       CancellationRegistry cancellation,
@@ -110,6 +120,7 @@ public class PipelineRunner {
     this.runs = runs;
     this.projects = projects;
     this.configs = configs;
+    this.specSources = specSources;
     this.vcsProvider = vcsProvider;
     this.transactions = new TransactionTemplate(transactionManager);
     this.cancellation = cancellation;
@@ -134,6 +145,7 @@ public class PipelineRunner {
     String configId = run.getConfigId();
     Project project = found(projects.findById(projectId), "project " + projectId);
     ProjectConfig config = found(configs.findById(configId), "config " + configId);
+    Optional<SpecSource> source = specSource(run);
     RunLogger log = loggers.apply(runId);
     // Resolved on first use inside a step, so a run whose steps never need VCS never asks.
     Supplier<VcsClient> vcs = once(() -> vcsProvider.forProject(project.getCreatedBy()));
@@ -152,6 +164,12 @@ public class PipelineRunner {
         return;
       }
       run = started.get();
+      if (source.isEmpty()) {
+        // Nothing to generate from, so no step runs. The run fails at FETCH_SPEC, its first step.
+        recordFailure(runId, StepName.FETCH_SPEC, MISSING_SOURCE, log);
+        log.done();
+        return;
+      }
       // The work dir's files are the saved ones only if it holds RUN_GENERATORS' saved generation.
       // A saved COMMIT_OUTPUT means a PR exists, so nothing is re-run then.
       Optional<String> savedGeneration =
@@ -182,7 +200,9 @@ public class PipelineRunner {
         try {
           result =
               execute(
-                  steps.get(name), new RunContext(run, project, config, vcs, log, cancellation));
+                  steps.get(name),
+                  new RunContext(
+                      run, project, config, vcs, log, cancellation, source.orElseThrow()));
         } catch (CancelledException e) {
           // The caller must see the cancellation, so a failed timing write is only attached to it.
           try {
@@ -206,9 +226,7 @@ public class PipelineRunner {
             return;
           }
           case StepResult.Fail f -> {
-            if (update(runId, r -> markFailed(r, name, f)).isPresent()) {
-              log.error(f.message());
-            }
+            recordFailure(runId, name, f, log);
             timings.finished(runId, name, StepRunStatus.FAILED, clock.instant());
             log.done();
             return;
@@ -220,6 +238,19 @@ public class PipelineRunner {
       log.close();
       cancellation.release(runId);
     }
+  }
+
+  /**
+   * The spec source a run generates from: the one it names, or the project's default source for a
+   * run that names none. Empty if the source is missing or belongs to another project.
+   */
+  private Optional<SpecSource> specSource(GenerationRun run) {
+    String projectId = run.getProjectId();
+    Optional<SpecSource> source =
+        run.getSpecSourceId() == null
+            ? specSources.findDefault(projectId)
+            : specSources.findById(run.getSpecSourceId());
+    return source.filter(found -> projectId.equals(found.getProjectId()));
   }
 
   /**
@@ -245,6 +276,15 @@ public class PipelineRunner {
       outputs = StepOutputs.without(outputs, StepName.SYNTAX_CHECK, StepName.PACKAGE_ARTIFACT);
     }
     run.setStepOutputs(outputs);
+  }
+
+  /**
+   * Marks the run failed at {@code step} and logs the failure, unless the run is already terminal.
+   */
+  private void recordFailure(String runId, StepName step, StepResult.Fail failure, RunLogger log) {
+    if (update(runId, r -> markFailed(r, step, failure)).isPresent()) {
+      log.error(failure.message());
+    }
   }
 
   private void markFailed(GenerationRun run, StepName step, StepResult.Fail failure) {

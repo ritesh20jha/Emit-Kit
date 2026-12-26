@@ -36,6 +36,7 @@ import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
 import dev.emitkit.domain.SdkVersionRepository;
+import dev.emitkit.domain.SpecSourceRepository;
 import dev.emitkit.domain.StepName;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
@@ -151,6 +152,7 @@ class NTF02EventsIT {
   @Autowired private OrganizationRepository orgs;
   @Autowired private ProjectRepository projects;
   @Autowired private ProjectConfigRepository configs;
+  @Autowired private SpecSourceRepository specSources;
   @Autowired private GenerationRunRepository runs;
   @Autowired private OutboxEventRepository outbox;
   @Autowired private RabbitTemplate rabbit;
@@ -418,7 +420,8 @@ class NTF02EventsIT {
         configs.findById(configId).orElseThrow(),
         () -> vcs,
         RunLogger.NOOP,
-        cancellation);
+        cancellation,
+        specSources.findDefault(projectId).orElseThrow());
   }
 
   private void setBreakingGate(BreakingGate policy) {
@@ -653,6 +656,7 @@ class NTF02EventsIT {
         GenerationRunRepository runs,
         ProjectRepository projects,
         ProjectConfigRepository configs,
+        SpecSourceRepository specSources,
         VcsProvider vcsProvider,
         PlatformTransactionManager transactions,
         CancellationRegistry cancellation,
@@ -672,6 +676,7 @@ class NTF02EventsIT {
           runs,
           projects,
           configs,
+          specSources,
           vcsProvider,
           transactions,
           cancellation,

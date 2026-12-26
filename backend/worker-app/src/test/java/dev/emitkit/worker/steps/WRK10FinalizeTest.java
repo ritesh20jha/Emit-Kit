@@ -35,6 +35,7 @@ import dev.emitkit.worker.pipeline.RunContext;
 import dev.emitkit.worker.pipeline.RunLogger;
 import dev.emitkit.worker.pipeline.StepOutputs;
 import dev.emitkit.worker.pipeline.StepResult;
+import dev.emitkit.worker.support.DefaultSpecSource;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -258,7 +259,14 @@ class WRK10FinalizeTest {
         () -> {
           throw new IllegalStateException("FINALIZE uses no VCS");
         };
-    return new RunContext(run, project, config, noVcs, log, cancellation);
+    return new RunContext(
+        run,
+        project,
+        config,
+        noVcs,
+        log,
+        cancellation,
+        DefaultSpecSource.of(project.getId(), project.getSpecPath()));
   }
 
   private static Object output(StepResult result) {

@@ -44,6 +44,9 @@ import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
 import dev.emitkit.domain.SpecSnapshot;
 import dev.emitkit.domain.SpecSnapshotRepository;
+import dev.emitkit.domain.SpecSource;
+import dev.emitkit.domain.SpecSourceKind;
+import dev.emitkit.domain.SpecSourceRepository;
 import dev.emitkit.domain.StepName;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
@@ -126,6 +129,7 @@ class WRK01PipelineRunnerTest {
   @Autowired private OrganizationRepository orgs;
   @Autowired private ProjectRepository projects;
   @Autowired private ProjectConfigRepository configs;
+  @Autowired private SpecSourceRepository specSources;
   @Autowired private GenerationRunRepository runs;
   @Autowired private PlatformTransactionManager transactions;
   @Autowired private SpecSnapshotRepository snapshots;
@@ -388,6 +392,100 @@ class WRK01PipelineRunnerTest {
   }
 
   @Test
+  void stepGetsTheRunsOwnSource() {
+    SpecSource billing = saveSource("billing");
+    runId = runWithSource(billing.getId());
+    List<String> sourceIds = new ArrayList<>();
+    scripts.put(
+        FETCH_SPEC,
+        ctx -> {
+          sourceIds.add(ctx.source().getId());
+          return new StepResult.Continue("FETCH_SPEC-out");
+        });
+
+    runner().run(runId);
+
+    assertThat(sourceIds).containsExactly(billing.getId());
+    assertThat(order).containsExactly(StepName.values());
+  }
+
+  @Test
+  void runWithoutSourceIdGetsTheProjectsDefaultSource() {
+    // A row always has a source from the database trigger, so the id is cleared on the way out.
+    GenerationRunRepository unsourced =
+        (GenerationRunRepository)
+            Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[] {GenerationRunRepository.class},
+                (proxy, method, args) -> {
+                  Object result = method.invoke(runs, args);
+                  if (method.getName().equals("findById") && result instanceof Optional<?> row) {
+                    row.ifPresent(r -> ((GenerationRun) r).setSpecSourceId(null));
+                  }
+                  return result;
+                });
+    List<String> sourceIds = new ArrayList<>();
+    scripts.put(
+        FETCH_SPEC,
+        ctx -> {
+          sourceIds.add(ctx.source().getId());
+          return new StepResult.Continue("FETCH_SPEC-out");
+        });
+    String defaultSourceId = specSources.findDefault(reload().getProjectId()).orElseThrow().getId();
+
+    runnerWith(steps(), unsourced).run(runId);
+
+    assertThat(sourceIds).containsExactly(defaultSourceId);
+    assertThat(reload().getCurrentStep()).isEqualTo(FINALIZE);
+  }
+
+  @Test
+  void missingSourceFailsRunBeforeAnyStepRuns() {
+    SpecSourceRepository noSources = mock(SpecSourceRepository.class);
+
+    runnerWith(steps(), runs, noSources).run(runId);
+
+    GenerationRun run = reload();
+    assertThat(run.getStatus()).isEqualTo(RunStatus.FAILED);
+    assertThat(run.getFailureCode()).isEqualTo("SPEC_NOT_FOUND");
+    assertThat(run.getFailureMessage()).isEqualTo("spec source missing");
+    assertThat(run.getCurrentStep()).isEqualTo(FETCH_SPEC);
+    assertThat(run.getFinishedAt()).isNotNull();
+    assertThat(order).isEmpty();
+    assertThat(vcs.creators).isEmpty();
+    assertThat(logCalls).endsWith("error", "done", "close");
+  }
+
+  @Test
+  void sourceOfAnotherProjectIsTreatedAsMissing() {
+    String projectId = reload().getProjectId();
+    Organization otherOrg =
+        orgs.saveAndFlush(
+            new Organization(
+                null, "github", "other-org-" + n, "other" + n, "Other " + n, false, null));
+    Project other =
+        projects.saveAndFlush(
+            new Project(
+                null,
+                otherOrg.getId(),
+                "acme/Other-" + n,
+                "openapi.yaml",
+                "main",
+                OutputMode.APPEND,
+                creator.getId()));
+    String foreignSourceId = specSources.findDefault(other.getId()).orElseThrow().getId();
+    runId = runWithSource(foreignSourceId);
+
+    runner().run(runId);
+
+    GenerationRun run = reload();
+    assertThat(run.getProjectId()).isEqualTo(projectId);
+    assertThat(run.getStatus()).isEqualTo(RunStatus.FAILED);
+    assertThat(run.getFailureCode()).isEqualTo("SPEC_NOT_FOUND");
+    assertThat(order).isEmpty();
+  }
+
+  @Test
   void missingStepBean_failsStartup() {
     assertThatThrownBy(() -> runnerWith(steps(LINT_SPEC)))
         .isInstanceOf(IllegalStateException.class)
@@ -525,17 +623,48 @@ class WRK01PipelineRunnerTest {
     return runnerWith(steps());
   }
 
+  /** Saves a REPO_FILE source of the seeded project, named after its slug. */
+  private SpecSource saveSource(String slug) {
+    return specSources.saveAndFlush(
+        new SpecSource(
+            null,
+            reload().getProjectId(),
+            slug,
+            slug,
+            SpecSourceKind.REPO_FILE,
+            slug + ".yaml",
+            null));
+  }
+
+  /** A run of the seeded project that names {@code sourceId} as its spec source. */
+  private String runWithSource(String sourceId) {
+    GenerationRun first = reload();
+    GenerationRun run =
+        new GenerationRun(
+            null, first.getProjectId(), first.getConfigId(), RunTrigger.MANUAL, false, EPOCH);
+    run.setSpecSourceId(sourceId);
+    return runs.saveAndFlush(run).getId();
+  }
+
   private PipelineRunner runnerWith(List<PipelineStep> pipelineSteps) {
     return runnerWith(pipelineSteps, runs);
   }
 
   private PipelineRunner runnerWith(
       List<PipelineStep> pipelineSteps, GenerationRunRepository repo) {
+    return runnerWith(pipelineSteps, repo, specSources);
+  }
+
+  private PipelineRunner runnerWith(
+      List<PipelineStep> pipelineSteps,
+      GenerationRunRepository repo,
+      SpecSourceRepository sources) {
     return new PipelineRunner(
         pipelineSteps,
         repo,
         projects,
         configs,
+        sources,
         vcs.provider(),
         transactions,
         cancellation,
