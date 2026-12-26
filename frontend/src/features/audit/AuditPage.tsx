@@ -1,10 +1,10 @@
 import { type UseQueryResult, useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { ScrollText } from "lucide-react";
+import { Download, ScrollText } from "lucide-react";
 import { AppError, failureFeedback } from "@/lib/api/appError";
 import { usePermission } from "@/lib/auth/permissions";
 import { type FeatureFlag, featuresQueryOptions, type FeatureStatus, useFeatureStatus } from "@/lib/features";
-import { Button, EmptyState, ErrorState, NoAccessState, PageHeader, Skeleton } from "@/ui";
-import { type AuditEventView, auditQuery } from "./api";
+import { Button, buttonClasses, EmptyState, ErrorState, NoAccessState, PageHeader, Skeleton } from "@/ui";
+import { type AuditEventView, auditExportHref, auditQuery } from "./api";
 import { AuditFilterBar } from "./AuditFilterBar";
 import { AuditTable } from "./AuditTable";
 import { type AuditSearch, isRangeValid } from "./schemas";
@@ -19,12 +19,26 @@ export interface AuditPageProps {
 /** The org's audit log, for admins. Gates run in order: the flag, then the permission, then the data. */
 export function AuditPage({ orgId, search, onSearchChange }: AuditPageProps) {
   const flag = useFeatureStatus("AUDIT_LOG", orgId);
+  const canView = usePermission("AUDIT_VIEW", orgId);
   // Read here rather than in a child: a child that mounts after a failure would refetch the failed flag request again.
   const flags = useQuery(featuresQueryOptions(orgId));
+  // An inverted range has no export: the API would answer 400.
+  const exportable = flag === "on" && canView && isRangeValid(search);
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Audit log" description="Admin actions and changes in this organization, newest first." />
-      <AuditBody orgId={orgId} search={search} onSearchChange={onSearchChange} flag={flag} flags={flags} />
+      <PageHeader
+        title="Audit log"
+        description="Admin actions and changes in this organization, newest first."
+        actions={
+          exportable && (
+            <a href={auditExportHref(orgId, search)} download className={buttonClasses("secondary", "md")}>
+              <Download aria-hidden="true" className="size-3.5" />
+              Export CSV
+            </a>
+          )
+        }
+      />
+      <AuditBody orgId={orgId} search={search} onSearchChange={onSearchChange} flag={flag} flags={flags} canView={canView} />
     </div>
   );
 }
@@ -32,10 +46,10 @@ export function AuditPage({ orgId, search, onSearchChange }: AuditPageProps) {
 interface AuditBodyProps extends AuditPageProps {
   flag: FeatureStatus;
   flags: UseQueryResult<FeatureFlag[], Error>;
+  canView: boolean;
 }
 
-function AuditBody({ orgId, search, onSearchChange, flag, flags }: AuditBodyProps) {
-  const canView = usePermission("AUDIT_VIEW", orgId);
+function AuditBody({ orgId, search, onSearchChange, flag, flags, canView }: AuditBodyProps) {
   if (flag === "pending") return <LoadingRows />;
   if (flag === "off") return <FlagOff flags={flags} />;
   if (!canView) return <NoAccessState action="view the audit log" />;

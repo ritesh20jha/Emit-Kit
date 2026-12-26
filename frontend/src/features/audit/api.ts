@@ -28,6 +28,19 @@ export function auditQuery(orgId: string, filters: AuditSearch) {
   });
 }
 
+/**
+ * The CSV download for these filters. A plain link rather than a fetch: the app and its API share an origin, so the
+ * session cookie goes with the click. No cursor or limit: the file holds every matching row.
+ */
+export function auditExportHref(orgId: string, search: AuditSearch): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(toAuditQuery(search))) {
+    if (value !== undefined) params.set(key, value);
+  }
+  params.set("format", "csv");
+  return `/api/v1/orgs/${encodeURIComponent(orgId)}/audit?${params}`;
+}
+
 /** The endpoint answers with CSV only for format=csv, which this query never sends, so the body is a page of events. */
 function asPage(data: PageAuditEventView | string | undefined): PageAuditEventView {
   if (data === undefined || typeof data === "string") throw new Error("The audit log response was not a page of events.");

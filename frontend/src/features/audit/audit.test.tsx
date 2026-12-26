@@ -707,3 +707,104 @@ describe("audit filter history and URL params", () => {
     await waitFor(() => expect(screen.getByLabelText("Actor")).toHaveValue("zzz"));
   });
 });
+
+describe("audit CSV export", () => {
+  const EXPORT_NAME = { name: "Export CSV" };
+
+  it("admin sees the export link", async () => {
+    signedIn();
+    renderRoute("/orgs/org1/audit");
+
+    expect(await screen.findByRole("link", EXPORT_NAME)).toBeInTheDocument();
+  });
+
+  it("export link href carries the current filters, converted dates and format=csv, and no cursor", async () => {
+    signedIn();
+    renderRoute(
+      "/orgs/org1/audit?actor=u1&action=run.trigger&targetType=release%2Fv1%20%26%20beta&targetId=123&from=2026-11-01&to=2026-11-30",
+    );
+
+    const link = await screen.findByRole("link", EXPORT_NAME);
+    const href = new URL(link.getAttribute("href") ?? "", window.location.origin);
+    expect(href.pathname).toBe("/api/v1/orgs/org1/audit");
+    expect(Object.fromEntries(href.searchParams)).toEqual({
+      actor: "u1",
+      action: "run.trigger",
+      targetType: "release/v1 & beta",
+      targetId: "123",
+      from: "2026-11-01T00:00:00Z",
+      to: "2026-12-01T00:00:00Z",
+      format: "csv",
+    });
+  });
+
+  it("export link has download attribute", async () => {
+    signedIn();
+    renderRoute("/orgs/org1/audit");
+
+    expect(await screen.findByRole("link", EXPORT_NAME)).toHaveAttribute("download");
+  });
+
+  it("the CSV answer is a text/csv attachment whose first line is the header row", async () => {
+    signedIn();
+    renderRoute("/orgs/org1/audit");
+    const link = await screen.findByRole("link", EXPORT_NAME);
+
+    const response = await fetch(new URL(link.getAttribute("href") ?? "", window.location.origin));
+
+    expect(response.headers.get("content-type")).toBe("text/csv; charset=utf-8");
+    expect(response.headers.get("content-disposition")).toBe('attachment; filename="audit-org1.csv"');
+    expect((await response.text()).split("\r\n")[0]).toBe(
+      "id,created_at,actor_type,actor_id,action,target_type,target_id,metadata,ip,user_agent",
+    );
+  });
+
+  it("editor sees NoAccessState, no table and no export link", async () => {
+    signedIn("EDITOR");
+    renderRoute("/orgs/org1/audit");
+
+    expect(await screen.findByText(NO_ACCESS)).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Audit events" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", EXPORT_NAME)).not.toBeInTheDocument();
+  });
+
+  it("no export link while from is after to, since the API would answer 400", async () => {
+    signedIn();
+    renderRoute("/orgs/org1/audit?from=2026-12-02&to=2026-12-01");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("From must be on or before To");
+    expect(screen.queryByRole("link", EXPORT_NAME)).not.toBeInTheDocument();
+  });
+
+  it("no export link when the flag is off", async () => {
+    signedIn("ADMIN", []);
+    renderRoute("/orgs/org1/audit");
+
+    expect(await screen.findByText(NOT_AVAILABLE)).toBeInTheDocument();
+    expect(screen.queryByRole("link", EXPORT_NAME)).not.toBeInTheDocument();
+  });
+
+  it("no export link while the flag is pending", async () => {
+    server.use(
+      http.get(ME_PATH, ({ request }) =>
+        new URL(request.url).searchParams.has("orgId") ? new Promise<never>(() => {}) : HttpResponse.json(me()),
+      ),
+    );
+    renderRoute("/orgs/org1/audit");
+
+    expect(await screen.findByText("Loading audit events…")).toBeInTheDocument();
+    expect(screen.queryByRole("link", EXPORT_NAME)).not.toBeInTheDocument();
+  });
+
+  it("no export link when the flag request failed", async () => {
+    server.use(
+      http.get(ME_PATH, ({ request }) =>
+        new URL(request.url).searchParams.has("orgId") ? HttpResponse.json(ORG_SCOPED_FAILURE, { status: 500 }) : HttpResponse.json(me()),
+      ),
+    );
+    renderRoute("/orgs/org1/audit");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("INTERNAL");
+    expect(screen.queryByRole("link", EXPORT_NAME)).not.toBeInTheDocument();
+  });
+});
