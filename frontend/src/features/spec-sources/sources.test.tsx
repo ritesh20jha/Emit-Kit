@@ -8,22 +8,11 @@ import { projectHandlers } from "@/test/msw/handlers/projects";
 import { defaultSource, multiSpecHandlers, repoSource, urlSource } from "@/test/msw/handlers/spec-sources";
 import { server } from "@/test/msw/server";
 import { renderRoute } from "@/test/renderRoute";
+import { stubWidth } from "@/test/spec-source-dom";
 
 const LIST = "/api/v1/projects/:id/spec-sources";
 
-/**
- * A viewport at least 768px wide, so the table shows. jsdom has no matchMedia, and the shared stub answers only
- * max-width queries. `stubWidth(false)` answers false for every query, so the card list shows.
- */
-function stubWidth(wide: boolean) {
-  window.matchMedia = ((query: string) => ({
-    matches: wide && /min-width:\s*768px/.test(query),
-    media: query,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  })) as unknown as typeof window.matchMedia;
-}
-
+// A viewport at least 768px wide, so the table shows. stubWidth(false) shows the card list instead.
 beforeEach(() => {
   stubWidth(true);
   server.use(...projectHandlers);
@@ -32,6 +21,11 @@ beforeEach(() => {
 /** The value of one labelled field in a card. */
 function field(card: HTMLElement, label: string): HTMLElement {
   return within(card).getByText(label, { selector: "dt" }).nextElementSibling as HTMLElement;
+}
+
+/** The labels of a card's entries, in order. The Actions label is sr-only, so it is read from the text content. */
+function entryLabels(card: HTMLElement): string[] {
+  return Array.from(card.querySelectorAll("dt"), (term) => term.textContent ?? "");
 }
 
 /** The settings page's Spec sources panel, the region the page's content lives in. */
@@ -280,4 +274,20 @@ test("with SPEC_URL off a URL source has no Edit button, and the other sources k
   await screen.findByRole("button", { name: "Edit Ledger" });
   expect(screen.queryByRole("button", { name: "Edit Billing" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Edit Main spec" })).toBeInTheDocument();
+});
+
+test("on a narrow screen a row with no actions has no Actions entry, and an editable row has one", async () => {
+  stubWidth(false);
+  server.use(...multiSpecHandlers("ADMIN"));
+  renderRoute("/projects/p1/settings/sources");
+
+  const list = await screen.findByRole("list", { name: "Spec sources list" });
+  // The Edit button appears once CONFIG_EDIT is known, so wait for it before reading the cards.
+  await screen.findByRole("button", { name: "Edit Ledger" });
+  // With SPEC_URL off the URL row has no Edit, so its card has no Actions entry.
+  const billing = within(list).getByText("Billing").closest("li") as HTMLElement;
+  expect(entryLabels(billing)).not.toContain("Actions");
+  const ledger = within(list).getByText("Ledger").closest("li") as HTMLElement;
+  expect(entryLabels(ledger)).toContain("Actions");
+  expect(within(ledger).getByRole("button", { name: "Edit Ledger" })).toBeInTheDocument();
 });

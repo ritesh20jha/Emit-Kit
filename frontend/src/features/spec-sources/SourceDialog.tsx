@@ -2,7 +2,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { type RefObject, useId, useState } from "react";
 import { Controller, FormProvider, useForm, useWatch } from "react-hook-form";
 import { AppError, failureFeedback } from "@/lib/api/appError";
-import type { components } from "@/lib/api/generated/schema";
 import { Button, Dialog, FieldError, FormField, Input, SecretField, Select, toast } from "@/ui";
 import type { SpecSource } from "./api";
 import {
@@ -15,14 +14,13 @@ import {
   createSourceSchema,
   EMPTY_SOURCE_VALUES,
   editSourceSchema,
+  KIND_LABEL,
   SOURCE_FIELDS,
   type SourceFormValues,
   sourceToValues,
   toCreateRequest,
   toUpdateRequest,
 } from "./sources-schemas";
-
-type SpecSourceKind = components["schemas"]["SpecSourceKind"];
 
 /** One save: the request for the mode the dialog is in. */
 type SaveRequest = { create: CreateSpecSourceRequest } | { update: UpdateSpecSourceRequest };
@@ -31,8 +29,6 @@ interface SaveHandlers {
   onSuccess: () => void;
   onError: (error: unknown) => void;
 }
-
-const KIND_LABELS: Record<SpecSourceKind, string> = { REPO_FILE: "Repository file", URL: "URL" };
 
 export interface SourceDialogProps {
   open: boolean;
@@ -122,7 +118,7 @@ function SourceForm({ formId, source, urlEnabled, onSave, onDone }: SourceFormPr
   const headerErrorId = useId();
   const kindOptions = (["REPO_FILE", "URL"] as const)
     .filter((value) => value === "REPO_FILE" || urlEnabled || value === source?.kind)
-    .map((value) => ({ value, label: KIND_LABELS[value] }));
+    .map((value) => ({ value, label: KIND_LABEL[value] }));
 
   function submit(values: SourceFormValues) {
     setAlert(null);
@@ -161,7 +157,7 @@ function SourceForm({ formId, source, urlEnabled, onSave, onDone }: SourceFormPr
 
   return (
     <FormProvider {...form}>
-      <form id={formId} noValidate onSubmit={form.handleSubmit(submit)} className="flex flex-col gap-4">
+      <form id={formId} noValidate onSubmit={form.handleSubmit(submit, () => setAlert(null))} className="flex flex-col gap-4">
         <FormField name="name" label="Name">
           <Input autoComplete="off" />
         </FormField>

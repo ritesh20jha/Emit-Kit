@@ -1,19 +1,21 @@
 import { z } from "zod";
-import type { components } from "@/lib/api/generated/schema";
 import type { SpecSource } from "./api";
+import type { CreateSpecSourceRequest, UpdateSpecSourceRequest } from "./sources-api";
 
-type CreateSpecSourceRequest = components["schemas"]["CreateSpecSourceRequest"];
-type UpdateSpecSourceRequest = components["schemas"]["UpdateSpecSourceRequest"];
+/** The kind's name, as the dialog and the list show it. */
+export const KIND_LABEL: Record<SpecSource["kind"], string> = { REPO_FILE: "Repository file", URL: "URL" };
 
 /** The slug rule the server applies (SpecSourceService). */
 const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const PACKAGE_SUFFIX = /^[a-z0-9-]{1,30}$/;
 const SPEC_FILE = /\.(yaml|yml|json)$/i;
-/** One `Name: value` line. Stricter than the server needs, so the form never sends a line it would refuse. */
+/** One `Name: value` line, the server's rule (SpecSourceService). */
 const HEADER_LINE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+:[ \t]*[\x21-\x7e][\x20-\x7e\t]*$/;
 const SPEC_PATH_MAX = 255;
 const URL_MAX = 2048;
 const HEADER_MAX = 1024;
+/** Header names the server refuses to send, in lower case. */
+const REFUSED_HEADERS = new Set(["host", "content-length", "transfer-encoding", "connection", "cookie", "proxy-authorization"]);
 
 const fields = z.object({
   name: z.string().trim().min(1, "Enter a name.").max(100, "Use at most 100 characters."),
@@ -82,6 +84,8 @@ function sourceRules(mode: "create" | "edit") {
       if (value.urlAuthHeader.length > HEADER_MAX) issue("urlAuthHeader", `Use at most ${HEADER_MAX} characters.`);
       else if (!HEADER_LINE.test(value.urlAuthHeader)) {
         issue("urlAuthHeader", "Use the form Name: value on one line, such as Authorization: Bearer <token>.");
+      } else if (REFUSED_HEADERS.has(value.urlAuthHeader.slice(0, value.urlAuthHeader.indexOf(":")).toLowerCase())) {
+        issue("urlAuthHeader", "That header cannot be set. Use another header name.");
       }
     }
   });

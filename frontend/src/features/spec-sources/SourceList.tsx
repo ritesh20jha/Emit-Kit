@@ -1,8 +1,7 @@
 import { formatDate } from "@/lib/utils/dates";
 import { Badge, Button, type ResponsiveColumn, ResponsiveTable, StatusPill } from "@/ui";
 import type { SpecSource } from "./api";
-
-const KIND_LABEL: Record<SpecSource["kind"], string> = { REPO_FILE: "Repository file", URL: "URL" };
+import { KIND_LABEL } from "./sources-schemas";
 
 export interface SourceListProps {
   sources: SpecSource[];
@@ -57,12 +56,17 @@ export function SourceList({ sources, onEdit, isEditable = () => true }: SourceL
       rowKey={(source) => source.id}
       renderCard={(source) => (
         <dl className="flex flex-col gap-2 text-sm">
-          {columns.map((column) => (
-            <div key={column.key} className="flex min-w-0 flex-col gap-0.5">
-              <dt className="text-fg-muted">{column.header}</dt>
-              <dd className="min-w-0">{column.cell(source)}</dd>
-            </div>
-          ))}
+          {columns.flatMap((column) => {
+            // A cell with nothing in it (no actions for this row) gets no entry, not an empty one.
+            const content = column.cell(source);
+            if (!content) return [];
+            return [
+              <div key={column.key} className="flex min-w-0 flex-col gap-0.5">
+                <dt className="text-fg-muted">{column.header}</dt>
+                <dd className="min-w-0">{content}</dd>
+              </div>,
+            ];
+          })}
         </dl>
       )}
     />

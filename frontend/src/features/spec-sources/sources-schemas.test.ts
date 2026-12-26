@@ -135,6 +135,16 @@ describe("create rules", () => {
     expect(message).not.toContain("s3cret-token");
   });
 
+  test("a header the server refuses to send is rejected, whatever its case, and the message never repeats the value", () => {
+    const refused = ["Host: evil.test", "content-length: 5", "TRANSFER-ENCODING: chunked", "Connection: close", "cookie: a=s3cret-token", "Proxy-Authorization: Basic s3cret-token"];
+    for (const line of refused) {
+      const [message] = problems(createSourceSchema, { ...urlValues, urlAuthHeader: line });
+      expect(message, line).toMatch(/^urlAuthHeader: That header cannot be set/);
+      expect(message, line).not.toContain("s3cret-token");
+    }
+    expect(problems(createSourceSchema, { ...urlValues, urlAuthHeader: "X-Host-Hint: a" })).toEqual([]);
+  });
+
   test("the fields of the other kind are neither validated nor needed", () => {
     expect(problems(createSourceSchema, { ...repoValues, url: "http://not-checked", urlAuthHeader: "bad" })).toEqual([]);
     expect(problems(createSourceSchema, { ...urlValues, specPath: "not-checked.txt" })).toEqual([]);

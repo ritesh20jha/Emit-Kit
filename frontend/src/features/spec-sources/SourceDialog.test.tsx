@@ -8,6 +8,7 @@ import { projectHandlers } from "@/test/msw/handlers/projects";
 import { defaultSource, repoSource, urlSource } from "@/test/msw/handlers/spec-sources";
 import { server } from "@/test/msw/server";
 import { renderRoute } from "@/test/renderRoute";
+import { stubRadixSelectApis, stubWidth } from "@/test/spec-source-dom";
 import { toast } from "@/ui";
 
 type SpecSource = components["schemas"]["SpecSourceView"];
@@ -18,19 +19,7 @@ const LIST = "/api/v1/projects/:id/spec-sources";
 const PAGE = "/projects/p1/settings/sources";
 const DEFAULT_LIST = [defaultSource, urlSource, repoSource];
 
-function stubWidth(wide: boolean) {
-  window.matchMedia = ((query: string) => ({
-    matches: wide && /min-width:\s*768px/.test(query),
-    media: query,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  })) as unknown as typeof window.matchMedia;
-}
-
-// jsdom lacks the pointer-capture and scroll APIs that Radix Select calls when it opens.
-Element.prototype.hasPointerCapture = () => false;
-Element.prototype.releasePointerCapture = () => {};
-Element.prototype.scrollIntoView = () => {};
+stubRadixSelectApis();
 
 let consoleSpies: ReturnType<typeof vi.spyOn>[] = [];
 
@@ -569,4 +558,41 @@ test("when the opener row is gone after the save, focus returns to the Add butto
   await submit(user, dialog, "Save");
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(screen.getByRole("button", { name: "Add source" })).toHaveFocus();
+});
+
+test("a later submit that fails client validation clears the server alert", async () => {
+  const user = userEvent.setup();
+  setup({ postAnswer: problem(400, { code: "VALIDATION_FAILED", detail: "Not accepted." }) });
+  await openPage();
+
+  const dialog = await openAdd(user);
+  await fillRepo(user, dialog, LEDGER_BODY);
+  await submit(user, dialog, "Add source");
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("Not accepted.");
+
+  await user.clear(within(dialog).getByLabelText("Spec file path"));
+  await submit(user, dialog, "Add source");
+  expect(await within(dialog).findByText("Enter the path to the spec file.")).toBeInTheDocument();
+  expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+});
+
+test("after a save and close, no mutation in the query client's cache holds the header value", async () => {
+  const user = userEvent.setup();
+  setup({ flags: ["MULTI_SPEC", "SPEC_URL"] });
+  const router = renderRoute(PAGE);
+  await screen.findByRole("region", { name: "Spec sources list" });
+
+  const dialog = await openAdd(user);
+  await pickKind(user, dialog, "URL");
+  await user.type(within(dialog).getByLabelText("Name"), "Ledger API");
+  await user.type(within(dialog).getByLabelText("Slug"), "ledger-api");
+  await user.type(within(dialog).getByLabelText("Spec URL"), "https://api.example.test/openapi.yaml");
+  await user.type(within(dialog).getByLabelText("Auth header"), "Authorization: Bearer s3cr3t-value");
+  await submit(user, dialog, "Add source");
+  expect(await screen.findByText("Spec source added")).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+  const { queryClient } = router.options.context;
+  const held = queryClient.getMutationCache().getAll().map((mutation) => JSON.stringify(mutation.state.variables ?? null));
+  expect(held.join("\n")).not.toContain("s3cr3t-value");
 });

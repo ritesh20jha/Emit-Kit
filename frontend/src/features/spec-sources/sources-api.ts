@@ -9,9 +9,9 @@ export type CreateSpecSourceRequest = components["schemas"]["CreateSpecSourceReq
 export type UpdateSpecSourceRequest = components["schemas"]["UpdateSpecSourceRequest"];
 
 /**
- * Adds a source. The project is read again when it settles, which refreshes the list (it sits under the project's
- * key). The promise is returned so the caller closes its dialog after the refresh. gcTime 0 drops the request,
- * which may hold a header, once nothing observes it.
+ * Adds a source. On success the project is read again, which refreshes the list (it sits under the project's key).
+ * The promise is returned so the caller closes its dialog after the refresh. gcTime 0 drops the request, which may
+ * hold a header, once nothing observes it.
  */
 export function useCreateSpecSource(projectId: string) {
   const queryClient = useQueryClient();
