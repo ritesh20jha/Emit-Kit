@@ -285,17 +285,31 @@ class SRC04PerSourcePipelineIT {
             new SpecSource(
                 null, project.getId(), "remote", "remote", SpecSourceKind.URL, null, URL_SOURCE));
     GenerationRun run = queueRun(remote, T1);
+    // The repository name is invalid, so the URL check must come before the name check.
+    Project badRepo =
+        new Project(
+            null,
+            project.getOrgId(),
+            "not a repo",
+            SPEC_PATH,
+            BRANCH,
+            OutputMode.APPEND,
+            project.getCreatedBy());
 
     // The supplier throws, so any VCS use fails the test.
     StepResult result =
         new FetchSpecStep(runs, transactions)
             .execute(
-                context(
+                new RunContext(
                     reload(run.getId()),
-                    remote,
+                    badRepo,
+                    config,
                     () -> {
                       throw new AssertionError("a URL source must not reach the VCS");
-                    }));
+                    },
+                    RunLogger.NOOP,
+                    new CancellationRegistry(runs),
+                    remote));
 
     assertThat(result)
         .isEqualTo(
