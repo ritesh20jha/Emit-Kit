@@ -873,6 +873,119 @@
         ],
         "type": "string"
       },
+      "DlqActionOutcome": {
+        "enum": [
+          "REQUEUED",
+          "DISCARDED"
+        ],
+        "type": "string"
+      },
+      "DlqActionRequest": {
+        "properties": {
+          "messageId": {
+            "maxLength": 255,
+            "minLength": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "messageId"
+        ],
+        "type": "object"
+      },
+      "DlqActionResponse": {
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/DlqActionOutcome"
+          },
+          "messageId": {
+            "type": "string"
+          },
+          "queue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "messageId",
+          "queue"
+        ],
+        "type": "object"
+      },
+      "DlqListResponse": {
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/DlqMessageView"
+            },
+            "type": "array"
+          },
+          "queue": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "messages",
+          "queue",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "DlqMessageView": {
+        "properties": {
+          "deathCount": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "deathReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "exchange": {
+            "type": "string"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "jobId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "messageId": {
+            "type": "string"
+          },
+          "routingKey": {
+            "type": "string"
+          },
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "deathCount",
+          "deathReason",
+          "exchange",
+          "headers",
+          "jobId",
+          "messageId",
+          "routingKey",
+          "runId"
+        ],
+        "type": "object"
+      },
       "FeatureFlag": {
         "enum": [
           "MULTI_SPEC",
@@ -3011,6 +3124,119 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/admin/dlq": {
+      "get": {
+        "operationId": "listDeadLetters",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "queue",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DlqListResponse"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Peek up to 50 messages of a dead-letter queue without changing it",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/admin/dlq/{queue}/discard": {
+      "post": {
+        "operationId": "discardDeadLetter",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "queue",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DlqActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DlqActionResponse"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Remove one dead-lettered message for good, audited",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/admin/dlq/{queue}/requeue": {
+      "post": {
+        "operationId": "requeueDeadLetter",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "queue",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DlqActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DlqActionResponse"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Send one dead-lettered message back to its queue, audited",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
     "/admin/health": {
       "get": {
         "operationId": "health",
