@@ -873,6 +873,38 @@
         ],
         "type": "string"
       },
+      "DlqActionRequest": {
+        "properties": {
+          "messageId": {
+            "maxLength": 255,
+            "minLength": 0,
+            "type": "string"
+          }
+        },
+        "required": [
+          "messageId"
+        ],
+        "type": "object"
+      },
+      "DlqActionResponse": {
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/Outcome"
+          },
+          "messageId": {
+            "type": "string"
+          },
+          "queue": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "messageId",
+          "queue"
+        ],
+        "type": "object"
+      },
       "DlqListResponse": {
         "properties": {
           "messages": {
@@ -1590,6 +1622,13 @@
           "slug"
         ],
         "type": "object"
+      },
+      "Outcome": {
+        "enum": [
+          "REQUEUED",
+          "DISCARDED"
+        ],
+        "type": "string"
       },
       "OutputKind": {
         "enum": [
@@ -3104,6 +3143,88 @@
           }
         },
         "summary": "Peek up to 50 messages of a dead-letter queue without changing it",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/admin/dlq/{queue}/discard": {
+      "post": {
+        "operationId": "discard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "queue",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DlqActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DlqActionResponse"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Remove one dead-lettered message for good, audited",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/admin/dlq/{queue}/requeue": {
+      "post": {
+        "operationId": "requeue",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "queue",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DlqActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DlqActionResponse"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Send one dead-lettered message back to its queue, audited",
         "tags": [
           "Admin"
         ]

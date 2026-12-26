@@ -3,32 +3,56 @@ package dev.emitkit.api.admin.health;
 import static dev.emitkit.common.flags.FeatureFlag.OPS_HEALTH;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.rabbitmq.client.AMQP;
 import com.rabbitmq.client.Channel;
+import com.rabbitmq.client.GetResponse;
 import dev.emitkit.api.GitHubTestCredentials;
 import dev.emitkit.api.PostgresTestConfig;
 import dev.emitkit.api.RabbitTestConfig;
 import dev.emitkit.api.RedisTestConfig;
+import dev.emitkit.api.audit.AuditRecorder;
 import dev.emitkit.api.auth.EmitKitUser;
 import dev.emitkit.api.flags.FlagTestSupport;
 import dev.emitkit.api.flags.FlagTestSupport.FlagSwitch;
+import dev.emitkit.common.id.Ids;
 import dev.emitkit.common.messaging.Queues;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.AmqpAdmin;
+import org.springframework.amqp.core.BindingBuilder;
+import org.springframework.amqp.core.DirectExchange;
+import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.QueueBuilder;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,12 +64,20 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
- * HLT-03: {@code GET /api/v1/admin/dlq} peeks the dead-lettered messages of a queue over AMQP.
- * Behind {@link dev.emitkit.api.admin.PlatformAdmin} and the {@code OPS_HEALTH} global flag.
+ * HLT-03: {@code GET /api/v1/admin/dlq} peeks the dead-lettered messages of a queue over AMQP, and
+ * {@code POST .../requeue} and {@code POST .../discard} act on one of them, each audited at
+ * platform scope. Behind {@link dev.emitkit.api.admin.PlatformAdmin} and the {@code OPS_HEALTH}
+ * global flag.
  */
 @SpringBootTest(
     properties = {
@@ -71,8 +103,10 @@ class HLT03DlqIT {
     }
   }
 
+  private static final JsonMapper JSON = JsonMapper.builder().build();
   private static final String DLQ = "/api/v1/admin/dlq";
   private static final String PAYLOAD_RUN = "{\"runId\":\"01JXRUN1\",\"kind\":\"generation\"}";
+  private static final String REFUSING_FUNCTION = "hlt03_refuse_audit";
 
   @Autowired private MockMvc mvc;
   @Autowired private UserRepository users;
@@ -80,6 +114,8 @@ class HLT03DlqIT {
   @Autowired private FlagSwitch flags;
   @Autowired private AmqpAdmin rabbitAdmin;
   @Autowired private ConnectionFactory connectionFactory;
+  @Autowired private PlatformTransactionManager transactions;
+  @MockitoSpyBean private AuditRecorder recorder;
 
   private User caller;
   private User admin;
@@ -99,8 +135,12 @@ class HLT03DlqIT {
         .update();
 
     declareDeadLetterQueues();
+    declareJobsTopology();
+    declarePublishTopology();
     rabbitAdmin.purgeQueue(Queues.DLQ);
     rabbitAdmin.purgeQueue(Queues.PUBLISH_DLQ);
+    rabbitAdmin.purgeQueue(Queues.JOBS_QUEUE);
+    rabbitAdmin.purgeQueue(Queues.PUBLISH_QUEUE);
   }
 
   @AfterEach
@@ -229,7 +269,8 @@ class HLT03DlqIT {
         .andExpect(jsonPath("$.messages[0].messageId").value("2cf24dba5fb0a30e26e83b2ac5b9e29e"))
         .andExpect(jsonPath("$.messages[0].headers['x-attempt']").value("3"))
         .andExpect(jsonPath("$.messages[0].headers['x-note']").value("retry later"))
-        .andExpect(jsonPath("$.messages[0].headers['x-empty']").value(nullValue()))
+        .andExpect(jsonPath("$.messages[0].headers.length()").value(2))
+        .andExpect(jsonPath("$.messages[0].headers['x-empty']").doesNotExist())
         .andExpect(jsonPath("$.messages[0].headers['x-death']").doesNotExist());
   }
 
@@ -242,6 +283,22 @@ class HLT03DlqIT {
         .andExpect(jsonPath("$.queue").value(Queues.PUBLISH_DLQ))
         .andExpect(jsonPath("$.messages[0].messageId").value("p-1"))
         .andExpect(jsonPath("$.messages[0].runId").value(nullValue()));
+  }
+
+  @Test
+  void list_declaredLaterAfterBeingMissing_worksAgain() throws Exception {
+    rabbitAdmin.deleteQueue(Queues.PUBLISH_DLQ);
+    try {
+      mvc.perform(get(DLQ).param("queue", Queues.PUBLISH_DLQ).with(signedInAs(admin)))
+          .andExpect(status().is5xxServerError())
+          .andExpect(jsonPath("$.code").value("INTERNAL"));
+    } finally {
+      rabbitAdmin.declareQueue(QueueBuilder.durable(Queues.PUBLISH_DLQ).build());
+    }
+
+    mvc.perform(get(DLQ).param("queue", Queues.PUBLISH_DLQ).with(signedInAs(admin)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.messages.length()").value(0));
   }
 
   @Test
@@ -265,16 +322,340 @@ class HLT03DlqIT {
         .andExpect(status().isNotFound());
   }
 
+  @Test
+  void requeue_publishesToJobsQueueAndAcksDlq() throws Exception {
+    String id = newId();
+    publish(Queues.DLQ, id, PAYLOAD_RUN, Map.of());
+
+    requeue(Queues.DLQ, id, admin)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.queue").value(Queues.DLQ))
+        .andExpect(jsonPath("$.messageId").value(id))
+        .andExpect(jsonPath("$.action").value("REQUEUED"));
+
+    GetResponse job = fetch(Queues.JOBS_QUEUE);
+    assertThat(job).isNotNull();
+    assertThat(job.getProps().getMessageId()).isEqualTo(id);
+    assertThat(text(job)).isEqualTo(PAYLOAD_RUN);
+    assertThat(readyCount(Queues.JOBS_QUEUE)).isZero();
+    assertThat(readyCount(Queues.DLQ)).isZero();
+  }
+
+  @Test
+  void requeue_publishDlq_goesToPublishJobs() throws Exception {
+    String id = newId();
+    publish(Queues.PUBLISH_DLQ, id, "{\"jobId\":\"j-1\"}", Map.of());
+
+    requeue(Queues.PUBLISH_DLQ, id, admin).andExpect(status().isOk());
+
+    GetResponse job = fetch(Queues.PUBLISH_QUEUE);
+    assertThat(job).isNotNull();
+    assertThat(job.getProps().getMessageId()).isEqualTo(id);
+    assertThat(readyCount(Queues.JOBS_QUEUE)).isZero();
+    assertThat(readyCount(Queues.PUBLISH_DLQ)).isZero();
+  }
+
+  @Test
+  void requeue_keepsOtherHeadersAndPropertiesAndDropsXDeath() throws Exception {
+    String id = newId();
+    Map<String, Object> headers = new LinkedHashMap<>(deathHeaders("rejected", 2));
+    headers.put("x-attempt", "3");
+    AMQP.BasicProperties properties =
+        new AMQP.BasicProperties.Builder()
+            .messageId(id)
+            .contentType("application/json")
+            .type("generation")
+            .correlationId("c-1")
+            .headers(headers)
+            .build();
+    publishWith(Queues.DLQ, properties, PAYLOAD_RUN);
+
+    requeue(Queues.DLQ, id, admin).andExpect(status().isOk());
+
+    AMQP.BasicProperties moved = fetch(Queues.JOBS_QUEUE).getProps();
+    assertThat(moved.getMessageId()).isEqualTo(id);
+    assertThat(moved.getContentType()).isEqualTo("application/json");
+    assertThat(moved.getType()).isEqualTo("generation");
+    assertThat(moved.getCorrelationId()).isEqualTo("c-1");
+    assertThat(moved.getHeaders().get("x-attempt").toString()).isEqualTo("3");
+    assertThat(moved.getHeaders()).doesNotContainKey("x-death");
+  }
+
+  @Test
+  void requeue_publishFails_messageStaysInDlqAndNoAuditRow() throws Exception {
+    String id = newId();
+    publish(Queues.DLQ, id, PAYLOAD_RUN, Map.of());
+    rabbitAdmin.deleteExchange(Queues.JOBS_EXCHANGE);
+    try {
+      requeue(Queues.DLQ, id, admin).andExpect(status().is5xxServerError());
+    } finally {
+      declareJobsTopology();
+    }
+
+    assertThat(readyCount(Queues.DLQ)).isEqualTo(1);
+    assertThat(rowsForTarget(id)).isEmpty();
+  }
+
+  @Test
+  void requeue_noQueueBound_keepsMessageAndWritesNoAuditRow() throws Exception {
+    String id = newId();
+    publish(Queues.DLQ, id, PAYLOAD_RUN, Map.of());
+    // Deleting the queue drops its binding; the exchange itself stays declared.
+    rabbitAdmin.deleteQueue(Queues.JOBS_QUEUE);
+    try {
+      requeue(Queues.DLQ, id, admin).andExpect(status().is5xxServerError());
+    } finally {
+      declareJobsTopology();
+    }
+
+    assertThat(readyCount(Queues.DLQ)).isEqualTo(1);
+    assertThat(rowsForTarget(id)).isEmpty();
+  }
+
+  @Test
+  void actionOnSecondOfThree_otherTwoStayInOrder() throws Exception {
+    String first = newId();
+    String second = newId();
+    String third = newId();
+    publish(Queues.DLQ, first, PAYLOAD_RUN, Map.of());
+    publish(Queues.DLQ, second, PAYLOAD_RUN, Map.of());
+    publish(Queues.DLQ, third, PAYLOAD_RUN, Map.of());
+
+    discard(Queues.DLQ, second, admin).andExpect(status().isOk());
+
+    mvc.perform(get(DLQ).param("queue", Queues.DLQ).with(signedInAs(admin)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.messages.length()").value(2))
+        .andExpect(jsonPath("$.messages[0].messageId").value(first))
+        .andExpect(jsonPath("$.messages[1].messageId").value(third));
+    assertThat(readyCount(Queues.DLQ)).isEqualTo(2);
+  }
+
+  @Test
+  void concurrentRequeueOfTheSameMessage_publishesOnce() throws Exception {
+    String id = newId();
+    publish(Queues.DLQ, id, PAYLOAD_RUN, Map.of());
+    CyclicBarrier start = new CyclicBarrier(2);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      Callable<Integer> attempt =
+          () -> {
+            start.await();
+            return requeue(Queues.DLQ, id, admin).andReturn().getResponse().getStatus();
+          };
+      Future<Integer> one = pool.submit(attempt);
+      Future<Integer> two = pool.submit(attempt);
+
+      assertThat(List.of(one.get(30, TimeUnit.SECONDS), two.get(30, TimeUnit.SECONDS)))
+          .containsExactlyInAnyOrder(200, 404);
+    } finally {
+      pool.shutdownNow();
+    }
+    assertThat(readyCount(Queues.JOBS_QUEUE)).isEqualTo(1);
+    assertThat(readyCount(Queues.DLQ)).isZero();
+  }
+
+  @Test
+  void discard_acksAndRemovesTheMessage() throws Exception {
+    String id = newId();
+    publish(Queues.DLQ, id, PAYLOAD_RUN, Map.of());
+
+    discard(Queues.DLQ, id, admin)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.action").value("DISCARDED"));
+
+    assertThat(readyCount(Queues.DLQ)).isZero();
+    assertThat(readyCount(Queues.JOBS_QUEUE)).isZero();
+  }
+
+  @Test
+  void discard_writesOneDiscardRowWithNoOrgAndNullRunId() throws Exception {
+    String id = newId();
+    publish(Queues.DLQ, id, "not json", Map.of());
+
+    discard(Queues.DLQ, id, admin).andExpect(status().isOk());
+
+    List<Map<String, Object>> rows = rowsForTarget(id);
+    assertThat(rows).hasSize(1);
+    assertPlatformRow(rows.getFirst(), admin, "dlq.discard", id);
+    assertThat(metadata(rows.getFirst()).get("queue").asString()).isEqualTo(Queues.DLQ);
+    assertThat(metadata(rows.getFirst()).get("runId").isNull()).isTrue();
+  }
+
+  @Test
+  void requeue_writesPlatformScopeAuditRowWithRunId() throws Exception {
+    String id = newId();
+    publish(Queues.DLQ, id, PAYLOAD_RUN, Map.of());
+
+    requeue(Queues.DLQ, id, admin).andExpect(status().isOk());
+
+    List<Map<String, Object>> rows = rowsForTarget(id);
+    assertThat(rows).hasSize(1);
+    assertPlatformRow(rows.getFirst(), admin, "dlq.requeue", id);
+    assertThat(metadata(rows.getFirst()).get("queue").asString()).isEqualTo(Queues.DLQ);
+    assertThat(metadata(rows.getFirst()).get("runId").asString()).isEqualTo("01JXRUN1");
+  }
+
+  @Test
+  void auditFailure_rollsBackTheAmqpAck() throws Exception {
+    String id = newId();
+    publish(Queues.DLQ, id, PAYLOAD_RUN, Map.of());
+    new TransactionTemplate(transactions)
+        .executeWithoutResult(status ->
+            doThrow(new IllegalStateException("audit store unavailable"))
+                .when(recorder)
+                .record(any(), any(), any(), eq(id), any()));
+
+    requeue(Queues.DLQ, id, admin).andExpect(status().is5xxServerError());
+
+    assertThat(readyCount(Queues.DLQ)).isEqualTo(1);
+    assertThat(readyCount(Queues.JOBS_QUEUE)).isZero();
+    assertThat(rowsForTarget(id)).isEmpty();
+  }
+
+  @Test
+  void auditInsertFailsAtFlush_messageStaysInDlq() throws Exception {
+    String id = newId();
+    publish(Queues.DLQ, id, PAYLOAD_RUN, Map.of());
+    refuseAuditRowsFor(id, false);
+    try {
+      discard(Queues.DLQ, id, admin).andExpect(status().is5xxServerError());
+    } finally {
+      dropAuditRefusal();
+    }
+
+    assertThat(readyCount(Queues.DLQ)).isEqualTo(1);
+    assertThat(rowsForTarget(id)).isEmpty();
+  }
+
+  @Test
+  void commitFailsAfterTheAck_logsAnErrorWithTheMessageId() throws Exception {
+    String id = newId();
+    publish(Queues.DLQ, id, PAYLOAD_RUN, Map.of());
+    Logger logger = (Logger) LoggerFactory.getLogger(DlqService.class);
+    ListAppender<ILoggingEvent> log = new ListAppender<>();
+    log.start();
+    logger.addAppender(log);
+    refuseAuditRowsFor(id, true);
+    try {
+      discard(Queues.DLQ, id, admin).andExpect(status().is5xxServerError());
+    } finally {
+      dropAuditRefusal();
+      logger.detachAppender(log);
+    }
+
+    // The ack went out before the commit failed, so the message is gone and the row was rolled
+    // back.
+    assertThat(readyCount(Queues.DLQ)).isZero();
+    assertThat(rowsForTarget(id)).isEmpty();
+    assertThat(log.list)
+        .anySatisfy(event -> {
+          assertThat(event.getLevel()).isEqualTo(Level.ERROR);
+          assertThat(event.getFormattedMessage()).contains(id).contains("dlq.discard");
+        });
+  }
+
+  @Test
+  void unknownMessageId_returns404AndLeavesQueueIntact() throws Exception {
+    String id = newId();
+    publish(Queues.DLQ, id, PAYLOAD_RUN, Map.of());
+
+    discard(Queues.DLQ, "nope", admin).andExpect(status().isNotFound());
+
+    assertThat(readyCount(Queues.DLQ)).isEqualTo(1);
+  }
+
+  @Test
+  void unknownQueueOnAction_returns404() throws Exception {
+    discard(Queues.JOBS_QUEUE, "m-1", admin)
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+  }
+
+  @Test
+  void blankMessageId_returns400() throws Exception {
+    for (String action : List.of("requeue", "discard")) {
+      mvc.perform(
+              post(DLQ + "/" + Queues.DLQ + "/" + action)
+                  .contentType(APPLICATION_JSON)
+                  .content("{\"messageId\":\" \"}")
+                  .with(csrf())
+                  .with(signedInAs(admin)))
+          .andExpect(status().isBadRequest())
+          .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+  }
+
+  @Test
+  void actions_nonAdmin_returns404() throws Exception {
+    String id = newId();
+    publish(Queues.DLQ, id, PAYLOAD_RUN, Map.of());
+
+    requeue(Queues.DLQ, id, caller).andExpect(status().isNotFound());
+    discard(Queues.DLQ, id, caller).andExpect(status().isNotFound());
+
+    assertThat(readyCount(Queues.DLQ)).isEqualTo(1);
+  }
+
+  @Test
+  void actions_anonymous_returns401() throws Exception {
+    mvc.perform(
+            post(DLQ + "/" + Queues.DLQ + "/discard")
+                .contentType(APPLICATION_JSON)
+                .content("{\"messageId\":\"m-1\"}")
+                .with(csrf()))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+  }
+
+  @Test
+  void actions_flagOff_returns404_forAdmin() throws Exception {
+    String id = newId();
+    publish(Queues.DLQ, id, PAYLOAD_RUN, Map.of());
+    flags.set(OPS_HEALTH, false);
+
+    requeue(Queues.DLQ, id, admin).andExpect(status().isNotFound());
+    discard(Queues.DLQ, id, admin).andExpect(status().isNotFound());
+
+    assertThat(readyCount(Queues.DLQ)).isEqualTo(1);
+  }
+
   private void declareDeadLetterQueues() {
     rabbitAdmin.declareQueue(QueueBuilder.durable(Queues.DLQ).build());
     rabbitAdmin.declareQueue(QueueBuilder.durable(Queues.PUBLISH_DLQ).build());
   }
 
+  /** The jobs exchange, its queue and their binding, as the api declares them at startup. */
+  private void declareJobsTopology() {
+    DirectExchange exchange = new DirectExchange(Queues.JOBS_EXCHANGE);
+    Queue queue = QueueBuilder.durable(Queues.JOBS_QUEUE).build();
+    rabbitAdmin.declareExchange(exchange);
+    rabbitAdmin.declareQueue(queue);
+    rabbitAdmin.declareBinding(
+        BindingBuilder.bind(queue).to(exchange).with(Queues.JOBS_ROUTING_KEY));
+  }
+
+  /** The publish exchange and queue, which the publish workers declare in production. */
+  private void declarePublishTopology() {
+    DirectExchange exchange = new DirectExchange(Queues.PUBLISH_EXCHANGE);
+    Queue queue = QueueBuilder.durable(Queues.PUBLISH_QUEUE).build();
+    rabbitAdmin.declareExchange(exchange);
+    rabbitAdmin.declareQueue(queue);
+    rabbitAdmin.declareBinding(
+        BindingBuilder.bind(queue).to(exchange).with(Queues.PUBLISH_ROUTING_KEY));
+  }
+
   /** Publishes to the default exchange, which routes by queue name, and waits for the confirm. */
   private void publish(String queue, String messageId, String body, Map<String, Object> headers)
       throws Exception {
-    AMQP.BasicProperties properties =
-        new AMQP.BasicProperties.Builder().messageId(messageId).headers(headers).build();
+    publishWith(
+        queue,
+        new AMQP.BasicProperties.Builder().messageId(messageId).headers(headers).build(),
+        body);
+  }
+
+  private void publishWith(String queue, AMQP.BasicProperties properties, String body)
+      throws Exception {
     Channel channel = connectionFactory.createConnection().createChannel(false);
     try {
       channel.confirmSelect();
@@ -292,6 +673,102 @@ class HLT03DlqIT {
     } finally {
       channel.close();
     }
+  }
+
+  /** Takes one message off a queue with an auto-ack, or returns null when the queue is empty. */
+  private GetResponse fetch(String queue) throws Exception {
+    Channel channel = connectionFactory.createConnection().createChannel(false);
+    try {
+      return channel.basicGet(queue, true);
+    } finally {
+      channel.close();
+    }
+  }
+
+  private ResultActions requeue(String queue, String messageId, User user) throws Exception {
+    return act("requeue", queue, messageId, user);
+  }
+
+  private ResultActions discard(String queue, String messageId, User user) throws Exception {
+    return act("discard", queue, messageId, user);
+  }
+
+  private ResultActions act(String action, String queue, String messageId, User user)
+      throws Exception {
+    return mvc.perform(
+        post(DLQ + "/" + queue + "/" + action)
+            .contentType(APPLICATION_JSON)
+            .content("{\"messageId\":\"" + messageId + "\"}")
+            .with(csrf())
+            .with(signedInAs(user)));
+  }
+
+  /**
+   * Makes the audit insert for {@code id} fail, at the flush or, when {@code atCommit}, at commit.
+   */
+  private void refuseAuditRowsFor(String id, boolean atCommit) {
+    jdbc.sql(
+            "CREATE OR REPLACE FUNCTION "
+                + REFUSING_FUNCTION
+                + "() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN"
+                + " IF NEW.target_id = '"
+                + id
+                + "' THEN RAISE EXCEPTION 'audit row refused'; END IF; RETURN NEW; END $$")
+        .update();
+    jdbc.sql(
+            atCommit
+                ? "CREATE CONSTRAINT TRIGGER "
+                    + REFUSING_FUNCTION
+                    + " AFTER INSERT ON audit_events DEFERRABLE INITIALLY DEFERRED"
+                    + " FOR EACH ROW EXECUTE FUNCTION "
+                    + REFUSING_FUNCTION
+                    + "()"
+                : "CREATE TRIGGER "
+                    + REFUSING_FUNCTION
+                    + " BEFORE INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION "
+                    + REFUSING_FUNCTION
+                    + "()")
+        .update();
+  }
+
+  private void dropAuditRefusal() {
+    jdbc.sql("DROP TRIGGER IF EXISTS " + REFUSING_FUNCTION + " ON audit_events").update();
+    jdbc.sql("DROP FUNCTION IF EXISTS " + REFUSING_FUNCTION + "()").update();
+  }
+
+  /** The audit rows of one message. Rows are append-only, so each test uses its own id. */
+  private List<Map<String, Object>> rowsForTarget(String targetId) {
+    return jdbc.sql(
+            "select org_id, actor_type, actor_id, action, target_type, target_id,"
+                + " metadata::text as metadata from audit_events where target_id = :id"
+                + " order by created_at, id")
+        .param("id", targetId)
+        .query()
+        .listOfRows();
+  }
+
+  private static void assertPlatformRow(
+      Map<String, Object> row, User operator, String action, String targetId) {
+    assertThat(row)
+        .containsEntry("actor_type", "USER")
+        .containsEntry("actor_id", operator.getId())
+        .containsEntry("action", action)
+        .containsEntry("target_type", "DLQ_MESSAGE")
+        .containsEntry("target_id", targetId);
+    assertThat(row.get("org_id")).isNull();
+  }
+
+  private static JsonNode metadata(Map<String, Object> row) {
+    return JSON.readTree((String) row.get("metadata"));
+  }
+
+  /** A message id no other test uses, so its audit rows are found by it alone. */
+  private static String newId() {
+    return "m-" + Ids.newUlid().toLowerCase(Locale.ROOT);
+  }
+
+  private static String text(GetResponse response) {
+    return new String(response.getBody(), StandardCharsets.UTF_8);
   }
 
   private static Map<String, Object> deathHeaders(String reason, long count) {

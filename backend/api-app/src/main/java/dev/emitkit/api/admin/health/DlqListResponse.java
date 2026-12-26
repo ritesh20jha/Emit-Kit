@@ -9,7 +9,7 @@ import java.util.List;
  * The first messages of a dead-letter queue, peeked without changing it.
  *
  * @param queue the queue that was peeked
- * @param truncated true when the queue held more messages than were listed
+ * @param truncated true when the peek limit was reached
  * @param messages the peeked messages, in queue order
  */
 public record DlqListResponse(

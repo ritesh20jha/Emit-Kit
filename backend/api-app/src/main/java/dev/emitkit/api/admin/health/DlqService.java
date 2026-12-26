@@ -3,19 +3,25 @@ package dev.emitkit.api.admin.health;
 import com.rabbitmq.client.AMQP;
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.GetResponse;
+import dev.emitkit.api.audit.AuditRecorder;
 import dev.emitkit.common.error.AppException;
 import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.common.messaging.Queues;
+import jakarta.persistence.EntityManager;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -25,13 +31,16 @@ import org.springframework.amqp.rabbit.connection.Connection;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.connection.RabbitUtils;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Reads the dead-letter queues over AMQP. Every read runs on a private channel that is closed
- * physically, so the messages it held unacked go back to their queue.
+ * Reads and acts on the dead-letter queues over AMQP. Every read or action runs on a private
+ * channel that is closed physically, so the messages it held unacked go back to their queue.
  */
 @Service
 public class DlqService {
@@ -41,8 +50,17 @@ public class DlqService {
   /** The most messages one peek takes from a queue. */
   static final int PEEK_LIMIT = 50;
 
+  /** The most messages one action looks through to find its target. */
+  static final int SCAN_LIMIT = 1000;
+
   /** Hex characters kept from the payload digest: 128 bits, enough to tell messages apart. */
   private static final int DIGEST_HEX_LENGTH = 32;
+
+  /** How long a request waits for another DLQ request to finish. */
+  private static final Duration LOCK_WAIT = Duration.ofSeconds(10);
+
+  /** How long a requeue waits for the broker to confirm its publish. */
+  private static final long CONFIRM_TIMEOUT_MILLIS = 5_000;
 
   private static final String X_DEATH = "x-death";
 
@@ -55,13 +73,32 @@ public class DlqService {
           Queues.DLQ, new Route(Queues.JOBS_EXCHANGE, Queues.JOBS_ROUTING_KEY),
           Queues.PUBLISH_DLQ, new Route(Queues.PUBLISH_EXCHANGE, Queues.PUBLISH_ROUTING_KEY));
 
+  /** An action on one message: its audit name and the outcome it reports. */
+  private enum Action {
+    REQUEUE("dlq.requeue", DlqActionResponse.Outcome.REQUEUED),
+    DISCARD("dlq.discard", DlqActionResponse.Outcome.DISCARDED);
+
+    private final String auditAction;
+    private final DlqActionResponse.Outcome outcome;
+
+    Action(String auditAction, DlqActionResponse.Outcome outcome) {
+      this.auditAction = auditAction;
+      this.outcome = outcome;
+    }
+  }
+
   private final ConnectionFactory connections;
   private final JsonMapper json;
+  private final AuditRecorder audit;
+  private final EntityManager entities;
   private final ReentrantLock lock = new ReentrantLock();
 
-  public DlqService(ConnectionFactory connections, JsonMapper json) {
+  public DlqService(
+      ConnectionFactory connections, JsonMapper json, AuditRecorder audit, EntityManager entities) {
     this.connections = connections;
     this.json = json;
+    this.audit = audit;
+    this.entities = entities;
   }
 
   /**
@@ -71,10 +108,36 @@ public class DlqService {
    * @throws AppException with NOT_FOUND when the queue is not one the API serves
    */
   public DlqListResponse list(String queue) {
-    requireKnownQueue(queue);
+    routeOf(queue); // rejects a queue the API does not serve
     List<PeekedMessage> peeked = withPrivateChannel(channel -> peek(channel, queue));
     return new DlqListResponse(
         queue, peeked.size() == PEEK_LIMIT, peeked.stream().map(this::view).toList());
+  }
+
+  /**
+   * Sends one message back to the queue its work came from, and records the action.
+   *
+   * <p>The audit row is written and flushed before the message is acked, so a failed audit or
+   * insert leaves the message in the dead-letter queue. The publish is confirmed before the ack, so
+   * a crash in between delivers the job twice rather than losing it.
+   *
+   * @throws AppException with NOT_FOUND for an unknown queue or a message outside the first {@link
+   *     #SCAN_LIMIT}, and with CONFLICT when another DLQ request holds the lock too long
+   */
+  @Transactional
+  public DlqActionResponse requeue(String queue, String messageId) {
+    return act(queue, messageId, Action.REQUEUE);
+  }
+
+  /**
+   * Removes one message from its dead-letter queue, and records the action.
+   *
+   * @throws AppException with NOT_FOUND for an unknown queue or a message outside the first {@link
+   *     #SCAN_LIMIT}, and with CONFLICT when another DLQ request holds the lock too long
+   */
+  @Transactional
+  public DlqActionResponse discard(String queue, String messageId) {
+    return act(queue, messageId, Action.DISCARD);
   }
 
   /**
@@ -94,7 +157,7 @@ public class DlqService {
    * logged and not thrown, so it never fails work that succeeded.
    */
   <T> T withPrivateChannel(ChannelWork<T> work) {
-    lock.lock();
+    acquireLock();
     try (Connection connection = connections.createConnection()) {
       Channel channel = connection.createChannel(false);
       try {
@@ -115,10 +178,130 @@ public class DlqService {
     T apply(Channel channel) throws IOException;
   }
 
-  private static void requireKnownQueue(String queue) {
-    if (!ROUTES.containsKey(queue)) {
+  private DlqActionResponse act(String queue, String messageId, Action action) {
+    Route route = routeOf(queue);
+    return withPrivateChannel(channel -> {
+      Delivery target = find(channel, queue, messageId);
+      if (target == null) {
+        throw new AppException(ErrorCode.NOT_FOUND, "message not in the first 1000");
+      }
+      Map<String, @Nullable Object> metadata = new HashMap<>();
+      metadata.put("queue", queue);
+      metadata.put("runId", runId(target.body()));
+      audit.record(null, action.auditAction, "DLQ_MESSAGE", messageId, metadata);
+      entities.flush();
+      if (action == Action.REQUEUE) {
+        publish(channel, route, target);
+      }
+      channel.basicAck(target.deliveryTag(), false);
+      logIfNotCommitted(queue, action, messageId);
+      return new DlqActionResponse(queue, messageId, action.outcome);
+    });
+  }
+
+  /**
+   * Looks through {@code queue}, in order, for the message with {@code messageId}. Every message
+   * passed over stays unacked, so the channel's physical close returns it to the queue. Returns
+   * null when none of the first {@link #SCAN_LIMIT} messages matches.
+   */
+  private static @Nullable Delivery find(Channel channel, String queue, String messageId)
+      throws IOException {
+    for (int scanned = 0; scanned < SCAN_LIMIT; scanned++) {
+      GetResponse response = channel.basicGet(queue, false);
+      if (response == null) {
+        return null;
+      }
+      String id = messageId(response.getProps().getMessageId(), response.getBody());
+      if (id.equals(messageId)) {
+        return new Delivery(
+            response.getEnvelope().getDeliveryTag(), response.getBody(), response.getProps());
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Publishes the message to its queue's route and waits for the confirm. The publish is mandatory,
+   * so a message no queue takes comes back before its confirm and fails the action.
+   */
+  private static void publish(Channel channel, Route route, Delivery target) throws IOException {
+    AtomicBoolean unroutable = new AtomicBoolean();
+    channel.addReturnListener(
+        (replyCode, replyText, exchange, routingKey, props, body) -> unroutable.set(true));
+    channel.confirmSelect();
+    channel.basicPublish(
+        route.exchange(),
+        route.routingKey(),
+        true,
+        withoutDeathHeader(target.properties()),
+        target.body());
+    try {
+      channel.waitForConfirmsOrDie(CONFIRM_TIMEOUT_MILLIS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IOException("interrupted while waiting for the publish confirm", e);
+    } catch (TimeoutException e) {
+      throw new IOException("no publish confirm within " + CONFIRM_TIMEOUT_MILLIS + " ms", e);
+    }
+    if (unroutable.get()) {
+      throw new IOException("no queue is bound to " + route.exchange() + " for the message");
+    }
+  }
+
+  /** The properties of a delivery, with the {@code x-death} header removed. */
+  private static AMQP.BasicProperties withoutDeathHeader(AMQP.BasicProperties properties) {
+    AMQP.BasicProperties.Builder builder = properties.builder();
+    if (properties.getHeaders() != null) {
+      Map<String, Object> headers = new HashMap<>(properties.getHeaders());
+      headers.remove(X_DEATH);
+      builder.headers(headers);
+    }
+    return builder.build();
+  }
+
+  /**
+   * Logs at ERROR when the transaction does not commit after the ack. The message is then gone from
+   * the queue and its audit row was rolled back, so the operator has to look at it.
+   */
+  private static void logIfNotCommitted(String queue, Action action, String messageId) {
+    TransactionSynchronizationManager.registerSynchronization(
+        new TransactionSynchronization() {
+          @Override
+          public void afterCompletion(int status) {
+            if (status != STATUS_COMMITTED) {
+              LOG.error(
+                  "DLQ action {} on {} acked message {} but did not commit; no audit row was kept",
+                  action.auditAction,
+                  queue,
+                  messageId);
+            }
+          }
+        });
+  }
+
+  /** The route of a served queue. @throws AppException NOT_FOUND for any other queue */
+  private static Route routeOf(String queue) {
+    Route route = ROUTES.get(queue);
+    if (route == null) {
       throw new AppException(ErrorCode.NOT_FOUND, "Unknown dead-letter queue.");
     }
+    return route;
+  }
+
+  /**
+   * Takes the lock for one request. Another request that holds it for longer than the wait gets a
+   * CONFLICT instead of a hang.
+   */
+  private void acquireLock() {
+    try {
+      if (lock.tryLock(LOCK_WAIT.toMillis(), TimeUnit.MILLISECONDS)) {
+        return;
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+    throw new AppException(
+        ErrorCode.CONFLICT, "Another dead-letter queue request is still running. Try again.");
   }
 
   private static List<PeekedMessage> peek(Channel channel, String queue) throws IOException {
@@ -145,7 +328,7 @@ public class DlqService {
     return new DlqMessageView(
         messageId(message.amqpMessageId(), message.body()),
         runId(message.body()),
-        deaths.isEmpty() ? null : text(deaths.get(0).get("reason")),
+        deathReason(deaths),
         deathCount(deaths),
         message.exchange(),
         message.routingKey(),
@@ -179,6 +362,14 @@ public class DlqService {
     return deaths;
   }
 
+  /** The reason of the first death, or null when the message was never dead-lettered. */
+  private static @Nullable String deathReason(List<Map<?, ?>> deaths) {
+    if (deaths.isEmpty() || deaths.getFirst().get("reason") == null) {
+      return null;
+    }
+    return text(deaths.getFirst().get("reason"));
+  }
+
   private static long deathCount(List<Map<?, ?>> deaths) {
     long total = 0;
     for (Map<?, ?> death : deaths) {
@@ -189,11 +380,11 @@ public class DlqService {
     return total;
   }
 
-  /** Every header except {@code x-death}, as text. A null value stays null. */
-  private static Map<String, @Nullable String> visibleHeaders(Map<String, Object> headers) {
-    Map<String, @Nullable String> visible = new LinkedHashMap<>();
+  /** Every header except {@code x-death}, as text. Headers with no value are left out. */
+  private static Map<String, String> visibleHeaders(Map<String, Object> headers) {
+    Map<String, String> visible = new LinkedHashMap<>();
     headers.forEach((name, value) -> {
-      if (!X_DEATH.equals(name)) {
+      if (!X_DEATH.equals(name) && value != null) {
         visible.put(name, text(value));
       }
     });
@@ -201,10 +392,7 @@ public class DlqService {
   }
 
   /** The text of an AMQP value: long strings and numbers as written, bytes as UTF-8. */
-  private static @Nullable String text(@Nullable Object value) {
-    if (value == null) {
-      return null;
-    }
+  private static String text(Object value) {
     if (value instanceof byte[] bytes) {
       return new String(bytes, StandardCharsets.UTF_8);
     }
@@ -240,4 +428,7 @@ public class DlqService {
       Map<String, Object> headers,
       String exchange,
       String routingKey) {}
+
+  /** The message an action acts on, still unacked, with what the broker sent along. */
+  private record Delivery(long deliveryTag, byte[] body, AMQP.BasicProperties properties) {}
 }

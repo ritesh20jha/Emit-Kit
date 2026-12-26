@@ -15,7 +15,7 @@ import org.jspecify.annotations.Nullable;
  * @param deathCount the sum of the death counts, or 0
  * @param exchange the exchange the message was last published to
  * @param routingKey the routing key the message was last published with
- * @param headers every header except {@code x-death}, as text; a null header value stays null
+ * @param headers every header except {@code x-death}, as text; headers with no value are left out
  */
 public record DlqMessageView(
     @Schema(requiredMode = REQUIRED) String messageId,
@@ -30,4 +30,4 @@ public record DlqMessageView(
     @Schema(requiredMode = REQUIRED) long deathCount,
     @Schema(requiredMode = REQUIRED) String exchange,
     @Schema(requiredMode = REQUIRED) String routingKey,
-    @Schema(requiredMode = REQUIRED) Map<String, @Nullable String> headers) {}
+    @Schema(requiredMode = REQUIRED) Map<String, String> headers) {}

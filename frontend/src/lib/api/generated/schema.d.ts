@@ -21,6 +21,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/dlq/{queue}/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove one dead-lettered message for good, audited */
+        post: operations["discard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/dlq/{queue}/requeue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send one dead-lettered message back to its queue, audited */
+        post: operations["requeue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/health": {
         parameters: {
             query?: never;
@@ -1128,6 +1162,14 @@ export interface components {
         };
         /** @enum {string} */
         Decision: "APPROVED" | "REJECTED";
+        DlqActionRequest: {
+            messageId: string;
+        };
+        DlqActionResponse: {
+            action: components["schemas"]["Outcome"];
+            messageId: string;
+            queue: string;
+        };
         DlqListResponse: {
             messages: components["schemas"]["DlqMessageView"][];
             queue: string;
@@ -1306,6 +1348,8 @@ export interface components {
             role: components["schemas"]["Role"];
             slug: string;
         };
+        /** @enum {string} */
+        Outcome: "REQUEUED" | "DISCARDED";
         /** @enum {string} */
         OutputKind: "SDK" | "CLI" | "MCP" | "DOCS" | "POSTMAN" | "MOCK" | "REACT_QUERY" | "DOCS_SITE";
         /** @enum {string} */
@@ -1689,6 +1733,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DlqListResponse"];
+                };
+            };
+        };
+    };
+    discard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                queue: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DlqActionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DlqActionResponse"];
+                };
+            };
+        };
+    };
+    requeue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                queue: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DlqActionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DlqActionResponse"];
                 };
             };
         };
