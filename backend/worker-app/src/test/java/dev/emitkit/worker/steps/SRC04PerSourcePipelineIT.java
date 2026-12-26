@@ -6,20 +6,27 @@ import static dev.emitkit.domain.StepName.PARSE_SPEC;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
+import dev.emitkit.ai.AiProperties;
+import dev.emitkit.ai.ChatModelFactory;
 import dev.emitkit.common.error.ErrorCode;
+import dev.emitkit.common.secret.SecretCipher;
 import dev.emitkit.domain.DomainEventPublisher;
+import dev.emitkit.domain.FeatureFlags;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunRepository;
 import dev.emitkit.domain.Organization;
 import dev.emitkit.domain.OrganizationRepository;
+import dev.emitkit.domain.OutputKind;
 import dev.emitkit.domain.OutputMode;
 import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
 import dev.emitkit.domain.ProjectConfigRepository;
+import dev.emitkit.domain.ProjectPublishTargetRepository;
 import dev.emitkit.domain.ProjectRepository;
 import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
+import dev.emitkit.domain.SpecSnapshot;
 import dev.emitkit.domain.SpecSnapshotRepository;
 import dev.emitkit.domain.SpecSource;
 import dev.emitkit.domain.SpecSourceKind;
@@ -28,6 +35,14 @@ import dev.emitkit.domain.StepName;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
 import dev.emitkit.domain.VersionStrategy;
+import dev.emitkit.gen.core.FileKind;
+import dev.emitkit.gen.core.GeneratedFile;
+import dev.emitkit.gen.core.Generator;
+import dev.emitkit.gen.core.GeneratorContext;
+import dev.emitkit.gen.core.GeneratorId;
+import dev.emitkit.gen.core.GeneratorOptions;
+import dev.emitkit.gen.core.PackageNames;
+import dev.emitkit.gen.core.fixtures.FixtureSpecs;
 import dev.emitkit.spec.diff.SpecDiff;
 import dev.emitkit.spec.diff.SpecDiffer;
 import dev.emitkit.spec.model.ApiModel;
@@ -47,14 +62,22 @@ import dev.emitkit.worker.pipeline.RunLogger;
 import dev.emitkit.worker.pipeline.StepOutputs;
 import dev.emitkit.worker.pipeline.StepResult;
 import dev.emitkit.worker.pipeline.StepTimings;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -318,6 +341,252 @@ class SRC04PerSourcePipelineIT {
     assertThat(reload(run.getId()).getCommitSha()).isNull();
   }
 
+  @Test
+  void defaultSource_outputIdenticalToV1() throws IOException {
+    configureNames();
+    config.setOutputs(
+        new ArrayList<>(List.of(OutputKind.SDK, OutputKind.CLI, OutputKind.MCP, OutputKind.DOCS)));
+    config.setSdkLanguages(new ArrayList<>(List.of("typescript", "python", "java")));
+    ApiModel model = FixtureSpecs.load("petstore");
+    GenerationRun run = generationRun(defaultSource, model);
+    RecordingLog log = new RecordingLog();
+
+    StepResult result =
+        generatorsStep(new GeneratorRegistry()).execute(generationContext(run, defaultSource, log));
+
+    // The v1 output, built without the step: each generator runs directly with v1's names.
+    String npm = repo.substring(repo.indexOf('/') + 1);
+    PackageNames v1 =
+        new PackageNames(
+            "acme",
+            npm,
+            "api-pets",
+            "dev.acme",
+            "api-client",
+            null,
+            null,
+            "dev.acme",
+            "api-kotlin");
+    GeneratorContext v1Context =
+        new GeneratorContext(
+                ".emitkit/", "1.2.0", v1, List.of("typescript", "python", "java"), Optional.empty())
+            .withOptions(new GeneratorOptions(null, false, Set.of()));
+    GeneratorRegistry registry = new GeneratorRegistry();
+    Map<String, String> expected = new TreeMap<>();
+    int expectedCount = 0;
+    for (GeneratorId id :
+        List.of(
+            GeneratorId.TS_SDK,
+            GeneratorId.PY_SDK,
+            GeneratorId.JAVA_SDK,
+            GeneratorId.WORKFLOWS,
+            GeneratorId.CLI,
+            GeneratorId.MCP,
+            GeneratorId.DOCS)) {
+      for (GeneratedFile file : registry.require(id).generate(model, v1Context)) {
+        expected.put(file.path(), file.content());
+        expectedCount++;
+      }
+    }
+
+    Map<String, String> written = written(run.getId());
+    assertThat(expectedCount)
+        .as("no two generators write the same path")
+        .isEqualTo(expected.size());
+    assertThat(written)
+        .isNotEmpty()
+        .containsKeys(
+            ".emitkit/sdk/typescript/package.json", ".github/workflows/emitkit-publish-npm.yml");
+    assertThat(written).isEqualTo(expected);
+    assertThat(result).isInstanceOf(StepResult.Continue.class);
+    Object output = ((StepResult.Continue) result).output();
+    assertThat(output).isInstanceOf(RunGeneratorsStep.Output.class);
+    assertThat(((RunGeneratorsStep.Output) output).fileCount()).isEqualTo(expectedCount);
+    assertThat(log.infos).isEmpty();
+  }
+
+  @Test
+  void secondSource_writesUnderSlug() throws IOException {
+    configureNames();
+    config.setOutputs(new ArrayList<>(List.of(OutputKind.SDK, OutputKind.CLI)));
+    config.setSdkLanguages(new ArrayList<>(List.of("typescript", "python")));
+    GenerationRun run = generationRun(billing, FixtureSpecs.load("petstore"));
+    RecordingLog log = new RecordingLog();
+
+    generatorsStep(new GeneratorRegistry()).execute(generationContext(run, billing, log));
+
+    Map<String, String> written = written(run.getId());
+    assertThat(written).containsKey(".emitkit/billing/sdk/typescript/package.json");
+    assertThat(written.keySet())
+        .allSatisfy(path -> assertThat(path).startsWith(".emitkit/billing/"));
+    assertThat(written.keySet()).noneMatch(path -> path.startsWith(".github/"));
+    // The workflow files are shared: they are dropped, and the log says how many.
+    assertThat(log.infos).hasSize(1);
+    assertThat(log.infos.getFirst())
+        .matches("skipped [1-9][0-9]* shared file\\(s\\) outside \\.emitkit/billing/");
+  }
+
+  @Test
+  void packageSuffix_appendedToNpmPypiAndMavenNames() throws IOException {
+    configureNames();
+    config.setOutputs(new ArrayList<>(List.of(OutputKind.CLI)));
+    billing.setPackageSuffix("billing");
+    List<GeneratorContext> seen = new ArrayList<>();
+    GenerationRun run = generationRun(billing, FixtureSpecs.load("petstore"));
+
+    generatorsStep(new GeneratorRegistry(List.of(capturingCli(seen))))
+        .execute(generationContext(run, billing, RunLogger.NOOP));
+
+    String npm = repo.substring(repo.indexOf('/') + 1);
+    assertThat(seen).hasSize(1);
+    assertThat(seen.getFirst().names())
+        .isEqualTo(
+            new PackageNames(
+                "acme",
+                npm + "-billing",
+                "api-pets-billing",
+                "dev.acme",
+                "api-client-billing",
+                null,
+                null,
+                "dev.acme",
+                "api-kotlin-billing"));
+  }
+
+  @Test
+  void packageSuffix_realGeneratorsAcceptSuffixedNames() throws IOException {
+    configureNames();
+    config.setOutputs(new ArrayList<>(List.of(OutputKind.SDK)));
+    config.setSdkLanguages(new ArrayList<>(List.of("typescript", "python", "java", "kotlin")));
+    billing.setPackageSuffix("billing");
+    String npm = repo.substring(repo.indexOf('/') + 1);
+    GenerationRun run = generationRun(billing, FixtureSpecs.load("petstore"));
+
+    StepResult result =
+        generatorsStep(new GeneratorRegistry())
+            .execute(generationContext(run, billing, RunLogger.NOOP));
+
+    assertThat(result).isInstanceOf(StepResult.Continue.class);
+    Map<String, String> written = written(run.getId());
+    assertThat(written.get(".emitkit/billing/sdk/typescript/package.json"))
+        .contains("\"@acme/" + npm + "-billing\"");
+    assertThat(written.get(".emitkit/billing/sdk/python/pyproject.toml"))
+        .contains("api-pets-billing");
+    assertThat(written.get(".emitkit/billing/sdk/java/build.gradle.kts"))
+        .contains("artifactId = \"api-client-billing\"");
+    assertThat(written.get(".emitkit/billing/sdk/kotlin/settings.gradle.kts"))
+        .contains("api-kotlin-billing");
+  }
+
+  @Test
+  void packageSuffixNull_namesUnchangedFromV1() throws IOException {
+    configureNames();
+    config.setOutputs(new ArrayList<>(List.of(OutputKind.CLI)));
+    List<GeneratorContext> seen = new ArrayList<>();
+    GenerationRun run = generationRun(billing, FixtureSpecs.load("petstore"));
+
+    generatorsStep(new GeneratorRegistry(List.of(capturingCli(seen))))
+        .execute(generationContext(run, billing, RunLogger.NOOP));
+
+    String npm = repo.substring(repo.indexOf('/') + 1);
+    assertThat(seen).hasSize(1);
+    assertThat(seen.getFirst().names())
+        .isEqualTo(
+            new PackageNames(
+                "acme",
+                npm,
+                "api-pets",
+                "dev.acme",
+                "api-client",
+                null,
+                null,
+                "dev.acme",
+                "api-kotlin"));
+  }
+
+  /** Gives the project's config the package coordinates the names tests expect. */
+  private void configureNames() {
+    config.setNpmScope("acme");
+    config.setPypiName("api-pets");
+    config.setMavenGroupId("dev.acme");
+    config.setMavenArtifactId("api-client");
+    config.setKotlinGroupId("dev.acme");
+    config.setKotlinArtifactId("api-kotlin");
+  }
+
+  /** A run of the project on {@code source}, generating from {@code model}. */
+  private GenerationRun generationRun(SpecSource source, ApiModel model) {
+    SpecSnapshot snapshot =
+        snapshots.saveAndFlush(
+            new SpecSnapshot(
+                null,
+                project.getId(),
+                "hash-" + SEQUENCE.incrementAndGet(),
+                "raw",
+                ApiModelJson.toJson(model),
+                "1.0.0"));
+    GenerationRun run = queueRun(source, T1);
+    run.setSpecSnapshotId(snapshot.getId());
+    run.setSdkVersion("1.2.0");
+    return runs.saveAndFlush(run);
+  }
+
+  /** RUN_GENERATORS with the given registry, no AI key and no direct publish. */
+  private RunGeneratorsStep generatorsStep(GeneratorRegistry registry) {
+    return new RunGeneratorsStep(
+        registry,
+        snapshots,
+        new WorkDir(workRoot),
+        mock(SecretCipher.class),
+        new ChatModelFactory(new AiProperties("gemini-test", Duration.ofSeconds(30), 1)),
+        mock(FeatureFlags.class),
+        mock(ProjectPublishTargetRepository.class));
+  }
+
+  private RunContext generationContext(GenerationRun run, SpecSource source, RunLogger log) {
+    return new RunContext(
+        run,
+        project,
+        config,
+        () -> {
+          throw new UnsupportedOperationException("no VCS in this step");
+        },
+        log,
+        new CancellationRegistry(runs),
+        source);
+  }
+
+  /** A CLI generator that records the context it runs with, and writes one file under it. */
+  private static Generator capturingCli(List<GeneratorContext> seen) {
+    return new Generator() {
+      @Override
+      public GeneratorId id() {
+        return GeneratorId.CLI;
+      }
+
+      @Override
+      public List<GeneratedFile> generate(ApiModel model, GeneratorContext ctx) {
+        seen.add(ctx);
+        return List.of(
+            new GeneratedFile(ctx.outputDir() + "cli/out.txt", "generated", FileKind.GENERATED));
+      }
+    };
+  }
+
+  /** The files a run wrote to its work dir, by repo-relative path. */
+  private Map<String, String> written(String runId) throws IOException {
+    Path filesDir = new WorkDir(workRoot).filesDir(runId);
+    Map<String, String> files = new TreeMap<>();
+    try (Stream<Path> paths = Files.walk(filesDir)) {
+      for (Path file : paths.filter(Files::isRegularFile).toList()) {
+        files.put(
+            filesDir.relativize(file).toString().replace('\\', '/'),
+            Files.readString(file, StandardCharsets.UTF_8));
+      }
+    }
+    return files;
+  }
+
   /** A saved REPO_FILE source of the project, reading {@code specPath}. */
   private SpecSource repoFileSource(String slug, String specPath) {
     return specSources.saveAndFlush(
@@ -440,6 +709,35 @@ class SRC04PerSourcePipelineIT {
 
   private GenerationRun reload(String runId) {
     return runs.findById(runId).orElseThrow();
+  }
+
+  /** Keeps a run's info lines, so a test can check what the run told its users. */
+  private static final class RecordingLog implements RunLogger {
+
+    final List<String> infos = new ArrayList<>();
+
+    @Override
+    public void info(String message) {
+      infos.add(message);
+    }
+
+    @Override
+    public void warn(String message) {}
+
+    @Override
+    public void error(String message) {}
+
+    @Override
+    public void mask(String secret) {}
+
+    @Override
+    public void step(StepName step) {}
+
+    @Override
+    public void flush() {}
+
+    @Override
+    public void done() {}
   }
 
   /** Boots JPA and Flyway against the container, with the domain's entities and repositories. */
