@@ -16,6 +16,7 @@ import dev.emitkit.domain.ProjectPublishTargetRepository;
 import dev.emitkit.domain.PublishGenerator;
 import dev.emitkit.domain.SpecSnapshot;
 import dev.emitkit.domain.SpecSnapshotRepository;
+import dev.emitkit.domain.SpecSource;
 import dev.emitkit.domain.StepName;
 import dev.emitkit.gen.core.DocsAiAssistant;
 import dev.emitkit.gen.core.GeneratedFile;
@@ -96,15 +97,19 @@ public final class RunGeneratorsStep implements PipelineStep {
     ApiModel model = apiModel(run);
     Optional<DocsAiAssistant> ai =
         selected.contains(GeneratorId.DOCS) ? assistant(config, ctx.log()) : Optional.empty();
+    String outputDir = OutputLayout.outputDir(config.getOutputDir(), ctx.source());
     GeneratorContext generatorCtx =
         new GeneratorContext(
-                config.getOutputDir(),
+                outputDir,
                 run.getSdkVersion(),
-                names(ctx.project(), config),
+                names(ctx.project(), config, ctx.source()),
                 config.getSdkLanguages(),
                 ai)
             .withOptions(options(ctx.project(), config, run));
     List<GeneratedFile> files = generate(selected, model, generatorCtx, ctx);
+    if (!ctx.source().isDefault()) {
+      files = withinSourceDir(files, outputDir, ctx.log());
+    }
     String generationId = Ids.newUlid();
     workDir.write(run.getId(), generationId, files);
     return new StepResult.Continue(new Output(files.size(), generationId));
@@ -140,18 +145,51 @@ public final class RunGeneratorsStep implements PipelineStep {
     }
   }
 
-  private static PackageNames names(Project project, ProjectConfig config) {
+  /**
+   * The package coordinates of the run. A source with a package suffix appends it to the npm, PyPI,
+   * Maven and Kotlin artifact names, so two sources can publish side by side. The scopes and group
+   * ids stay as configured.
+   */
+  private static PackageNames names(Project project, ProjectConfig config, SpecSource source) {
     String repo = project.getRepoFullName();
+    String suffix = source.getPackageSuffix();
     return new PackageNames(
         config.getNpmScope(),
-        npmName(repo.substring(repo.lastIndexOf('/') + 1)),
-        config.getPypiName(),
+        withSuffix(npmName(repo.substring(repo.lastIndexOf('/') + 1)), suffix),
+        withSuffix(config.getPypiName(), suffix),
         config.getMavenGroupId(),
-        config.getMavenArtifactId(),
+        withSuffix(config.getMavenArtifactId(), suffix),
         config.getGoModulePath(),
         config.getNugetPackageId(),
         config.getKotlinGroupId(),
-        config.getKotlinArtifactId());
+        withSuffix(config.getKotlinArtifactId(), suffix));
+  }
+
+  /** The name with {@code -suffix} appended. A null name or suffix leaves the name as it is. */
+  private static String withSuffix(String name, String suffix) {
+    return name == null || suffix == null ? name : name + "-" + suffix;
+  }
+
+  /**
+   * The files under a non-default source's own directory. The workflow and docs-site generators
+   * write to the repository's {@code .github/} directory whatever the source, so a run on another
+   * source would replace the default source's publish workflow, and an {@code sdk/v*} tag would
+   * publish the other source's package. Those shared files are skipped, and the log says how many.
+   */
+  private static List<GeneratedFile> withinSourceDir(
+      List<GeneratedFile> files, String outputDir, RunLogger log) {
+    List<GeneratedFile> kept =
+        files.stream().filter(file -> file.path().startsWith(outputDir)).toList();
+    int skipped = files.size() - kept.size();
+    if (skipped > 0) {
+      log.info(
+          "skipped "
+              + skipped
+              + " shared file(s) outside "
+              + outputDir
+              + ": .github workflows are written only for the default source");
+    }
+    return kept;
   }
 
   /**
@@ -167,8 +205,8 @@ public final class RunGeneratorsStep implements PipelineStep {
 
   /**
    * The generators the run publishes directly: those of the enabled targets of its spec source, in
-   * any mode. Empty when the run has no spec source (before SRC-04) or when DIRECT_PUBLISH is off
-   * for the org, so turning the flag off brings the workflow files back.
+   * any mode. Empty when the run has no spec source id or when DIRECT_PUBLISH is off for the org,
+   * so turning the flag off brings the workflow files back.
    */
   private Set<GeneratorId> directPublishGenerators(Project project, GenerationRun run) {
     String specSourceId = run.getSpecSourceId();

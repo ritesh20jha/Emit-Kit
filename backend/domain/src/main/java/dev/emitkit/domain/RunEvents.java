@@ -49,7 +49,7 @@ public class RunEvents {
             run.getId(),
             project.getId(),
             project.getRepoFullName(),
-            null,
+            run.getSpecSourceId(),
             run.getStatus().name(),
             run.getTrigger().name(),
             run.getSdkVersion(),

@@ -20,6 +20,8 @@ import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
 import dev.emitkit.domain.SdkVersion;
 import dev.emitkit.domain.SdkVersionRepository;
+import dev.emitkit.domain.SpecSource;
+import dev.emitkit.domain.SpecSourceKind;
 import dev.emitkit.domain.StepName;
 import dev.emitkit.domain.VersionStrategy;
 import dev.emitkit.gen.core.FileKind;
@@ -64,6 +66,7 @@ class WRK10FinalizeTest {
   private static final String USER = "user-1";
   private static final String REPO = "acme/api";
   private static final String CONFIG_ID = Ids.newUlid();
+  private static final String SOURCE_ID = Ids.newUlid();
   private static final String RUN_ID = Ids.newUlid();
   private static final String LAST_VERSION = "0.2.0";
   private static final String NEW_VERSION = "0.3.0";
@@ -97,6 +100,7 @@ class WRK10FinalizeTest {
   private FinalizeStep step;
   private DomainEventPublisher publisher;
   private Project project;
+  private SpecSource source;
   private GenerationRun run;
 
   @BeforeEach
@@ -107,6 +111,15 @@ class WRK10FinalizeTest {
     log = new CountingLogger();
     cancellation = new CancellationRegistry(runs.repo());
     project = new Project(null, "org-1", REPO, "openapi.yaml", "main", OutputMode.APPEND, USER);
+    source =
+        new SpecSource(
+            SOURCE_ID,
+            project.getId(),
+            "Default",
+            SpecSource.DEFAULT_SLUG,
+            SpecSourceKind.REPO_FILE,
+            project.getSpecPath(),
+            null);
     ProjectRepository projects = mock(ProjectRepository.class);
     when(projects.findByIdIncludingDeleted(project.getId())).thenReturn(Optional.of(project));
     publisher = mock(DomainEventPublisher.class);
@@ -131,6 +144,7 @@ class WRK10FinalizeTest {
         .singleElement()
         .satisfies(row -> {
           assertThat(row.getProjectId()).isEqualTo(project.getId());
+          assertThat(row.getSpecSourceId()).isEqualTo(SOURCE_ID);
           assertThat(row.getVersion()).isEqualTo(NEW_VERSION);
           assertThat(row.getRunId()).isEqualTo(RUN_ID);
           assertThat(row.getChangeType()).isEqualTo(ChangeType.MAJOR);
@@ -258,7 +272,7 @@ class WRK10FinalizeTest {
         () -> {
           throw new IllegalStateException("FINALIZE uses no VCS");
         };
-    return new RunContext(run, project, config, noVcs, log, cancellation);
+    return new RunContext(run, project, config, noVcs, log, cancellation, source);
   }
 
   private static Object output(StepResult result) {
@@ -332,10 +346,10 @@ class WRK10FinalizeTest {
                       rows.add((SdkVersion) args[0]);
                       yield args[0];
                     }
-                    case "existsByProjectIdAndVersion" ->
+                    case "existsBySpecSourceIdAndVersion" ->
                         rows.stream()
                             .anyMatch(row ->
-                                row.getProjectId().equals(args[0])
+                                row.getSpecSourceId().equals(args[0])
                                     && row.getVersion().equals(args[1]));
                     default -> throw new UnsupportedOperationException(method.getName());
                   });

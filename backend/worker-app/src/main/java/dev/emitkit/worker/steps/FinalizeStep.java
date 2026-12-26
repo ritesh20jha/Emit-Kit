@@ -9,6 +9,7 @@ import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.SdkVersion;
 import dev.emitkit.domain.SdkVersionRepository;
+import dev.emitkit.domain.SpecSource;
 import dev.emitkit.domain.StepName;
 import dev.emitkit.worker.pipeline.PipelineStep;
 import dev.emitkit.worker.pipeline.RunContext;
@@ -24,7 +25,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Marks the run SUCCESS, records the version it released and closes the log (spec v1 §5.1 step 11).
- * A version is recorded once per project, so a rerun adds no second row.
+ * A version is recorded once per spec source, so a rerun adds no second row, and two sources may
+ * both release the same version.
  */
 @Component
 @ConditionalOnProperty(prefix = "emitkit.worker.pipeline", name = "enabled", havingValue = "true")
@@ -78,7 +80,7 @@ public final class FinalizeStep implements PipelineStep {
     String changelog =
         release ? PrBody.changelog(CommitOutputStep.parseDiff(run.getDiffSummary())) : null;
 
-    Optional<Recording> recording = finish(runId, calc.version(), release, changelog);
+    Optional<Recording> recording = finish(runId, ctx.source(), calc.version(), release, changelog);
     if (recording.isEmpty()) {
       // The run is already terminal: whoever finished it owns the log and the work dir.
       return new StepResult.Park();
@@ -101,7 +103,7 @@ public final class FinalizeStep implements PipelineStep {
    * released and not yet recorded. Empty, writing nothing, if the run has become terminal.
    */
   private Optional<Recording> finish(
-      String runId, String version, boolean release, String changelog) {
+      String runId, SpecSource source, String version, boolean release, String changelog) {
     return transactions.execute(tx ->
         runs.findByIdForUpdate(runId)
             .filter(run -> !run.getStatus().isTerminal())
@@ -109,20 +111,25 @@ public final class FinalizeStep implements PipelineStep {
               run.setStatus(RunStatus.SUCCESS);
               run.setFinishedAt(clock.instant());
               runEvents.runFinished(run);
-              return release ? insertVersion(run, version, changelog) : Recording.NOT_RELEASED;
+              return release
+                  ? insertVersion(run, source, version, changelog)
+                  : Recording.NOT_RELEASED;
             }));
   }
 
-  /** Inserts the version unless the project already released it. */
-  private Recording insertVersion(GenerationRun run, String version, String changelog) {
-    String projectId = run.getProjectId();
-    if (sdkVersions.existsByProjectIdAndVersion(projectId, version)) {
+  /** Inserts the version unless the run's spec source already released it. */
+  private Recording insertVersion(
+      GenerationRun run, SpecSource source, String version, String changelog) {
+    String sourceId = source.getId();
+    if (sdkVersions.existsBySpecSourceIdAndVersion(sourceId, version)) {
       return Recording.ALREADY_RELEASED;
     }
     ChangeType changeType = Objects.requireNonNull(run.getChangeType(), "changed run has no type");
-    sdkVersions.save(
+    SdkVersion release =
         new SdkVersion(
-            null, projectId, version, run.getId(), changeType, changelog, clock.instant()));
+            null, run.getProjectId(), version, run.getId(), changeType, changelog, clock.instant());
+    release.setSpecSourceId(sourceId);
+    sdkVersions.save(release);
     return Recording.RECORDED;
   }
 
@@ -130,7 +137,7 @@ public final class FinalizeStep implements PipelineStep {
   private enum Recording {
     /** A changed version, not yet released: its row was inserted. */
     RECORDED,
-    /** A changed version that the project had already released: no row was inserted. */
+    /** A changed version that the run's spec source had already released: no row was inserted. */
     ALREADY_RELEASED,
     /** An unchanged version, or a dry run: nothing to record. */
     NOT_RELEASED

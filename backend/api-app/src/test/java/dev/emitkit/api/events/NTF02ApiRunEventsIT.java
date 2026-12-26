@@ -188,6 +188,8 @@ class NTF02ApiRunEventsIT {
     assertThat(data.get("status").asString()).isEqualTo("CANCELLED");
     assertThat(data.get("failureCode").isNull()).isTrue();
     assertThat(data.get("projectId").asString()).isEqualTo(project.getId());
+    assertThat(data.get("specSourceId").asString())
+        .isEqualTo(specSources.findDefault(project.getId()).orElseThrow().getId());
   }
 
   @Test

@@ -9,6 +9,7 @@ import dev.emitkit.domain.SdkVersion;
 import dev.emitkit.domain.SdkVersionRepository;
 import dev.emitkit.domain.SpecSnapshot;
 import dev.emitkit.domain.SpecSnapshotRepository;
+import dev.emitkit.domain.SpecSource;
 import dev.emitkit.domain.StepName;
 import dev.emitkit.spec.diff.SpecDiff;
 import dev.emitkit.spec.version.VersionCalculator;
@@ -30,13 +31,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Chooses the version the run releases from the diff DIFF_SPEC stored and the project's latest
- * released version (spec v1 §5.1, step 5). The version and its change type are kept on the run.
+ * Chooses the version the run releases from the diff DIFF_SPEC stored and the latest version its
+ * spec source released (spec v1 §5.1, step 5). The version and its change type are kept on the run.
+ * Each spec source has its own version history.
  *
- * <p>A project with no released version here may still have releases in its output repo, for
- * example when it was connected again. Under {@link VersionStrategy#EMITKIT_MANAGED} the step then
- * continues from the highest {@code sdk/v} or {@code mcp/v} tag, so it never reuses a tagged
- * version.
+ * <p>A source with no released version here may still have releases in its output repo, for example
+ * when it was connected again. Under {@link VersionStrategy#EMITKIT_MANAGED} the step then
+ * continues from the highest tag of the source: {@code sdk/v} or {@code mcp/v} for the default
+ * source, and {@code <slug>/sdk/v} or {@code <slug>/mcp/v} for any other, so it never reuses a
+ * tagged version.
  */
 @Component
 @ConditionalOnProperty(prefix = "emitkit.worker.pipeline", name = "enabled", havingValue = "true")
@@ -44,9 +47,6 @@ public class CalcVersionStep implements PipelineStep {
 
   private static final VersionCalculator CALCULATOR = new VersionCalculator();
   private static final JsonMapper JSON = JsonMapper.builder().build();
-
-  /** The tag prefixes MergeTagHandler creates; the version follows the prefix. */
-  private static final List<String> TAG_PREFIXES = List.of("sdk/v", "mcp/v");
 
   /** What CALC_VERSION saves: the version, and whether it differs from the last one. */
   public record Output(String version, boolean changed) {}
@@ -80,9 +80,10 @@ public class CalcVersionStep implements PipelineStep {
         JSON.readValue(
             Objects.requireNonNull(run.getDiffSummary(), "DIFF_SPEC has saved no diff"),
             SpecDiff.class);
+    SpecSource source = ctx.source();
     Optional<String> last =
         sdkVersions
-            .findFirstByProjectIdOrderByCreatedAtDescIdDesc(run.getProjectId())
+            .findFirstBySpecSourceIdOrderByCreatedAtDescIdDesc(source.getId())
             .map(SdkVersion::getVersion);
     VersionStrategy strategy = VersionStrategy.valueOf(ctx.config().getVersionStrategy().name());
     Optional<String> tagged =
@@ -92,11 +93,7 @@ public class CalcVersionStep implements PipelineStep {
     VersionResult result;
     if (tagged.isPresent()) {
       result = CALCULATOR.continueAfter(tagged.get());
-      ctx.log()
-          .info(
-              "No release recorded for this project, but its repo has v"
-                  + tagged.get()
-                  + ": continuing from it with a breaking-change bump");
+      ctx.log().info(noReleaseMessage(source, tagged.get()));
     } else {
       result = CALCULATOR.next(strategy, last, diff, snapshot(run).getInfoVersion());
     }
@@ -126,7 +123,25 @@ public class CalcVersionStep implements PipelineStep {
     return Boolean.TRUE.equals(saved);
   }
 
-  /** The highest version tagged in the output repo, under any of the release tag prefixes. */
+  /**
+   * The log line for a source with no recorded release whose repo is tagged. The default source
+   * keeps its v1 wording.
+   */
+  private static String noReleaseMessage(SpecSource source, String tagged) {
+    String recorded =
+        source.isDefault()
+            ? "No release recorded for this project"
+            : "No release recorded for spec source " + source.getSlug();
+    return recorded
+        + ", but its repo has v"
+        + tagged
+        + ": continuing from it with a breaking-change bump";
+  }
+
+  /**
+   * The highest version tagged in the output repo, under the release tag prefixes of the run's spec
+   * source.
+   */
   private static Optional<String> highestTaggedVersion(RunContext ctx) {
     Project project = ctx.project();
     String repo =
@@ -134,7 +149,7 @@ public class CalcVersionStep implements PipelineStep {
             ? project.getOutputRepoFullName()
             : project.getRepoFullName();
     List<String> versions = new ArrayList<>();
-    for (String prefix : TAG_PREFIXES) {
+    for (String prefix : List.of(ctx.source().tagPrefix("sdk"), ctx.source().tagPrefix("mcp"))) {
       for (String tag : ctx.vcs().listTags(repo, prefix)) {
         versions.add(tag.substring(prefix.length()));
       }

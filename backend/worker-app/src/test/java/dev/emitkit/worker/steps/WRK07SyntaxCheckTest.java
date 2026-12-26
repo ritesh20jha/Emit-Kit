@@ -13,6 +13,8 @@ import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunRepository;
 import dev.emitkit.domain.ProjectConfig;
 import dev.emitkit.domain.RunTrigger;
+import dev.emitkit.domain.SpecSource;
+import dev.emitkit.domain.SpecSourceKind;
 import dev.emitkit.domain.StepName;
 import dev.emitkit.domain.VersionStrategy;
 import dev.emitkit.gen.core.FileKind;
@@ -28,6 +30,7 @@ import dev.emitkit.worker.sandbox.SandboxProperties;
 import dev.emitkit.worker.sandbox.SandboxRequest;
 import dev.emitkit.worker.sandbox.SandboxResult;
 import dev.emitkit.worker.sandbox.SandboxRunner;
+import dev.emitkit.worker.support.DefaultSpecSource;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.reflect.Proxy;
@@ -400,11 +403,40 @@ class WRK07SyntaxCheckTest {
     assertThat(workDir.filesDir(runId).resolve(pets)).hasContent("export {}\n");
   }
 
+  @Test
+  void syntaxCheck_languagesFoundUnderSlugRoot() throws Exception {
+    String billingPy = ".emitkit/billing/sdk/python/pkg/__init__.py";
+    String billingTs = ".emitkit/billing/sdk/typescript/src/client.ts";
+    String billingHooks = ".emitkit/billing/sdk/typescript-react-query/src/hooks/pets.ts";
+    workDir.write(
+        runId,
+        "generation-2",
+        List.of(
+            new GeneratedFile(billingPy, "x = 1\n", FileKind.GENERATED),
+            new GeneratedFile(billingTs, "const a=1\n", FileKind.GENERATED),
+            new GeneratedFile(billingHooks, "export {}\n", FileKind.GENERATED)));
+    Path out = outTar(Map.of());
+    String report = report("{\"tool\":\"tsc\",\"dir\":\"sdk/typescript\",\"exitCode\":0}");
+    FakeRunner runner = new FakeRunner(req -> new SandboxResult(out, report, false));
+
+    StepResult result = step(runner).execute(context(billing()));
+
+    assertThat(result).isEqualTo(new StepResult.Continue(new SyntaxCheckStep.Output(0)));
+    assertThat(runner.sent)
+        .containsOnlyKeys("src/" + billingPy, "src/" + billingTs, Tars.LANGUAGES)
+        .containsEntry(Tars.LANGUAGES, "python\ntypescript\n");
+  }
+
   private SyntaxCheckStep step(SandboxRunner runner) {
     return new SyntaxCheckStep(runner, PROPS, workDir);
   }
 
   private RunContext context() {
+    return context(DefaultSpecSource.of("project-1", "openapi.yaml"));
+  }
+
+  /** A run context on {@code source}, whose output is written under the source's slug. */
+  private RunContext context(SpecSource source) {
     GenerationRun run =
         new GenerationRun(runId, "project-1", "config-1", RunTrigger.MANUAL, false, EPOCH);
     ProjectConfig config =
@@ -417,7 +449,20 @@ class WRK07SyntaxCheckTest {
           throw new AssertionError("the syntax check does not use VCS");
         },
         log,
-        registry);
+        registry,
+        source);
+  }
+
+  /** The billing source, reading {@code specs/billing.yaml}. */
+  private static SpecSource billing() {
+    return new SpecSource(
+        null,
+        "project-1",
+        "billing",
+        "billing",
+        SpecSourceKind.REPO_FILE,
+        "specs/billing.yaml",
+        null);
   }
 
   /** A run repository whose first lookup fails, as a database error would. */

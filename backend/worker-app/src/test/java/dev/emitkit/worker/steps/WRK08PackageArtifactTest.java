@@ -20,6 +20,7 @@ import dev.emitkit.domain.ProjectConfig;
 import dev.emitkit.domain.RunArtifact;
 import dev.emitkit.domain.RunArtifactRepository;
 import dev.emitkit.domain.RunTrigger;
+import dev.emitkit.domain.SpecSource;
 import dev.emitkit.domain.VersionStrategy;
 import dev.emitkit.domain.storage.ArtifactStorage;
 import dev.emitkit.domain.storage.StorageException;
@@ -32,6 +33,7 @@ import dev.emitkit.worker.pipeline.CancellationRegistry;
 import dev.emitkit.worker.pipeline.RunContext;
 import dev.emitkit.worker.pipeline.RunLogger;
 import dev.emitkit.worker.pipeline.StepResult;
+import dev.emitkit.worker.support.DefaultSpecSource;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -243,9 +245,17 @@ class WRK08PackageArtifactTest {
               ProjectConfig.class,
               Supplier.class,
               RunLogger.class,
-              CancellationRegistry.class);
+              CancellationRegistry.class,
+              SpecSource.class);
       ctor.setAccessible(true);
-      return ctor.newInstance(run, project, config, vcsSupplier, RunLogger.NOOP, cancellation);
+      return ctor.newInstance(
+          run,
+          project,
+          config,
+          vcsSupplier,
+          RunLogger.NOOP,
+          cancellation,
+          DefaultSpecSource.of(project.getId(), project.getSpecPath()));
     } catch (ReflectiveOperationException e) {
       throw new IllegalStateException("RunContext could not be built for the test", e);
     }

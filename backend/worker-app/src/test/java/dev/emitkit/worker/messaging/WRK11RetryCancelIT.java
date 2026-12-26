@@ -30,6 +30,7 @@ import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
 import dev.emitkit.domain.SdkVersionRepository;
+import dev.emitkit.domain.SpecSourceRepository;
 import dev.emitkit.domain.StepName;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
@@ -644,6 +645,7 @@ class WRK11RetryCancelIT {
         GenerationRunRepository runs,
         ProjectRepository projects,
         ProjectConfigRepository configs,
+        SpecSourceRepository specSources,
         VcsProvider vcsProvider,
         PlatformTransactionManager transactions,
         CancellationRegistry cancellation,
@@ -663,6 +665,7 @@ class WRK11RetryCancelIT {
           runs,
           projects,
           configs,
+          specSources,
           vcsProvider,
           transactions,
           cancellation,

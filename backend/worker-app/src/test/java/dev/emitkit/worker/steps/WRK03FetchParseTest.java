@@ -23,6 +23,7 @@ import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
 import dev.emitkit.domain.SpecSnapshot;
 import dev.emitkit.domain.SpecSnapshotRepository;
+import dev.emitkit.domain.SpecSourceRepository;
 import dev.emitkit.domain.StepName;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
@@ -187,6 +188,7 @@ class WRK03FetchParseTest {
   @Autowired private OrganizationRepository orgs;
   @Autowired private ProjectRepository projects;
   @Autowired private ProjectConfigRepository configs;
+  @Autowired private SpecSourceRepository specSources;
   @Autowired private GenerationRunRepository runs;
   @Autowired private SpecSnapshotRepository snapshots;
   @Autowired private PlatformTransactionManager transactions;
@@ -534,6 +536,7 @@ class WRK03FetchParseTest {
         runs,
         projects,
         configs,
+        specSources,
         provider(),
         transactions,
         new CancellationRegistry(runs),

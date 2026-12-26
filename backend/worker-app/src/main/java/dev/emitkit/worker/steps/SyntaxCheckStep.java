@@ -68,7 +68,7 @@ public final class SyntaxCheckStep implements PipelineStep {
   @Override
   public StepResult execute(RunContext ctx) {
     String runId = ctx.run().getId();
-    String outputDir = ctx.config().getOutputDir();
+    String outputDir = OutputLayout.outputDir(ctx.config().getOutputDir(), ctx.source());
     List<WorkDir.Entry> files = checkable(workDir.manifest(runId), outputDir);
     Set<String> languages = languagesOf(files, outputDir);
     if (languages.isEmpty()) {

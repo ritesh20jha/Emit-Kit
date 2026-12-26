@@ -28,11 +28,13 @@ import dev.emitkit.domain.ProjectRepository;
 import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
+import dev.emitkit.domain.SpecSourceRepository;
 import dev.emitkit.domain.StepName;
 import dev.emitkit.domain.StepRunStatus;
 import dev.emitkit.domain.VersionStrategy;
 import dev.emitkit.vcs.VcsProvider;
 import dev.emitkit.worker.steps.WorkDir;
+import dev.emitkit.worker.support.DefaultSpecSource;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.InstantSource;
@@ -57,6 +59,7 @@ class ANL01StepTimingTest {
   private final GenerationRunRepository runs = mock(GenerationRunRepository.class);
   private final ProjectRepository projects = mock(ProjectRepository.class);
   private final ProjectConfigRepository configs = mock(ProjectConfigRepository.class);
+  private final SpecSourceRepository specSources = mock(SpecSourceRepository.class);
   private final StepTimings timings = mock(StepTimings.class);
   private final Map<StepName, PipelineStep> steps = new EnumMap<>(StepName.class);
   private GenerationRun run;
@@ -82,6 +85,8 @@ class ANL01StepTimingTest {
     when(projects.findById(PROJECT_ID)).thenReturn(Optional.of(project));
     when(projects.findByIdIncludingDeleted(PROJECT_ID)).thenReturn(Optional.of(project));
     when(configs.findById(CONFIG_ID)).thenReturn(Optional.of(config));
+    when(specSources.findDefault(PROJECT_ID))
+        .thenReturn(Optional.of(DefaultSpecSource.of(PROJECT_ID, "openapi.yaml")));
     for (StepName name : StepName.values()) {
       PipelineStep step = mock(PipelineStep.class);
       when(step.name()).thenReturn(name);
@@ -182,6 +187,7 @@ class ANL01StepTimingTest {
         runs,
         projects,
         configs,
+        specSources,
         mock(VcsProvider.class),
         mock(PlatformTransactionManager.class),
         new CancellationRegistry(runs, clock),

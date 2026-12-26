@@ -24,6 +24,7 @@ import dev.emitkit.domain.SdkVersionRepository;
 import dev.emitkit.domain.Severity;
 import dev.emitkit.domain.SpecSnapshot;
 import dev.emitkit.domain.SpecSnapshotRepository;
+import dev.emitkit.domain.SpecSourceRepository;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
 import dev.emitkit.domain.VersionStrategy;
@@ -139,6 +140,7 @@ class WRK04LintDiffVersionTest {
   @Autowired private OrganizationRepository orgs;
   @Autowired private ProjectRepository projects;
   @Autowired private ProjectConfigRepository configs;
+  @Autowired private SpecSourceRepository specSources;
   @Autowired private GenerationRunRepository runs;
   @Autowired private SpecSnapshotRepository snapshots;
   @Autowired private LintResultRepository lintResults;
@@ -404,7 +406,13 @@ class WRK04LintDiffVersionTest {
 
   private RunContext context(GenerationRun run) {
     return new RunContext(
-        run, project, config, () -> vcs, RunLogger.NOOP, new CancellationRegistry(runs));
+        run,
+        project,
+        config,
+        () -> vcs,
+        RunLogger.NOOP,
+        new CancellationRegistry(runs),
+        specSources.findDefault(project.getId()).orElseThrow());
   }
 
   private GenerationRun reload(String runId) {

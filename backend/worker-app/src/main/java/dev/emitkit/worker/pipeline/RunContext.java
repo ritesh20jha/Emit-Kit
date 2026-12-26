@@ -3,6 +3,7 @@ package dev.emitkit.worker.pipeline;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
+import dev.emitkit.domain.SpecSource;
 import dev.emitkit.domain.StepName;
 import dev.emitkit.vcs.VcsClient;
 import java.util.Optional;
@@ -14,6 +15,7 @@ public final class RunContext {
   private final GenerationRun run;
   private final Project project;
   private final ProjectConfig config;
+  private final SpecSource source;
   private final Supplier<VcsClient> vcs;
   private final RunLogger log;
   private final CancellationRegistry cancellation;
@@ -24,10 +26,12 @@ public final class RunContext {
       ProjectConfig config,
       Supplier<VcsClient> vcs,
       RunLogger log,
-      CancellationRegistry cancellation) {
+      CancellationRegistry cancellation,
+      SpecSource source) {
     this.run = run;
     this.project = project;
     this.config = config;
+    this.source = source;
     this.vcs = vcs;
     this.log = log;
     this.cancellation = cancellation;
@@ -47,6 +51,11 @@ public final class RunContext {
 
   public ProjectConfig config() {
     return config;
+  }
+
+  /** The spec source the run generates from. The default source for a v1 run. */
+  public SpecSource source() {
+    return source;
   }
 
   /** The creator's VCS client, created on first use. */

@@ -36,6 +36,7 @@ import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
 import dev.emitkit.domain.SdkVersionRepository;
+import dev.emitkit.domain.SpecSourceRepository;
 import dev.emitkit.domain.StepName;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
@@ -151,6 +152,7 @@ class NTF02EventsIT {
   @Autowired private OrganizationRepository orgs;
   @Autowired private ProjectRepository projects;
   @Autowired private ProjectConfigRepository configs;
+  @Autowired private SpecSourceRepository specSources;
   @Autowired private GenerationRunRepository runs;
   @Autowired private OutboxEventRepository outbox;
   @Autowired private RabbitTemplate rabbit;
@@ -218,6 +220,8 @@ class NTF02EventsIT {
     assertThat(data.get("trigger").asString()).isEqualTo("MANUAL");
     assertThat(data.get("projectId").asString()).isEqualTo(projectId);
     assertThat(data.get("repoFullName").asString()).isEqualTo(repo);
+    assertThat(data.get("specSourceId").asString())
+        .isEqualTo(specSources.findDefault(projectId).orElseThrow().getId());
     assertThat(data.get("version").asString()).isEqualTo(SDK_VERSION);
     assertThat(data.get("failureCode").isNull()).isTrue();
     GenerationRun run = reload(runId);
@@ -418,7 +422,8 @@ class NTF02EventsIT {
         configs.findById(configId).orElseThrow(),
         () -> vcs,
         RunLogger.NOOP,
-        cancellation);
+        cancellation,
+        specSources.findDefault(projectId).orElseThrow());
   }
 
   private void setBreakingGate(BreakingGate policy) {
@@ -653,6 +658,7 @@ class NTF02EventsIT {
         GenerationRunRepository runs,
         ProjectRepository projects,
         ProjectConfigRepository configs,
+        SpecSourceRepository specSources,
         VcsProvider vcsProvider,
         PlatformTransactionManager transactions,
         CancellationRegistry cancellation,
@@ -672,6 +678,7 @@ class NTF02EventsIT {
           runs,
           projects,
           configs,
+          specSources,
           vcsProvider,
           transactions,
           cancellation,

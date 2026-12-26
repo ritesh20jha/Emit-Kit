@@ -36,6 +36,7 @@ import dev.emitkit.worker.pipeline.CancellationRegistry;
 import dev.emitkit.worker.pipeline.RunContext;
 import dev.emitkit.worker.pipeline.RunLogger;
 import dev.emitkit.worker.pipeline.StepResult;
+import dev.emitkit.worker.support.DefaultSpecSource;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -282,7 +283,14 @@ class WRK09CommitOutputTest {
   private RunContext context() {
     ProjectConfig config =
         new ProjectConfig(CONFIG_ID, project.getId(), 1, VersionStrategy.EMITKIT_MANAGED, USER);
-    return new RunContext(run, project, config, () -> vcs, RunLogger.NOOP, cancellation);
+    return new RunContext(
+        run,
+        project,
+        config,
+        () -> vcs,
+        RunLogger.NOOP,
+        cancellation,
+        DefaultSpecSource.of(project.getId(), project.getSpecPath()));
   }
 
   private static Object output(StepResult result) {
