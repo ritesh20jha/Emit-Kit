@@ -282,4 +282,25 @@ describe("FilterBar", () => {
     advance(PAUSE_MS + 50);
     expect(onChange).not.toHaveBeenCalled();
   });
+
+  it("Back past a committed text empties the box, because its echo was already used", () => {
+    const { rerenderWith } = renderBar();
+
+    setText(screen.getByLabelText("Actor"), "u1");
+    advance(PAUSE_MS);
+    rerenderWith({ actor: "u1" });
+    rerenderWith({});
+
+    expect(screen.getByLabelText("Actor")).toHaveValue("");
+  });
+
+  it("a text sent without changing the value leaves no echo behind", () => {
+    const { rerenderWith } = renderBar({ actor: "u1" });
+
+    setText(screen.getByLabelText("Actor"), "u1 ");
+    advance(PAUSE_MS);
+    rerenderWith({});
+
+    expect(screen.getByLabelText("Actor")).toHaveValue("");
+  });
 });
