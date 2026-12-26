@@ -78,25 +78,28 @@ test("switcher is hidden when MULTI_SPEC is off, even if the list had more than 
   expect(requested.some((url) => url.includes("/spec-sources"))).toBe(false);
 });
 
-test("with MULTI_SPEC off every spec, runs and versions request is byte for byte the v1 request (no specSource param)", async () => {
-  serveSources(ALL, []);
-  const router = renderRoute("/projects/p1/editor?source=billing");
+test(
+  "with MULTI_SPEC off every spec, runs and versions request is byte for byte the v1 request (no specSource param)",
+  async () => {
+    serveSources(ALL, []);
+    const router = renderRoute("/projects/p1/editor?source=billing");
 
-  for (const [path, endpoint] of [
-    ["/projects/p1/editor?source=billing", "/spec"],
-    ["/projects/p1/diff?source=billing", "/spec/diff"],
-    ["/projects/p1/runs?source=billing", "/runs"],
-    ["/projects/p1/versions?source=billing", "/versions"],
-  ] as const) {
-    await act(() => router.navigate({ href: path }));
-    await waitFor(() => expect(requested.some((url) => url.includes(endpoint))).toBe(true));
-  }
+    for (const [path, endpoint] of [
+      ["/projects/p1/editor?source=billing", "/spec"],
+      ["/projects/p1/diff?source=billing", "/spec/diff"],
+      ["/projects/p1/runs?source=billing", "/runs"],
+      ["/projects/p1/versions?source=billing", "/versions"],
+    ] as const) {
+      await act(() => router.navigate({ href: path }));
+      await waitFor(() => expect(requested.some((url) => url.includes(endpoint))).toBe(true));
+    }
 
-  const versionRequests = requested.filter((url) => /\/projects\/p1\/(spec|runs|versions)/.test(url));
-  expect(versionRequests.length).toBeGreaterThan(0);
-  for (const url of versionRequests) expect(new URL(url).searchParams.has("specSource")).toBe(false);
-  expect(requested.some((url) => url.includes("/spec-sources"))).toBe(false);
-});
+    const versionRequests = requested.filter((url) => /\/projects\/p1\/(spec|runs|versions)/.test(url));
+    expect(versionRequests.length).toBeGreaterThan(0);
+    for (const url of versionRequests) expect(new URL(url).searchParams.has("specSource")).toBe(false);
+    expect(requested.some((url) => url.includes("/spec-sources"))).toBe(false);
+  },
+);
 
 test("selecting a source writes ?source=slug and keeps the other params", async () => {
   const user = userEvent.setup();
@@ -107,6 +110,7 @@ test("selecting a source writes ?source=slug and keeps the other params", async 
   await user.click(await screen.findByRole("option", { name: "Ledger" }));
 
   await waitFor(() => expect(params(router)).toEqual({ status: "FAILED", source: "ledger" }));
+  expect(router.state.location.pathname).toBe("/projects/p1/runs");
 });
 
 test("default source is written without ?source", async () => {
@@ -118,13 +122,15 @@ test("default source is written without ?source", async () => {
   await user.click(await screen.findByRole("option", { name: "Main spec" }));
 
   await waitFor(() => expect(params(router)).toEqual({ status: "FAILED" }));
+  expect(router.state.location.pathname).toBe("/projects/p1/runs");
 });
 
 test("unknown slug in the URL falls back to default", async () => {
   serveSources();
-  const router = renderRoute("/projects/p1/runs?source=nope");
+  const router = renderRoute("/projects/p1/editor?source=nope");
 
   await waitFor(() => expect(params(router)).toEqual({}));
+  expect(router.state.location.pathname).toBe("/projects/p1/editor");
   expect(await screen.findByRole("combobox", { name: "Spec source" })).toHaveTextContent("Main spec");
 });
 

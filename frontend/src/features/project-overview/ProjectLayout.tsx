@@ -5,6 +5,7 @@ import { projectQuery } from "@/features/projects";
 import {
   DEFAULT_SOURCE,
   SourceSwitcher,
+  type SourceSelection,
   switchSource,
   useSourceSelection,
   withSource,
@@ -27,24 +28,42 @@ function projectTabs(projectId: string, slug: string): RouteTab[] {
 }
 
 /**
+ * The slug the header carries: the selection's own when ready, the URL's while blocked (the answer is not known yet),
+ * and the default when unknown (the URL is about to be replaced).
+ */
+function carriedSlug(selection: SourceSelection, urlSlug: string): string {
+  if (selection.status === "ready") return selection.slug;
+  if (selection.status === "blocked") return urlSlug;
+  return DEFAULT_SOURCE;
+}
+
+/**
  * The header every project page shares: breadcrumbs, the repository, the source switcher and the section tabs. The
  * page goes below. `source` is the slug from the URL.
  */
-export function ProjectLayout({ projectId, source, children }: { projectId: string; source: string; children: ReactNode }) {
+export function ProjectLayout({
+  projectId,
+  source,
+  children,
+}: {
+  projectId: string;
+  source: string;
+  children: ReactNode;
+}) {
   const query = useQuery(projectQuery(projectId));
   const project = query.data;
   const selection = useSourceSelection(projectId, source);
-  const navigate = useNavigate({ from: "/projects/$id" });
+  const navigate = useNavigate();
 
   // A slug the project does not have: the URL moves to the default source.
   useEffect(() => {
     if (selection.status === "unknown") {
-      void navigate({ search: (prev) => switchSource(prev, DEFAULT_SOURCE), replace: true });
+      void navigate({ to: ".", search: (prev) => switchSource(prev, DEFAULT_SOURCE), replace: true });
     }
   }, [selection.status, navigate]);
 
-  // The slug the tabs and the switcher carry. While the answer is not known, that is the one the URL asks for.
-  const carried = selection.status === "ready" ? selection.slug : selection.status === "blocked" ? source : DEFAULT_SOURCE;
+  // The slug the tabs and the switcher carry.
+  const carried = carriedSlug(selection, source);
 
   return (
     <div className="flex flex-col gap-6">
@@ -61,7 +80,7 @@ export function ProjectLayout({ projectId, source, children }: { projectId: stri
           <SourceSwitcher
             projectId={projectId}
             value={carried}
-            onChange={(slug) => void navigate({ search: (prev) => switchSource(prev, slug) })}
+            onChange={(slug) => void navigate({ to: ".", search: (prev) => switchSource(prev, slug) })}
           />
         </div>
         <RouteTabs tabs={projectTabs(projectId, carried)} />
