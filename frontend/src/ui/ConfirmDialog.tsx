@@ -16,6 +16,8 @@ export interface ConfirmDialogProps {
   tone?: "default" | "danger";
   /** When set, confirm stays disabled until the user types this text exactly. */
   typedConfirmation?: string;
+  /** Keeps confirm disabled, e.g. while the facts it confirms are still loading. */
+  confirmDisabled?: boolean;
   /** Resolves on success, which closes the dialog. A rejection stays open and shows its message and code. */
   onConfirm: () => Promise<void>;
   /** Element that takes focus on close. Pass it when the dialog was opened from a menu item (see DialogFrame). */
@@ -48,6 +50,7 @@ export function ConfirmDialog({
   cancelLabel = "Cancel",
   tone = "default",
   typedConfirmation,
+  confirmDisabled = false,
   onConfirm,
   returnFocusRef,
 }: ConfirmDialogProps) {
@@ -95,7 +98,7 @@ export function ConfirmDialog({
           </Button>
           <Button
             variant={tone === "danger" ? "danger" : "primary"}
-            disabled={!confirmed}
+            disabled={!confirmed || confirmDisabled}
             loading={pending}
             onClick={confirm}
           >

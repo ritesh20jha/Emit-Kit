@@ -1,4 +1,4 @@
-import { act, cleanup, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, expect, test } from "vitest";
@@ -9,6 +9,7 @@ import { defaultSource, multiSpecHandlers, repoSource, urlSource } from "@/test/
 import { server } from "@/test/msw/server";
 import { renderRoute } from "@/test/renderRoute";
 import { stubWidth } from "@/test/spec-source-dom";
+import { SourceList } from "./SourceList";
 
 const LIST = "/api/v1/projects/:id/spec-sources";
 
@@ -18,14 +19,14 @@ beforeEach(() => {
   server.use(...projectHandlers);
 });
 
-/** The value of one labelled field in a card. */
-function field(card: HTMLElement, label: string): HTMLElement {
-  return within(card).getByText(label, { selector: "dt" }).nextElementSibling as HTMLElement;
-}
-
 /** The labels of a card's entries, in order. The Actions label is sr-only, so it is read from the text content. */
 function entryLabels(card: HTMLElement): string[] {
   return Array.from(card.querySelectorAll("dt"), (term) => term.textContent ?? "");
+}
+
+/** The value of one labelled field in a card. */
+function field(card: HTMLElement, label: string): HTMLElement {
+  return within(card).getByText(label, { selector: "dt" }).nextElementSibling as HTMLElement;
 }
 
 /** The settings page's Spec sources panel, the region the page's content lives in. */
@@ -276,7 +277,7 @@ test("with SPEC_URL off a URL source has no Edit button, and the other sources k
   expect(screen.getByRole("button", { name: "Edit Main spec" })).toBeInTheDocument();
 });
 
-test("on a narrow screen a row with no actions has no Actions entry, and an editable row has one", async () => {
+test("on a narrow screen each card's Actions entry holds only the actions its row has", async () => {
   stubWidth(false);
   server.use(...multiSpecHandlers("ADMIN"));
   renderRoute("/projects/p1/settings/sources");
@@ -284,10 +285,33 @@ test("on a narrow screen a row with no actions has no Actions entry, and an edit
   const list = await screen.findByRole("list", { name: "Spec sources list" });
   // The Edit button appears once CONFIG_EDIT is known, so wait for it before reading the cards.
   await screen.findByRole("button", { name: "Edit Ledger" });
-  // With SPEC_URL off the URL row has no Edit, so its card has no Actions entry.
+  // SPEC_URL is off, so the URL row has no Edit. Its Remove is still there.
   const billing = within(list).getByText("Billing").closest("li") as HTMLElement;
-  expect(entryLabels(billing)).not.toContain("Actions");
-  const ledger = within(list).getByText("Ledger").closest("li") as HTMLElement;
-  expect(entryLabels(ledger)).toContain("Actions");
-  expect(within(ledger).getByRole("button", { name: "Edit Ledger" })).toBeInTheDocument();
+  expect(entryLabels(billing)).toContain("Actions");
+  expect(within(billing).queryByRole("button", { name: "Edit Billing" })).not.toBeInTheDocument();
+  expect(within(billing).getByRole("button", { name: "Remove Billing" })).toBeInTheDocument();
+  // The default source has Edit and no Remove.
+  const main = within(list).getByText("Main spec").closest("li") as HTMLElement;
+  expect(within(main).getByRole("button", { name: "Edit Main spec" })).toBeInTheDocument();
+  expect(within(main).queryByRole("button", { name: "Remove Main spec" })).not.toBeInTheDocument();
+});
+
+test("a row with no actions gets no Actions entry on a narrow screen", () => {
+  stubWidth(false);
+  render(<SourceList sources={[urlSource]} onEdit={() => {}} isEditable={() => false} />);
+  const card = screen.getByText("Billing").closest("li") as HTMLElement;
+  expect(entryLabels(card)).toContain("Name");
+  expect(entryLabels(card)).not.toContain("Actions");
+});
+
+test("the default source has no Remove button, and every other source has one named for it", async () => {
+  server.use(...multiSpecHandlers("ADMIN"));
+  renderRoute("/projects/p1/settings/sources");
+
+  await screen.findByRole("button", { name: "Edit Ledger" });
+  expect(screen.queryByRole("button", { name: "Remove Main spec" })).not.toBeInTheDocument();
+  // SPEC_URL is off, and the URL source still has Remove.
+  for (const name of ["Billing", "Ledger"]) {
+    expect(screen.getByRole("button", { name: `Remove ${name}` })).toBeInTheDocument();
+  }
 });

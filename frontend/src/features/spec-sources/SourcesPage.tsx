@@ -6,6 +6,7 @@ import { usePermission } from "@/lib/auth/permissions";
 import { useFeature } from "@/lib/features";
 import { Button, EmptyState } from "@/ui";
 import { type SpecSource, specSourcesQuery } from "./api";
+import { RemoveSourceDialog } from "./RemoveSourceDialog";
 import { SourceDialog } from "./SourceDialog";
 import { SourceList } from "./SourceList";
 
@@ -27,6 +28,8 @@ export function SourcesPage({ projectId, orgId }: SourcesPageProps) {
   const queryClient = useQueryClient();
   const sources = useQuery(specSourcesQuery(projectId));
   const [dialog, setDialog] = useState<DialogState | null>(null);
+  /** The source whose removal is being confirmed, or null. */
+  const [removing, setRemoving] = useState<SpecSource | null>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
 
@@ -35,16 +38,32 @@ export function SourcesPage({ projectId, orgId }: SourcesPageProps) {
     setDialog(next);
   }
 
+  function openRemove(source: SpecSource, opener: HTMLElement) {
+    returnFocus.current = opener;
+    setRemoving(source);
+  }
+
   /**
-   * On close, focus goes back to the opener, or to Add when the opener's source is no longer listed. The list is read
-   * from the cache, because the rows may not have re-rendered yet when the dialog closes after a save.
+   * Picks where focus goes when a dialog closes: the opener, or Add when the opener's source is no longer listed (a
+   * removed source, or an edit that dropped it). The list is read from the cache, because the rows may not have
+   * re-rendered yet when the dialog closes after a save.
    */
+  function focusAfterClose(sourceId: string | undefined) {
+    const listed = queryClient.getQueryData<SpecSource[]>(specSourcesQuery(projectId).queryKey) ?? [];
+    const opened = sourceId === undefined || listed.some((source) => source.id === sourceId);
+    if (!opened || !returnFocus.current?.isConnected) returnFocus.current = addButton.current;
+  }
+
   function changeDialog(open: boolean) {
     if (open) return;
-    const listed = queryClient.getQueryData<SpecSource[]>(specSourcesQuery(projectId).queryKey) ?? [];
-    const openerListed = dialog?.mode === "edit" ? listed.some((source) => source.id === dialog.source.id) : true;
-    if (!openerListed || !returnFocus.current?.isConnected) returnFocus.current = addButton.current;
+    focusAfterClose(dialog?.mode === "edit" ? dialog.source.id : undefined);
     setDialog(null);
+  }
+
+  function changeRemove(open: boolean) {
+    if (open) return;
+    focusAfterClose(removing?.id);
+    setRemoving(null);
   }
 
   return (
@@ -67,6 +86,7 @@ export function SourcesPage({ projectId, orgId }: SourcesPageProps) {
               sources={list}
               onEdit={canEdit ? (source, opener) => openDialog({ mode: "edit", source }, opener) : undefined}
               isEditable={(source) => urlEnabled || source.kind !== "URL"}
+              onRemove={canEdit ? openRemove : undefined}
             />
           )
         }
@@ -78,6 +98,14 @@ export function SourcesPage({ projectId, orgId }: SourcesPageProps) {
           projectId={projectId}
           source={dialog?.mode === "edit" ? dialog.source : undefined}
           urlEnabled={urlEnabled}
+          returnFocusRef={returnFocus}
+        />
+      )}
+      {canEdit && removing && (
+        <RemoveSourceDialog
+          source={removing}
+          projectId={projectId}
+          onOpenChange={changeRemove}
           returnFocusRef={returnFocus}
         />
       )}

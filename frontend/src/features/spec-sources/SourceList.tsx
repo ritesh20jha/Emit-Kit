@@ -9,10 +9,12 @@ export interface SourceListProps {
   onEdit?: (source: SpecSource, opener: HTMLButtonElement) => void;
   /** Whether a row gets Edit. Every row does by default. */
   isEditable?: (source: SpecSource) => boolean;
+  /** Adds a Remove button to each row but the default source. Omit it where removal is not allowed. */
+  onRemove?: (source: SpecSource, opener: HTMLButtonElement) => void;
 }
 
 /** The project's spec sources: a table from 768px up, cards below. Each row shows the source's last fetch. */
-export function SourceList({ sources, onEdit, isEditable = () => true }: SourceListProps) {
+export function SourceList({ sources, onEdit, isEditable = () => true, onRemove }: SourceListProps) {
   const columns: ResponsiveColumn<SpecSource>[] = [
     { key: "name", header: "Name", cell: (source) => <SourceName source={source} /> },
     { key: "slug", header: "Slug", cell: (source) => <span className="font-mono break-all">{source.slug}</span> },
@@ -29,22 +31,30 @@ export function SourceList({ sources, onEdit, isEditable = () => true }: SourceL
     },
     { key: "lastFetch", header: "Last fetch", cell: (source) => <LastFetch source={source} /> },
   ];
-  if (onEdit) {
+  if (onEdit || onRemove) {
     columns.push({
       key: "actions",
       header: <span className="sr-only">Actions</span>,
-      cell: (source) =>
-        isEditable(source) && (
-          // The label starts with the visible word, so the name says which source the button edits.
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label={`Edit ${source.name}`}
-            onClick={(event) => onEdit(source, event.currentTarget)}
-          >
-            Edit
-          </Button>
-        ),
+      cell: (source) => {
+        const edit = onEdit !== undefined && isEditable(source);
+        const remove = onRemove !== undefined && !source.isDefault;
+        if (!edit && !remove) return null;
+        return (
+          <div className="flex flex-wrap gap-1">
+            {edit && (
+              // The label starts with the visible word, so the name says which source the button edits.
+              <Button variant="ghost" size="sm" aria-label={`Edit ${source.name}`} onClick={(event) => onEdit(source, event.currentTarget)}>
+                Edit
+              </Button>
+            )}
+            {remove && (
+              <Button variant="ghost" size="sm" aria-label={`Remove ${source.name}`} onClick={(event) => onRemove(source, event.currentTarget)}>
+                Remove
+              </Button>
+            )}
+          </div>
+        );
+      },
     });
   }
 
