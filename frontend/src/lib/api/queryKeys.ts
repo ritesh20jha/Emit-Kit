@@ -45,6 +45,8 @@ export const qk = {
     /** The project's spec sources. SRC-09 uses the same key. */
     specSources: (id: string) => ["projects", id, "spec-sources"],
   },
+  /** One source's run and version counts, read before its removal. Keyed by the source, not the project. */
+  specSourceUsage: (sourceId: string) => ["spec-sources", sourceId, "usage"],
   runs: {
     list: (projectId: string, filters: Record<string, unknown> = {}) => ["projects", projectId, "runs", filters],
     one: (id: string) => ["runs", id],

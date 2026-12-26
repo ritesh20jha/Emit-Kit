@@ -350,3 +350,18 @@ test("closing a ConfirmDialog opened from a menu item returns focus to the menu 
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   await waitFor(() => expect(trigger).toHaveFocus());
 });
+
+test("confirmDisabled keeps the confirm button disabled until it is lifted", async () => {
+  const user = userEvent.setup();
+  const onConfirm = vi.fn().mockResolvedValue(undefined);
+  const { rerender } = render(
+    <ConfirmDialog open title="Remove source" confirmLabel="Remove" confirmDisabled onConfirm={onConfirm} />,
+  );
+  const confirm = screen.getByRole("button", { name: "Remove" });
+  expect(confirm).toBeDisabled();
+  await user.click(confirm);
+  expect(onConfirm).not.toHaveBeenCalled();
+
+  rerender(<ConfirmDialog open title="Remove source" confirmLabel="Remove" confirmDisabled={false} onConfirm={onConfirm} />);
+  expect(screen.getByRole("button", { name: "Remove" })).toBeEnabled();
+});
