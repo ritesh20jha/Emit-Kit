@@ -6,6 +6,8 @@ export interface RouteTab {
   label: string;
   /** Other paths that also show this tab as current, such as a section's index route that renders the same view. */
   alsoActiveAt?: string[];
+  /** Search params the link carries, such as the selected source. */
+  search?: Record<string, string>;
 }
 
 export interface RouteTabsProps {
@@ -51,6 +53,7 @@ export function RouteTabs({ tabs, label = "Sections" }: RouteTabsProps) {
                 links.current[index] = link;
               }}
               to={tab.to}
+              search={tab.search}
               onFocus={(event) => event.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" })}
               activeOptions={{ exact: true, includeSearch: false }}
               // Link marks only its own path as current, so an extra path is marked here. A current link sets its own.
