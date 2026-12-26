@@ -11,7 +11,6 @@ import { stubWidth } from "@/test/spec-source-dom";
 import { toast } from "@/ui";
 
 type SpecSource = components["schemas"]["SpecSourceView"];
-type Role = components["schemas"]["Role"];
 type Counts = components["schemas"]["SpecSourceUsage"];
 
 const LIST = "/api/v1/projects/:id/spec-sources";
@@ -37,7 +36,6 @@ afterEach(() => {
 });
 
 interface SetupOptions {
-  role?: Role;
   sources?: SpecSource[];
   counts?: Counts;
   /** Answers each usage request, by call number from 1. Defaults to the counts. */
@@ -48,18 +46,17 @@ interface SetupOptions {
 
 /**
  * A small server for the remove flow. Each usage request and each DELETE is recorded. A DELETE that succeeds drops
- * the source from the list. setList and setCounts change what the server holds between steps.
+ * the source from the list. setList changes what the server holds between steps.
  */
-function setup({ role = "ADMIN", sources = ALL_SOURCES, counts = { runs: 3, versions: 1 }, usage, deleteAnswer }: SetupOptions = {}) {
+function setup({ sources = ALL_SOURCES, counts = { runs: 3, versions: 1 }, usage, deleteAnswer }: SetupOptions = {}) {
   const usageCalls: string[] = [];
   const deletes: URL[] = [];
   let list = [...sources];
-  let current = counts;
   server.use(
     http.get(LIST, () => HttpResponse.json(list)),
     http.get("/api/v1/spec-sources/:sid/usage", ({ params }) => {
       usageCalls.push(String(params.sid));
-      return usage ? usage(usageCalls.length) : HttpResponse.json(current);
+      return usage ? usage(usageCalls.length) : HttpResponse.json(counts);
     }),
     http.delete("/api/v1/spec-sources/:sid", ({ request, params }) => {
       deletes.push(new URL(request.url));
@@ -67,14 +64,11 @@ function setup({ role = "ADMIN", sources = ALL_SOURCES, counts = { runs: 3, vers
       list = list.filter((source) => source.id !== params.sid);
       return new HttpResponse(null, { status: 204 });
     }),
-    ...multiSpecHandlers(role),
+    ...multiSpecHandlers("ADMIN"),
   );
   return {
     usageCalls,
     deletes,
-    setCounts: (next: Counts) => {
-      current = next;
-    },
     setList: (next: SpecSource[]) => {
       list = next;
     },
@@ -244,9 +238,20 @@ test("a 404 from DELETE means it is already removed: the dialog closes and the l
   await waitFor(() => expect(within(list).queryByRole("row", { name: /Ledger/ })).not.toBeInTheDocument());
 });
 
-test("reopening the dialog fetches fresh counts", async () => {
+test("reopening the dialog reads the counts again, and the earlier ones never show while it reads", async () => {
   const user = userEvent.setup();
-  const { usageCalls, setCounts } = setup({ counts: { runs: 3, versions: 1 } });
+  // The second read is held until released, so the window in which a stale count could show is visible.
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const { usageCalls } = setup({
+    usage: async (call) => {
+      if (call === 1) return HttpResponse.json({ runs: 3, versions: 1 });
+      await gate;
+      return HttpResponse.json({ runs: 5, versions: 0 });
+    },
+  });
   await openPage();
 
   let dialog = await openRemove(user, "Ledger");
@@ -254,11 +259,72 @@ test("reopening the dialog fetches fresh counts", async () => {
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
-  setCounts({ runs: 5, versions: 0 });
   dialog = await openRemove(user, "Ledger");
+  expect(await within(dialog).findByText("Counting the runs and versions…")).toBeInTheDocument();
+  expect(within(dialog).queryByText("3 runs")).not.toBeInTheDocument();
+  expect(confirmButton(dialog)).toBeDisabled();
+
+  release();
   expect(await within(dialog).findByText("5 runs")).toBeInTheDocument();
   expect(within(dialog).queryByText("3 runs")).not.toBeInTheDocument();
   expect(usageCalls).toEqual(["src-ledger", "src-ledger"]);
+});
+
+test("the counts sit in a polite live region that is there while they load", async () => {
+  const user = userEvent.setup();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  setup({
+    usage: async () => {
+      await gate;
+      return HttpResponse.json({ runs: 3, versions: 1 });
+    },
+  });
+  await openPage();
+
+  const dialog = await openRemove(user, "Ledger");
+  const live = dialog.querySelector('[aria-live="polite"]');
+  expect(live).toHaveTextContent("Counting the runs and versions…");
+
+  release();
+  await within(dialog).findByText("3 runs");
+  // The same region carries the counts, so a screen reader hears them arrive.
+  expect(dialog.querySelector('[aria-live="polite"]')).toBe(live);
+  expect(live).toHaveTextContent("3 runs");
+});
+
+test("Retry stays mounted and focused while the count is read again, and focus stays in the dialog after", async () => {
+  const user = userEvent.setup();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  setup({
+    usage: async (call) => {
+      if (call === 1) {
+        return HttpResponse.json({ type: "about:blank", title: "Server error", status: 500, code: "INTERNAL" }, { status: 500 });
+      }
+      await gate;
+      return HttpResponse.json({ runs: 2, versions: 1 });
+    },
+  });
+  await openPage();
+
+  const dialog = await openRemove(user, "Ledger");
+  const retry = await within(dialog).findByRole("button", { name: "Retry" });
+  await user.click(retry);
+
+  await waitFor(() => expect(retry).toHaveAttribute("aria-busy", "true"));
+  expect(retry).toBeInTheDocument();
+  expect(retry).toHaveFocus();
+  expect(confirmButton(dialog)).toBeDisabled();
+
+  release();
+  expect(await within(dialog).findByText("2 runs")).toBeInTheDocument();
+  expect(confirmButton(dialog)).toBeEnabled();
+  expect(dialog.contains(document.activeElement)).toBe(true);
 });
 
 test("a removed source's counts are not requested again", async () => {

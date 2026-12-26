@@ -67,8 +67,8 @@ export function useDeleteSpecSource(sid: string, projectId: string) {
 }
 
 /**
- * How many runs and versions a source has, read fresh each time. Nothing is kept once the reader is gone, so a
- * reopened dialog never shows an older count.
+ * How many runs and versions a source has. Read fresh each time: nothing is kept once the reader is gone, so a
+ * reopened dialog never shows an older count. A window focus does not read it again, because it is read on open.
  */
 export function specSourceUsageQuery(sid: string) {
   return queryOptions({
@@ -82,5 +82,6 @@ export function specSourceUsageQuery(sid: string) {
     },
     staleTime: 0,
     gcTime: 0,
+    refetchOnWindowFocus: false,
   });
 }

@@ -17,7 +17,7 @@ export interface SourceListProps {
 export function SourceList({ sources, onEdit, isEditable = () => true, onRemove }: SourceListProps) {
   const columns: ResponsiveColumn<SpecSource>[] = [
     { key: "name", header: "Name", cell: (source) => <SourceName source={source} /> },
-    { key: "slug", header: "Slug", cell: (source) => <span className="font-mono break-all">{source.slug}</span> },
+    { key: "slug", header: "Slug", cell: (source) => <span className="font-mono break-words">{source.slug}</span> },
     { key: "kind", header: "Kind", cell: (source) => KIND_LABEL[source.kind] },
     {
       key: "location",
@@ -27,7 +27,7 @@ export function SourceList({ sources, onEdit, isEditable = () => true, onRemove 
     {
       key: "suffix",
       header: "Package suffix",
-      cell: (source) => (source.packageSuffix ? <span className="font-mono break-all">{source.packageSuffix}</span> : <span className="text-fg-muted">None</span>),
+      cell: (source) => (source.packageSuffix ? <span className="font-mono break-words">{source.packageSuffix}</span> : <span className="text-fg-muted">None</span>),
     },
     { key: "lastFetch", header: "Last fetch", cell: (source) => <LastFetch source={source} /> },
   ];
@@ -40,7 +40,7 @@ export function SourceList({ sources, onEdit, isEditable = () => true, onRemove 
         const remove = onRemove !== undefined && !source.isDefault;
         if (!edit && !remove) return null;
         return (
-          <div className="flex flex-wrap gap-1">
+          <div className="flex gap-1 whitespace-nowrap">
             {edit && (
               // The label starts with the visible word, so the name says which source the button edits.
               <Button variant="ghost" size="sm" aria-label={`Edit ${source.name}`} onClick={(event) => onEdit(source, event.currentTarget)}>

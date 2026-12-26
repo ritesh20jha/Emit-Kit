@@ -1,5 +1,5 @@
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
-import type { RefObject } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef } from "react";
 import { AppError, failureFeedback } from "@/lib/api/appError";
 import { Button, ConfirmDialog, toast } from "@/ui";
 import type { SpecSource } from "./api";
@@ -20,27 +20,57 @@ function countLabel(count: number, noun: "run" | "version"): string {
   return `${count} ${count === 1 ? noun : `${noun}s`}`;
 }
 
-/** The counts line: loading, a failed count with Retry, a 404, or the two counts. */
+/**
+ * The counts line, in one live region that stays mounted, so a screen reader hears each change. It shows loading, a
+ * failed count with Retry, a 404, or the two counts.
+ */
 function UsageLines({ usage, notFound }: { usage: UseQueryResult<SpecSourceUsage, Error>; notFound: boolean }) {
-  if (notFound) {
-    return <span className="block">This source was not found. It may already have been removed.</span>;
-  }
-  if (usage.isError && !usage.isFetching) {
-    return (
-      <span className="block">
+  const live = useRef<HTMLSpanElement>(null);
+  const retrying = useRef(false);
+  // After a Retry succeeds, Retry is gone, so focus moves to the counts (inside the dialog) rather than to the body.
+  useEffect(() => {
+    if (retrying.current && usage.data) {
+      retrying.current = false;
+      live.current?.focus();
+    }
+  }, [usage.data]);
+
+  let content: ReactNode;
+  if (usage.data) {
+    content = (
+      <>
+        <span className="mt-1 block font-medium text-fg">{countLabel(usage.data.runs, "run")}</span>
+        <span className="block font-medium text-fg">{countLabel(usage.data.versions, "version")}</span>
+      </>
+    );
+  } else if (notFound) {
+    content = "This source was not found. It may already have been removed.";
+  } else if (usage.errorUpdatedAt > 0) {
+    // A refetch of a query with no data goes back to pending and clears its error, so Retry is kept by the failure
+    // time, not by isError. It stays mounted and focused, and shows a spinner while the count is read again.
+    content = (
+      <>
         The runs and versions could not be counted.{" "}
-        <Button variant="secondary" size="sm" onClick={() => void usage.refetch()}>
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={usage.isFetching}
+          onClick={() => {
+            retrying.current = true;
+            void usage.refetch();
+          }}
+        >
           Retry
         </Button>
-      </span>
+      </>
     );
+  } else {
+    content = "Counting the runs and versions…";
   }
-  if (!usage.data) return <span className="block">Counting the runs and versions…</span>;
   return (
-    <>
-      <span className="mt-1 block font-medium text-fg">{countLabel(usage.data.runs, "run")}</span>
-      <span className="block font-medium text-fg">{countLabel(usage.data.versions, "version")}</span>
-    </>
+    <span ref={live} tabIndex={-1} aria-live="polite" className="block focus:outline-none">
+      {content}
+    </span>
   );
 }
 

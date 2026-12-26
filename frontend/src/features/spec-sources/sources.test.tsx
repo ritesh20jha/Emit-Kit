@@ -315,3 +315,20 @@ test("the default source has no Remove button, and every other source has one na
     expect(screen.getByRole("button", { name: `Remove ${name}` })).toBeInTheDocument();
   }
 });
+
+test("the table keeps the slug whole, lets a path break anywhere, and keeps Edit and Remove on one line", async () => {
+  server.use(...multiSpecHandlers("ADMIN"));
+  renderRoute("/projects/p1/settings/sources");
+
+  const table = await screen.findByRole("region", { name: "Spec sources list" });
+  await within(table).findByRole("button", { name: "Edit Ledger" });
+  const main = within(table).getByText("Main spec").closest("tr") as HTMLElement;
+  const cells = within(main).getAllByRole("cell");
+  // A slug breaks only at a word boundary, so "default" never splits mid-word.
+  expect(cells[1]?.firstElementChild).toHaveClass("break-words");
+  expect(cells[1]?.firstElementChild).not.toHaveClass("break-all");
+  // A path or URL may break anywhere, because it has no spaces to break at.
+  const ledger = within(table).getByText("Ledger").closest("tr") as HTMLElement;
+  expect(within(ledger).getAllByRole("cell")[3]?.firstElementChild).toHaveClass("break-all");
+  expect(within(ledger).getByRole("button", { name: "Edit Ledger" }).parentElement).toHaveClass("whitespace-nowrap");
+});
