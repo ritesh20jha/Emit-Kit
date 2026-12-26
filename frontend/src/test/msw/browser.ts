@@ -1,5 +1,6 @@
 import { setupWorker } from "msw/browser";
 import { analyticsHandler } from "./handlers/analytics";
+import { auditHandlers } from "./handlers/audit";
 import { meHandler, vcsQuotaHandler } from "./handlers/me";
 import { orgHandlers } from "./handlers/org";
 import { projectHandlers } from "./handlers/projects";
@@ -15,6 +16,7 @@ export const worker = setupWorker(
   vcsQuotaHandler,
   runChangesHandler,
   ...orgHandlers,
+  ...auditHandlers,
   ...projectHandlers,
   analyticsHandler,
   ...specHandlers,

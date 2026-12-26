@@ -16,6 +16,7 @@ import { Route as AppProjectsIdRouteImport } from './routes/_app/projects/$id'
 import { Route as AppRunsRunIdRouteImport } from './routes/_app/runs/$runId'
 import { Route as AppOrgsOrgIdIndexRouteImport } from './routes/_app/orgs/$orgId/index'
 import { Route as AppOrgsOrgIdAnalyticsRouteImport } from './routes/_app/orgs/$orgId/analytics'
+import { Route as AppOrgsOrgIdAuditRouteImport } from './routes/_app/orgs/$orgId/audit'
 import { Route as AppOrgsOrgIdMembersRouteImport } from './routes/_app/orgs/$orgId/members'
 import { Route as AppOrgsOrgIdSettingsRouteImport } from './routes/_app/orgs/$orgId/settings'
 import { Route as AppProjectsIdIndexRouteImport } from './routes/_app/projects/$id/index'
@@ -67,6 +68,11 @@ const AppOrgsOrgIdIndexRoute = AppOrgsOrgIdIndexRouteImport.update({
 const AppOrgsOrgIdAnalyticsRoute = AppOrgsOrgIdAnalyticsRouteImport.update({
   id: '/orgs/$orgId/analytics',
   path: '/orgs/$orgId/analytics',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppOrgsOrgIdAuditRoute = AppOrgsOrgIdAuditRouteImport.update({
+  id: '/orgs/$orgId/audit',
+  path: '/orgs/$orgId/audit',
   getParentRoute: () => AppRoute,
 } as any)
 const AppOrgsOrgIdMembersRoute = AppOrgsOrgIdMembersRouteImport.update({
@@ -169,6 +175,7 @@ export interface FileRoutesByFullPath {
   '/projects/$id': typeof AppProjectsIdRouteWithChildren
   '/runs/$runId': typeof AppRunsRunIdRouteWithChildren
   '/orgs/$orgId/analytics': typeof AppOrgsOrgIdAnalyticsRoute
+  '/orgs/$orgId/audit': typeof AppOrgsOrgIdAuditRoute
   '/orgs/$orgId/members': typeof AppOrgsOrgIdMembersRoute
   '/orgs/$orgId/settings': typeof AppOrgsOrgIdSettingsRouteWithChildren
   '/projects/$id/config': typeof AppProjectsIdConfigRoute
@@ -193,6 +200,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/': typeof AppIndexRoute
   '/orgs/$orgId/analytics': typeof AppOrgsOrgIdAnalyticsRoute
+  '/orgs/$orgId/audit': typeof AppOrgsOrgIdAuditRoute
   '/orgs/$orgId/members': typeof AppOrgsOrgIdMembersRoute
   '/projects/$id/config': typeof AppProjectsIdConfigRoute
   '/projects/$id/diff': typeof AppProjectsIdDiffRoute
@@ -219,6 +227,7 @@ export interface FileRoutesById {
   '/_app/projects/$id': typeof AppProjectsIdRouteWithChildren
   '/_app/runs/$runId': typeof AppRunsRunIdRouteWithChildren
   '/_app/orgs/$orgId/analytics': typeof AppOrgsOrgIdAnalyticsRoute
+  '/_app/orgs/$orgId/audit': typeof AppOrgsOrgIdAuditRoute
   '/_app/orgs/$orgId/members': typeof AppOrgsOrgIdMembersRoute
   '/_app/orgs/$orgId/settings': typeof AppOrgsOrgIdSettingsRouteWithChildren
   '/_app/projects/$id/config': typeof AppProjectsIdConfigRoute
@@ -247,6 +256,7 @@ export interface FileRouteTypes {
     | '/projects/$id'
     | '/runs/$runId'
     | '/orgs/$orgId/analytics'
+    | '/orgs/$orgId/audit'
     | '/orgs/$orgId/members'
     | '/orgs/$orgId/settings'
     | '/projects/$id/config'
@@ -271,6 +281,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/'
     | '/orgs/$orgId/analytics'
+    | '/orgs/$orgId/audit'
     | '/orgs/$orgId/members'
     | '/projects/$id/config'
     | '/projects/$id/diff'
@@ -296,6 +307,7 @@ export interface FileRouteTypes {
     | '/_app/projects/$id'
     | '/_app/runs/$runId'
     | '/_app/orgs/$orgId/analytics'
+    | '/_app/orgs/$orgId/audit'
     | '/_app/orgs/$orgId/members'
     | '/_app/orgs/$orgId/settings'
     | '/_app/projects/$id/config'
@@ -371,6 +383,13 @@ declare module '@tanstack/react-router' {
       path: '/orgs/$orgId/analytics'
       fullPath: '/orgs/$orgId/analytics'
       preLoaderRoute: typeof AppOrgsOrgIdAnalyticsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/orgs/$orgId/audit': {
+      id: '/_app/orgs/$orgId/audit'
+      path: '/orgs/$orgId/audit'
+      fullPath: '/orgs/$orgId/audit'
+      preLoaderRoute: typeof AppOrgsOrgIdAuditRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/orgs/$orgId/members': {
@@ -577,6 +596,7 @@ interface AppRouteChildren {
   AppProjectsIdRoute: typeof AppProjectsIdRouteWithChildren
   AppRunsRunIdRoute: typeof AppRunsRunIdRouteWithChildren
   AppOrgsOrgIdAnalyticsRoute: typeof AppOrgsOrgIdAnalyticsRoute
+  AppOrgsOrgIdAuditRoute: typeof AppOrgsOrgIdAuditRoute
   AppOrgsOrgIdMembersRoute: typeof AppOrgsOrgIdMembersRoute
   AppOrgsOrgIdSettingsRoute: typeof AppOrgsOrgIdSettingsRouteWithChildren
   AppOrgsOrgIdIndexRoute: typeof AppOrgsOrgIdIndexRoute
@@ -588,6 +608,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppProjectsIdRoute: AppProjectsIdRouteWithChildren,
   AppRunsRunIdRoute: AppRunsRunIdRouteWithChildren,
   AppOrgsOrgIdAnalyticsRoute: AppOrgsOrgIdAnalyticsRoute,
+  AppOrgsOrgIdAuditRoute: AppOrgsOrgIdAuditRoute,
   AppOrgsOrgIdMembersRoute: AppOrgsOrgIdMembersRoute,
   AppOrgsOrgIdSettingsRoute: AppOrgsOrgIdSettingsRouteWithChildren,
   AppOrgsOrgIdIndexRoute: AppOrgsOrgIdIndexRoute,
