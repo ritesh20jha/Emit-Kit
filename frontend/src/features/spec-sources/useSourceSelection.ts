@@ -28,6 +28,28 @@ export type SourceSelection =
   | { status: "unknown" }
   | Blocked;
 
+/**
+ * What a slug names. `pending` means the flag or the list is not known yet, so the answer is not known either.
+ */
+export type SourceLookup =
+  | { status: "default" }
+  | { status: "found"; source: SpecSource }
+  | { status: "missing" }
+  | { status: "pending" };
+
+/**
+ * Resolves a slug against the flag and the source list. The default source needs neither. Without MULTI_SPEC every slug
+ * is the default. Otherwise the list must hold the slug. `multiSpec` and `sources` are undefined until they are known.
+ */
+export function lookupSource(slug: string, multiSpec: boolean | undefined, sources: SpecSource[] | undefined): SourceLookup {
+  if (slug === DEFAULT_SOURCE) return { status: "default" };
+  if (multiSpec === undefined) return { status: "pending" };
+  if (!multiSpec) return { status: "default" };
+  if (sources === undefined) return { status: "pending" };
+  const source = sources.find((item) => item.slug === slug);
+  return source ? { status: "found", source } : { status: "missing" };
+}
+
 /** Resolves the URL's slug against the project's sources. The list is fetched only when it is needed. */
 export function useSourceSelection(projectId: string, slug: string): SourceSelection {
   const flag = useMultiSpec(projectId);
@@ -35,12 +57,10 @@ export function useSourceSelection(projectId: string, slug: string): SourceSelec
     ...specSourcesQuery(projectId),
     enabled: slug !== DEFAULT_SOURCE && flag.status === "on",
   });
-  if (slug === DEFAULT_SOURCE) return { status: "ready", slug };
-  if (flag.status === "blocked") return flag;
-  if (flag.status === "off") return { status: "ready", slug: DEFAULT_SOURCE };
-  if (list.data === undefined) return { status: "blocked", query: list };
-  const source = list.data.find((item) => item.slug === slug);
-  if (source) return { status: "ready", slug, source };
+  const lookup = lookupSource(slug, flag.status === "blocked" ? undefined : flag.status === "on", list.data);
+  if (lookup.status === "default") return { status: "ready", slug: DEFAULT_SOURCE };
+  if (lookup.status === "found") return { status: "ready", slug, source: lookup.source };
+  if (lookup.status === "pending") return flag.status === "blocked" ? flag : { status: "blocked", query: list };
   // A source added a moment ago may be missing from the cached list, so wait for a refetch before saying it is unknown.
   if (list.isFetching) return { status: "blocked", query: list };
   return { status: "unknown" };

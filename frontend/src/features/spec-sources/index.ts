@@ -9,4 +9,4 @@ export {
   switchSource,
   withSource,
 } from "./source-param";
-export { type SourceSelection, useSourceSelection } from "./useSourceSelection";
+export { lookupSource, type SourceLookup, type SourceSelection, useSourceSelection } from "./useSourceSelection";

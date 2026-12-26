@@ -3,13 +3,14 @@ import { Link } from "@tanstack/react-router";
 import { History } from "lucide-react";
 import { type ProjectDetail, QueryBody, Panel } from "@/features/projects";
 import { relativeTime } from "@/lib/utils/dates";
+import type { SpecSource } from "@/features/spec-sources";
 import { EmptyState, StatusPill } from "@/ui";
 import { recentRunsQuery } from "./api";
 import { formatDuration, runPath, TRIGGER_LABEL } from "./format";
 
 /** The last few runs, newest first. Each one links to its run page. */
-export function RecentRuns({ project }: { project: ProjectDetail }) {
-  const runs = useQuery(recentRunsQuery(project.id));
+export function RecentRuns({ project, source }: { project: ProjectDetail; source?: SpecSource }) {
+  const runs = useQuery(recentRunsQuery(project.id, source?.id));
   return (
     <Panel title="Recent activity">
       <QueryBody query={runs} label="recent runs" noAccess="view this project">

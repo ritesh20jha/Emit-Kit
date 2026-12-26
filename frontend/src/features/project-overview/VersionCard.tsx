@@ -1,13 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { type ProjectDetail, QueryBody, Panel } from "@/features/projects";
+import type { SpecSource } from "@/features/spec-sources";
 import { changeTypeLabel, versionsQuery } from "@/features/versions";
 import { formatDate } from "@/lib/utils/dates";
 import { Badge } from "@/ui";
 import { recentRunsQuery } from "./api";
 
 /** The published version with its change type, and the latest pull request one of the project's runs opened. */
-export function VersionCard({ project }: { project: ProjectDetail }) {
-  const versions = useQuery(versionsQuery(project.id));
+export function VersionCard({ project, source }: { project: ProjectDetail; source?: SpecSource }) {
+  const versions = useQuery(versionsQuery(project.id, source?.id));
   return (
     <Panel title="Version">
       <QueryBody query={versions} label="the version" noAccess="view this project">
@@ -21,7 +22,7 @@ export function VersionCard({ project }: { project: ProjectDetail }) {
               <time dateTime={current.createdAt} className="text-fg-muted">
                 {formatDate(current.createdAt)}
               </time>
-              <PullRequestLink projectId={project.id} />
+              <PullRequestLink projectId={project.id} specSourceId={source?.id} />
             </div>
           ) : (
             <p className="text-sm text-fg-muted">No version yet. The first successful run publishes one.</p>
@@ -32,8 +33,8 @@ export function VersionCard({ project }: { project: ProjectDetail }) {
   );
 }
 
-function PullRequestLink({ projectId }: { projectId: string }) {
-  const runs = useQuery(recentRunsQuery(projectId));
+function PullRequestLink({ projectId, specSourceId }: { projectId: string; specSourceId?: string }) {
+  const runs = useQuery(recentRunsQuery(projectId, specSourceId));
   return (
     <QueryBody query={runs} label="the pull request" noAccess="view this project">
       {({ items }) => {

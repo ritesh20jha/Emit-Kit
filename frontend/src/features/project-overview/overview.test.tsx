@@ -1,14 +1,19 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test } from "vitest";
 import { projectHandlers, run, runDetail } from "@/test/msw/handlers/projects";
+import { multiSpecHandlers, urlSource } from "@/test/msw/handlers/spec-sources";
 import { server } from "@/test/msw/server";
 import { renderRoute, stubViewport } from "@/test/renderRoute";
 
 beforeEach(() => {
   stubViewport();
   server.use(...projectHandlers);
+});
+
+afterEach(() => {
+  server.events.removeAllListeners();
 });
 
 test("overview shows last run, version, spec, health and recent runs", async () => {
@@ -101,4 +106,42 @@ test("tabs are links with aria-current", async () => {
   expect(within(tabs).getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
   expect(within(tabs).getByRole("link", { name: "Versions" })).toHaveAttribute("href", "/projects/p1/versions");
   expect(within(tabs).getByRole("link", { name: "Versions" })).not.toHaveAttribute("aria-current");
+});
+
+test("on ?source=ledger the runs, versions and Trigger run carry the ledger's id", async () => {
+  const user = userEvent.setup();
+  const requested: URL[] = [];
+  server.events.on("request:start", ({ request }) => {
+    if (request.method === "GET") requested.push(new URL(request.url));
+  });
+  let body: unknown;
+  server.use(
+    ...multiSpecHandlers(),
+    http.post("/api/v1/projects/:id/runs", async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json(runDetail(run("r8", "QUEUED", "MANUAL", 0, null)), { status: 201 });
+    }),
+  );
+  const router = renderRoute("/projects/p1?source=ledger");
+
+  const lastRun = await screen.findByRole("region", { name: "Last run" });
+  await user.click(await within(lastRun).findByRole("button", { name: "Trigger run" }));
+
+  await waitFor(() => expect(router.state.location.pathname).toBe("/runs/r8"));
+  expect(body).toEqual({ dryRun: false, specSourceId: "src-ledger" });
+  for (const endpoint of ["/api/v1/projects/p1/runs", "/api/v1/projects/p1/versions"]) {
+    const sources = requested.filter((url) => url.pathname === endpoint).map((url) => url.searchParams.get("specSource"));
+    expect(sources.length).toBeGreaterThan(0);
+    expect(new Set(sources)).toEqual(new Set(["src-ledger"]));
+  }
+});
+
+test("a URL source shows its URL in place of the path and branch", async () => {
+  server.use(...multiSpecHandlers());
+  renderRoute("/projects/p1?source=billing");
+
+  const spec = await screen.findByRole("region", { name: "Spec" });
+  expect(within(spec).getByText(urlSource.url ?? "")).toBeInTheDocument();
+  expect(within(spec).queryByText("Path")).not.toBeInTheDocument();
+  expect(within(spec).queryByText("Branch")).not.toBeInTheDocument();
 });
