@@ -1,0 +1,65 @@
+import { formatDate } from "@/lib/utils/dates";
+import { Badge, type ResponsiveColumn, ResponsiveTable, StatusPill } from "@/ui";
+import type { SpecSource } from "./api";
+
+const KIND_LABEL: Record<SpecSource["kind"], string> = { REPO_FILE: "Repository file", URL: "URL" };
+
+/** The project's spec sources: a table from 768px up, cards below. Each row shows the source's last fetch. */
+export function SourceList({ sources }: { sources: SpecSource[] }) {
+  const columns: ResponsiveColumn<SpecSource>[] = [
+    { key: "name", header: "Name", cell: (source) => <SourceName source={source} /> },
+    { key: "slug", header: "Slug", cell: (source) => <span className="font-mono break-all">{source.slug}</span> },
+    { key: "kind", header: "Kind", cell: (source) => KIND_LABEL[source.kind] },
+    {
+      key: "location",
+      header: "Path or URL",
+      cell: (source) => <span className="font-mono break-all">{(source.kind === "URL" ? source.url : source.specPath) ?? "None"}</span>,
+    },
+    {
+      key: "suffix",
+      header: "Package suffix",
+      cell: (source) => (source.packageSuffix ? <span className="font-mono break-all">{source.packageSuffix}</span> : <span className="text-fg-muted">None</span>),
+    },
+    { key: "lastFetch", header: "Last fetch", cell: (source) => <LastFetch source={source} /> },
+  ];
+
+  return (
+    <ResponsiveTable
+      label="Spec sources list"
+      columns={columns}
+      rows={sources}
+      rowKey={(source) => source.id}
+      renderCard={(source) => (
+        <dl className="flex flex-col gap-2 text-sm">
+          {columns.map((column) => (
+            <div key={column.key} className="flex min-w-0 flex-col gap-0.5">
+              <dt className="text-fg-muted">{column.header}</dt>
+              <dd className="min-w-0">{column.cell(source)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    />
+  );
+}
+
+function SourceName({ source }: { source: SpecSource }) {
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-2">
+      <span className="font-medium break-words text-fg">{source.name}</span>
+      {source.isDefault && <Badge>Default</Badge>}
+    </span>
+  );
+}
+
+function LastFetch({ source }: { source: SpecSource }) {
+  if (!source.lastFetch) return <span className="text-fg-muted">Never run</span>;
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      <StatusPill status={source.lastFetch.status} />
+      <time dateTime={source.lastFetch.at} className="text-fg-muted">
+        {formatDate(source.lastFetch.at)}
+      </time>
+    </span>
+  );
+}

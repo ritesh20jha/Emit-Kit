@@ -1,0 +1,212 @@
+import { act, cleanup, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { beforeEach, expect, test } from "vitest";
+import { formatDate } from "@/lib/utils/dates";
+import { defaultMe } from "@/test/msw/handlers/me";
+import { projectHandlers } from "@/test/msw/handlers/projects";
+import { defaultSource, multiSpecHandlers, repoSource, urlSource } from "@/test/msw/handlers/spec-sources";
+import { server } from "@/test/msw/server";
+import { renderRoute } from "@/test/renderRoute";
+
+const LIST = "/api/v1/projects/:id/spec-sources";
+
+/**
+ * A viewport at least 768px wide, so the table shows. jsdom has no matchMedia, and the shared stub answers only
+ * max-width queries. `narrow` answers false for every query, the card list.
+ */
+function stubWidth(wide: boolean) {
+  window.matchMedia = ((query: string) => ({
+    matches: wide && /min-width:\s*768px/.test(query),
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  })) as unknown as typeof window.matchMedia;
+}
+
+beforeEach(() => {
+  stubWidth(true);
+  server.use(...projectHandlers);
+});
+
+/** The settings page's Spec sources panel, the region the page's content lives in. */
+async function sourcesPanel() {
+  return screen.findByRole("region", { name: "Spec sources" });
+}
+
+test("settings sub-tabs show General and Spec sources when MULTI_SPEC is on", async () => {
+  server.use(...multiSpecHandlers());
+  renderRoute("/projects/p1/settings");
+
+  const strip = await screen.findByRole("navigation", { name: "Project settings" });
+  expect(within(strip).getByRole("link", { name: "General" })).toHaveAttribute("href", "/projects/p1/settings");
+  expect(within(strip).getByRole("link", { name: "Spec sources" })).toHaveAttribute("href", "/projects/p1/settings/sources");
+});
+
+test("with MULTI_SPEC off there is no tab strip and /settings/sources shows not-found without calling the API", async () => {
+  let listCalls = 0;
+  let meServed = false;
+  server.use(
+    http.get("/api/v1/me", () => {
+      meServed = true;
+      return HttpResponse.json({ ...defaultMe, features: [] });
+    }),
+    http.get(LIST, () => {
+      listCalls += 1;
+      return HttpResponse.json([defaultSource]);
+    }),
+  );
+  renderRoute("/projects/p1/settings");
+  // The strip must not show once the flags have answered, so wait for that answer before checking.
+  expect(await screen.findByRole("heading", { name: "Webhook" })).toBeInTheDocument();
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(meServed).toBe(true);
+  expect(screen.queryByRole("navigation", { name: "Project settings" })).not.toBeInTheDocument();
+  cleanup();
+
+  renderRoute("/projects/p1/settings/sources");
+  expect(await screen.findByRole("heading", { name: /not found/i })).toBeInTheDocument();
+  expect(listCalls).toBe(0);
+});
+
+test("the project Settings tab stays current on /settings/sources", async () => {
+  server.use(...multiSpecHandlers());
+  renderRoute("/projects/p1/settings/sources");
+
+  const sections = await screen.findByRole("navigation", { name: "Sections" });
+  expect(within(sections).getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+  expect(within(sections).getByRole("link", { name: "Overview" })).not.toHaveAttribute("aria-current");
+});
+
+test("on a narrow screen each source is a card with the same fields", async () => {
+  stubWidth(false);
+  server.use(...multiSpecHandlers());
+  renderRoute("/projects/p1/settings/sources");
+
+  const list = await screen.findByRole("list", { name: "Spec sources list" });
+  const billing = within(list).getByText("Billing").closest("li") as HTMLElement;
+  expect(within(billing).getByText("https://api.example.test/openapi.yaml")).toBeInTheDocument();
+  expect(within(billing).getByText("Succeeded")).toBeInTheDocument();
+  expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+});
+
+test("list shows name, slug, kind, path or url, package suffix and last fetch status", async () => {
+  server.use(...multiSpecHandlers());
+  renderRoute("/projects/p1/settings/sources");
+
+  const table = await screen.findByRole("region", { name: "Spec sources list" });
+  const billing = within(table).getByText("Billing").closest("tr") as HTMLElement;
+  const cells = within(billing).getAllByRole("cell");
+  expect(cells[0]).toHaveTextContent("Billing");
+  expect(cells[1]).toHaveTextContent("billing");
+  expect(cells[2]).toHaveTextContent("URL");
+  expect(cells[3]).toHaveTextContent("https://api.example.test/openapi.yaml");
+  expect(cells[4]).toHaveTextContent("billing");
+  expect(cells[5]).toHaveTextContent("Succeeded");
+  expect(cells[5]).toHaveTextContent(formatDate(urlSource.lastFetch?.at ?? ""));
+
+  const ledger = within(table).getByText("Ledger").closest("tr") as HTMLElement;
+  const ledgerCells = within(ledger).getAllByRole("cell");
+  expect(ledgerCells[2]).toHaveTextContent("Repository file");
+  expect(ledgerCells[3]).toHaveTextContent(repoSource.specPath ?? "");
+});
+
+test("last fetch status is shown as never run when lastFetch is absent", async () => {
+  server.use(...multiSpecHandlers());
+  renderRoute("/projects/p1/settings/sources");
+
+  const table = await screen.findByRole("region", { name: "Spec sources list" });
+  const main = within(table).getByText("Main spec").closest("tr") as HTMLElement;
+  expect(within(main).getByText("Never run")).toBeInTheDocument();
+  expect(within(main).queryByTestId("status-icon")).not.toBeInTheDocument();
+});
+
+test("without CONFIG_EDIT the list is read-only: no add, edit or remove controls", async () => {
+  server.use(...multiSpecHandlers("VIEWER"));
+  renderRoute("/projects/p1/settings/sources");
+
+  const panel = await sourcesPanel();
+  expect(await within(panel).findByRole("region", { name: "Spec sources list" })).toBeInTheDocument();
+  expect(within(panel).getByText("You have view access. Ask an org admin to change the spec sources.")).toBeInTheDocument();
+  expect(within(panel).queryAllByRole("button")).toHaveLength(0);
+});
+
+test("an admin sees the list without the view-only note", async () => {
+  server.use(...multiSpecHandlers("ADMIN"));
+  renderRoute("/projects/p1/settings/sources");
+
+  const panel = await sourcesPanel();
+  expect(await within(panel).findByRole("region", { name: "Spec sources list" })).toBeInTheDocument();
+  expect(within(panel).queryByText(/You have view access/)).not.toBeInTheDocument();
+});
+
+test("the list shows a loading skeleton while the sources load", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  server.use(
+    http.get(LIST, async () => {
+      await gate;
+      return HttpResponse.json([defaultSource]);
+    }),
+    ...multiSpecHandlers(),
+  );
+  renderRoute("/projects/p1/settings/sources");
+
+  const panel = await sourcesPanel();
+  expect(within(panel).getByText("Loading the spec sources…")).toBeInTheDocument();
+  release();
+  expect(await within(panel).findByRole("region", { name: "Spec sources list" })).toBeInTheDocument();
+});
+
+test("a failed load shows the error and Retry loads the list", async () => {
+  const user = userEvent.setup();
+  let calls = 0;
+  server.use(
+    http.get(LIST, () => {
+      calls += 1;
+      if (calls === 1) {
+        return HttpResponse.json(
+          { type: "about:blank", title: "Server error", status: 500, code: "INTERNAL", detail: "The spec sources could not be read." },
+          { status: 500 },
+        );
+      }
+      return HttpResponse.json([defaultSource]);
+    }),
+    ...multiSpecHandlers(),
+  );
+  renderRoute("/projects/p1/settings/sources");
+
+  const panel = await sourcesPanel();
+  expect(await within(panel).findByText("The spec sources could not be read.")).toBeInTheDocument();
+  const retry = within(panel).getByRole("button", { name: "Retry" });
+  await user.click(retry);
+  expect(await within(panel).findByRole("region", { name: "Spec sources list" })).toBeInTheDocument();
+  expect(calls).toBe(2);
+});
+
+test("an empty list shows the empty state", async () => {
+  server.use(
+    http.get(LIST, () => HttpResponse.json([])),
+    ...multiSpecHandlers(),
+  );
+  renderRoute("/projects/p1/settings/sources");
+
+  const panel = await sourcesPanel();
+  expect(await within(panel).findByText("No spec sources yet")).toBeInTheDocument();
+  expect(within(panel).queryByRole("region", { name: "Spec sources list" })).not.toBeInTheDocument();
+});
+
+test("a 403 for the project shows the no-access state", async () => {
+  server.use(
+    ...multiSpecHandlers(),
+    http.get("/api/v1/projects/:id", () =>
+      HttpResponse.json({ type: "about:blank", title: "Forbidden", status: 403, code: "FORBIDDEN" }, { status: 403 }),
+    ),
+  );
+  renderRoute("/projects/p1/settings/sources");
+
+  expect(await screen.findByText("You need admin access to view this project. Ask an org admin.")).toBeInTheDocument();
+});
+

@@ -15,7 +15,7 @@ import { Breadcrumbs, type RouteTab, RouteTabs, Skeleton } from "@/ui";
 /** The project's sections. Each is a route, so it has its own link and survives a refresh. Each keeps the source. */
 function projectTabs(projectId: string, slug: string): RouteTab[] {
   const base = `/projects/${projectId}`;
-  const tab = (to: string, label: string) => ({ ...withSource(to, slug), label });
+  const tab = (to: string, label: string, alsoActiveAt?: string[]) => ({ ...withSource(to, slug), label, alsoActiveAt });
   return [
     tab(base, "Overview"),
     tab(`${base}/runs`, "Runs"),
@@ -23,7 +23,8 @@ function projectTabs(projectId: string, slug: string): RouteTab[] {
     tab(`${base}/diff`, "Diff"),
     tab(`${base}/config`, "Config"),
     tab(`${base}/versions`, "Versions"),
-    tab(`${base}/settings`, "Settings"),
+    // Settings sub-pages keep this tab current. /publishing is listed now so PUB-08 does not touch this file.
+    tab(`${base}/settings`, "Settings", [`${base}/settings/sources`, `${base}/settings/publishing`]),
   ];
 }
 
