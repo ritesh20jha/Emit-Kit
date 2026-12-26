@@ -244,7 +244,9 @@ test("a failed sources list with a non-default slug shows an error, not the defa
   const router = renderRoute("/projects/p1/editor?source=ledger");
 
   await waitFor(() => expect(requested.some((url) => url.includes("/spec-sources"))).toBe(true));
-  expect((await screen.findAllByRole("alert")).length).toBeGreaterThan(0);
+  // The page's own error, not only the header's alert.
+  expect(await screen.findByText("boom")).toBeInTheDocument();
+  expect(document.querySelector(".cm-editor")).toBeNull();
   expect(specSources()).toEqual([]);
   expect(router.state.location.search).toEqual({ source: "ledger" });
 });
@@ -260,7 +262,8 @@ test("a failed flag request with a non-default slug shows an error, not the defa
   renderRoute("/projects/p1/editor?source=ledger");
 
   await waitFor(() => expect(requested.some((url) => url.includes("/me?orgId=org1"))).toBe(true));
-  expect((await screen.findAllByRole("alert")).length).toBeGreaterThan(0);
+  expect(await screen.findByText("boom")).toBeInTheDocument();
+  expect(document.querySelector(".cm-editor")).toBeNull();
   expect(specSources()).toEqual([]);
   expect(requested.some((url) => url.includes("/spec-sources"))).toBe(false);
 });
@@ -279,6 +282,8 @@ test("switching source with unsaved edits asks first", async () => {
   await user.click(within(dialog).getByRole("button", { name: "Keep editing" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(router.state.location.search).toEqual({});
+  expect(editorText()).toContain("# draft");
+  expect(screen.getByRole("combobox", { name: "Spec source" })).toHaveTextContent("Main spec");
 
   await user.click(await screen.findByRole("combobox", { name: "Spec source" }));
   await user.click(await screen.findByRole("option", { name: "Ledger" }));
