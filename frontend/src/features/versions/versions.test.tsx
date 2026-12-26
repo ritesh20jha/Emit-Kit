@@ -46,7 +46,13 @@ const firstRelease = (changelog: string): VersionResponse => ({
   runId: "r1",
 });
 
-test("versions list shows only the selected source, collapsed again after a switch", async () => {
+/** Opens the source switcher and picks the source with this label. */
+async function pickSource(user: ReturnType<typeof userEvent.setup>, label: string) {
+  await user.click(screen.getByRole("combobox", { name: "Spec source" }));
+  await user.click(await screen.findByRole("option", { name: label }));
+}
+
+test("versions list shows only the selected source, and each switch collapses the open row", async () => {
   const user = userEvent.setup();
   const sent: (string | null)[] = [];
   server.use(
@@ -59,20 +65,32 @@ test("versions list shows only the selected source, collapsed again after a swit
   );
   const router = renderRoute("/projects/p1/versions?source=ledger");
 
+  // Ledger's row is open. Main is opened for the first time, so it is not cached yet.
   await user.click(await screen.findByRole("button", { name: "1.0.0" }));
   expect(screen.getByText("Ledger launch.")).toBeInTheDocument();
   expect(sent).toEqual(["src-ledger"]);
-
-  await user.click(screen.getByRole("combobox", { name: "Spec source" }));
-  await user.click(await screen.findByRole("option", { name: "Main spec" }));
-
+  await pickSource(user, "Main spec");
   await waitFor(() => expect(router.state.location.search).toEqual({}));
   expect(router.state.location.pathname).toBe("/projects/p1/versions");
   await waitFor(() => expect(sent.at(-1)).toBeNull());
-  const row = await screen.findByRole("button", { name: "1.0.0" });
-  expect(row).toHaveAttribute("aria-expanded", "false");
+  expect(await screen.findByRole("button", { name: "1.0.0" })).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByText("Ledger launch.")).not.toBeInTheDocument();
 
-  await user.click(row);
+  // Main's row is open now. Back to Ledger, which is cached: its row must come back collapsed.
+  await user.click(screen.getByRole("button", { name: "1.0.0" }));
   expect(screen.getByText("Main launch.")).toBeInTheDocument();
+  await pickSource(user, "Ledger");
+  await waitFor(() => expect(router.state.location.search).toEqual({ source: "ledger" }));
+  await waitFor(() => expect(sent.at(-1)).toBe("src-ledger"));
+  expect(screen.getByRole("button", { name: "1.0.0" })).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText("Main launch.")).not.toBeInTheDocument();
+
+  // Ledger's row is open again. Switching to the cached Main must collapse it.
+  await user.click(screen.getByRole("button", { name: "1.0.0" }));
+  expect(screen.getByText("Ledger launch.")).toBeInTheDocument();
+  await pickSource(user, "Main spec");
+  await waitFor(() => expect(router.state.location.search).toEqual({}));
+  await waitFor(() => expect(sent.at(-1)).toBeNull());
+  expect(screen.getByRole("button", { name: "1.0.0" })).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText("Ledger launch.")).not.toBeInTheDocument();
 });
