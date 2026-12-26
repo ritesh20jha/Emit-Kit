@@ -12,10 +12,13 @@ import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
 import dev.emitkit.domain.ProjectConfigRepository;
 import dev.emitkit.domain.RunEvents;
+import dev.emitkit.domain.SpecSource;
+import dev.emitkit.domain.SpecSourceRepository;
 import dev.emitkit.vcs.VcsClient;
 import dev.emitkit.vcs.VcsProvider;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -26,9 +29,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 
 /**
- * Tags the version of a generation run when its pull request is merged: {@code sdk/v} and, when MCP
- * is an output, {@code mcp/v}, both at the merge commit. A tag that already exists is left alone.
- * Each tag the VCS creates publishes a {@code ReleaseTagged} event in its own transaction.
+ * Tags the version of a generation run when its pull request is merged, at the merge commit. The
+ * tag names come from the run's spec source: {@code sdk/v} and, when MCP is an output, {@code
+ * mcp/v} for the default source, and the same with the source's slug first for any other. A tag
+ * that already exists is left alone. Each tag the VCS creates publishes a {@code ReleaseTagged}
+ * event in its own transaction.
  */
 @Component
 class MergeTagHandler {
@@ -38,6 +43,7 @@ class MergeTagHandler {
 
   private final GenerationRunRepository runs;
   private final ProjectConfigRepository configs;
+  private final SpecSourceRepository specSources;
   private final VcsProvider vcsProvider;
   private final RunEvents runEvents;
   private final TransactionTemplate transactions;
@@ -45,11 +51,13 @@ class MergeTagHandler {
   MergeTagHandler(
       GenerationRunRepository runs,
       ProjectConfigRepository configs,
+      SpecSourceRepository specSources,
       VcsProvider vcsProvider,
       RunEvents runEvents,
       PlatformTransactionManager transactionManager) {
     this.runs = runs;
     this.configs = configs;
+    this.specSources = specSources;
     this.vcsProvider = vcsProvider;
     this.runEvents = runEvents;
     this.transactions = new TransactionTemplate(transactionManager);
@@ -106,17 +114,33 @@ class MergeTagHandler {
     return created ? WebhookOutcome.tagged() : WebhookOutcome.ignored("tag-exists");
   }
 
-  /** The tags a run's version earns: {@code sdk/v}, plus {@code mcp/v} when MCP is an output. */
+  /**
+   * The tags a run's version earns, named after the run's spec source: its SDK tag, plus its MCP
+   * tag when MCP is an output.
+   */
   private List<String> tagsFor(GenerationRun run) {
     ProjectConfig config =
         configs
             .findById(run.getConfigId())
             .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "run config not found"));
+    SpecSource source = specSourceOf(run);
     List<String> tags = new ArrayList<>();
-    tags.add("sdk/v" + run.getSdkVersion());
+    tags.add(source.tagPrefix("sdk") + run.getSdkVersion());
     if (config.getOutputs().contains(OutputKind.MCP)) {
-      tags.add("mcp/v" + run.getSdkVersion());
+      tags.add(source.tagPrefix("mcp") + run.getSdkVersion());
     }
     return tags;
+  }
+
+  /**
+   * The spec source a run was generated from. A run with no source id, as a run written before V11
+   * has, belongs to the project's default source.
+   */
+  private SpecSource specSourceOf(GenerationRun run) {
+    Optional<SpecSource> source =
+        run.getSpecSourceId() == null
+            ? specSources.findDefault(run.getProjectId())
+            : specSources.findById(run.getSpecSourceId());
+    return source.orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "spec source not found"));
   }
 }

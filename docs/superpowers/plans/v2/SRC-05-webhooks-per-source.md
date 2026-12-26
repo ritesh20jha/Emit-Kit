@@ -18,7 +18,10 @@
 - Modify: `backend/api-app/src/main/java/dev/emitkit/api/webhooks/MergeTagHandler.java` (tag names from the run's source)
 - Modify: `backend/api-app/src/main/java/dev/emitkit/api/webhooks/WebhookOutcome.java` (`runIds` list)
 - Test: `backend/api-app/src/test/java/dev/emitkit/api/webhooks/SRC05WebhooksPerSourceIT.java`
-- Existing test kept green: `backend/api-app/src/test/java/dev/emitkit/api/webhooks/HOOK02PushMergeIT.java`, `HOOK01WebhookIT.java`
+- Modify: `backend/api-app/src/main/java/dev/emitkit/api/runs/JobPublisher.java` (a failed publish must not strand the sibling runs of the same transaction)
+- Test: `backend/api-app/src/test/java/dev/emitkit/api/runs/JobPublisherTest.java`
+- Modify: `backend/api-app/src/test/java/dev/emitkit/api/webhooks/HOOK02PushMergeIT.java` (only the two exact `queued` bodies, which gain `runIds`)
+- Existing test kept green, unchanged: `HOOK01WebhookIT.java`
 - Contract: only if the webhook response is in the OpenAPI document. Run `scripts/export-openapi.sh` and commit any change.
 
 ## Interfaces
@@ -30,7 +33,7 @@
     ```json
     { "status": "queued", "runId": "01J…", "runIds": ["01J…", "01J…"] }
     ```
-    `runId` is the first of `runIds` and is kept for v1 clients. `runIds` lists one run per matched source, in `createdAt` order of the sources. The `pushToDefaultBranchTouchingSpec_createsOneWebhookRun` response is therefore unchanged for a v1 project.
+    `runId` is the first of `runIds` and is kept for v1 clients. `runIds` lists one run per matched source, in `createdAt` order of the sources. `runIds` is always present on a queued answer, also for one run, because PRV-01 shares this shape. For a v1 project the field is a purely additive change, so the two `HOOK02PushMergeIT` assertions on the exact queued body gain `,"runIds":["…"]`.
   - Push response, when no REPO_FILE source's path was touched: `{ "status": "ignored", "reason": "spec-not-changed" }`, as in v1. Other reasons (`repo`, `branch`) are unchanged.
   - Tags on merge of a run's pull request, where `{prefix}` is `source.tagPrefix(product)`:
     - SDK: `{prefix("sdk")}{version}`. For `default` this is `sdk/v1.2.0`. For `billing-api` it is `billing-api/sdk/v1.2.0`.
@@ -68,6 +71,10 @@
 @Test void redeliveredDeliveryId_createsNoSecondFanOut() {
   // same X-GitHub-Delivery twice -> second answer "duplicate"; still exactly two runs
 }
+@Test void fanOut_brokerDown_noRunLeftQueued() {
+  // RabbitTemplate.convertAndSend throws on every call -> 5xx answer; both runs exist and both are FAILED,
+  // none is left QUEUED without a job
+}
 ```
 
 - [ ] **Step 2: Run it — expect FAIL**
@@ -76,6 +83,7 @@
 
 - [ ] **Step 3: Implement**
   - `PushHandler.handle`: keep the repo and branch checks. Collect the changed paths once into a `Set<String>` from `commits[].added|modified|removed`. Iterate `specSources.findByProjectIdOrderByCreatedAtAscIdAsc(project.getId())`, keep `kind == REPO_FILE` with `changed.contains(source.getSpecPath())`. If the list is empty, return `WebhookOutcome.ignored("spec-not-changed")`. Otherwise create all the runs in **one transaction** (inject `PlatformTransactionManager`, use a `TransactionTemplate` as `JobPublisher` does; `RunService.create` is `@Transactional` and joins it, and `publishAfterCommit` then sends the jobs after the single commit). `GitHubWebhookController` releases the delivery id when `handle` throws, so GitHub's redelivery must find either no runs or all of them, never a first run without its siblings. Call `runs.create(source, RunTrigger.WEBHOOK, false, null, null)` per source and return `WebhookOutcome.queued(ids)`.
+  - `JobPublisher.publishAfterCommit`: Spring stops calling the remaining `afterCommit` callbacks once one throws, so with two runs in one transaction a failed first publish would leave the second run `QUEUED` with no job. Make the registered synchronization remember whether its `afterCommit` ran, and also override `afterCompletion(int status)`: when the status is `STATUS_COMMITTED` and `afterCommit` never ran, publish there. `publish` already marks the run FAILED when sending fails, and Spring logs and swallows what `afterCompletion` throws, so the first failure still reaches the caller. A rolled-back transaction publishes nothing. Pin this in `JobPublisherTest` too: two runs in one transaction, the first send fails, the second is still sent.
   - `WebhookOutcome`: add `runIds`, `queued(List<String>)`. Keep `@JsonInclude(NON_NULL)`.
 
 - [ ] **Step 4: Run it — expect PASS**
@@ -113,7 +121,7 @@ Use the same fake VCS client as `HOOK02PushMergeIT` to record `createTag` calls.
 
 ### Task 3: Regression and contract
 
-- [ ] **Step 1: Run the v1 webhook suite**: `cd backend && ./gradlew :api-app:test --tests '*HOOK0*'`. Expect PASS with no change to `HOOK01WebhookIT` or `HOOK02PushMergeIT`.
+- [ ] **Step 1: Run the v1 webhook suite**: `cd backend && ./gradlew :api-app:test --tests '*HOOK0*'`. Expect PASS. `HOOK01WebhookIT` is unchanged; `HOOK02PushMergeIT` changes only in its two exact queued bodies.
 - [ ] **Step 2: Contract check**: `scripts/export-openapi.sh && git diff --exit-code -- frontend/openapi.json frontend/src/lib/api/generated/`. Commit the regenerated files only if the diff is not empty.
 - [ ] **Step 3: Commit** (only if files changed): `git commit -m "chore(api): export OpenAPI for webhook run ids"`
 
@@ -123,5 +131,5 @@ Use the same fake VCS client as `HOOK02PushMergeIT` to record `createTag` calls.
 
 - [ ] All tasks above are committed on `ticket/src-05`.
 - [ ] CI is green, including `scripts/pr-size.sh` (≤ 1000 counted lines) and the full v1 suite.
-- [ ] `HOOK02PushMergeIT` passes unchanged.
+- [ ] `HOOK02PushMergeIT` passes, changed only by the additive `runIds` in its two exact queued bodies.
 - [ ] PR description lists what this ticket **Produces** so dependent tickets can start (push response with `runIds`, slugged tag names).

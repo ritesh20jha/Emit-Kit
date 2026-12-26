@@ -120,7 +120,12 @@ class HOOK02PushMergeIT {
     GenerationRun run = created.get(0);
     assertThat(run.getTrigger()).isEqualTo(RunTrigger.WEBHOOK);
     assertThat(response.body())
-        .isEqualTo("{\"status\":\"queued\",\"runId\":\"" + run.getId() + "\"}");
+        .isEqualTo(
+            "{\"status\":\"queued\",\"runId\":\""
+                + run.getId()
+                + "\",\"runIds\":[\""
+                + run.getId()
+                + "\"]}");
   }
 
   @Test
@@ -296,7 +301,12 @@ class HOOK02PushMergeIT {
     List<GenerationRun> created = runsOf(project);
     assertThat(created).hasSize(1);
     assertThat(response.body())
-        .isEqualTo("{\"status\":\"queued\",\"runId\":\"" + created.get(0).getId() + "\"}");
+        .isEqualTo(
+            "{\"status\":\"queued\",\"runId\":\""
+                + created.get(0).getId()
+                + "\",\"runIds\":[\""
+                + created.get(0).getId()
+                + "\"]}");
   }
 
   @Test

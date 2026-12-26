@@ -253,7 +253,7 @@ public class SpecSourceService {
       if (request.specPath() != null) {
         requireSpecPath(request.specPath());
         if (source.isDefault() && !request.specPath().equals(source.getSpecPath())) {
-          // v1 readers (FetchSpecStep, SpecService, PushHandler, ProjectDetail) still read
+          // v1 readers (FetchSpecStep, SpecService, ProjectDetail) still read
           // projects.spec_path, and V11 has no trigger from spec_sources to projects. Write
           // through in this transaction. SRC-10 removes this when the readers move to sources.
           jdbc.sql("UPDATE projects SET spec_path = :path WHERE id = :pid")

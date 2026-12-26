@@ -21,7 +21,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Publishes a run's job after its creating transaction commits. A failed send marks the run FAILED,
- * unless it has already finished, for example by a cancel that ran while the send was pending.
+ * unless it has already finished, for example by a cancel that ran while the send was pending. Runs
+ * created in one transaction each publish after the commit, and one failed send does not stop the
+ * others.
  */
 @Component
 class JobPublisher {
@@ -48,21 +50,49 @@ class JobPublisher {
   }
 
   /**
-   * Publishes after the active transaction commits, or at once when none is active.
+   * Publishes after the active transaction commits, or at once when none is active. A rolled-back
+   * transaction publishes nothing.
    *
    * @param specSourceId the run's spec source, carried in the job for logs
    */
   void publishAfterCommit(String runId, String specSourceId) {
     if (TransactionSynchronizationManager.isSynchronizationActive()) {
       TransactionSynchronizationManager.registerSynchronization(
-          new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-              publish(runId, specSourceId);
-            }
-          });
+          new PublishOnCommit(runId, specSourceId));
     } else {
       publish(runId, specSourceId);
+    }
+  }
+
+  /**
+   * Sends one run's job at the commit. Spring stops calling the other runs' {@code afterCommit}
+   * once one of them throws, so a run whose turn did not come sends in {@code afterCompletion}
+   * instead. Spring logs what {@code afterCompletion} throws; {@link #publish} has already marked
+   * that run FAILED, and the caller gets the failure from the run whose {@code afterCommit} threw.
+   */
+  private final class PublishOnCommit implements TransactionSynchronization {
+
+    private final String runId;
+    private final String specSourceId;
+    private boolean sendAttempted;
+
+    PublishOnCommit(String runId, String specSourceId) {
+      this.runId = runId;
+      this.specSourceId = specSourceId;
+    }
+
+    @Override
+    public void afterCommit() {
+      sendAttempted = true;
+      publish(runId, specSourceId);
+    }
+
+    @Override
+    public void afterCompletion(int status) {
+      if (status == STATUS_COMMITTED && !sendAttempted) {
+        sendAttempted = true;
+        publish(runId, specSourceId);
+      }
     }
   }
 
