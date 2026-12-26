@@ -99,8 +99,11 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * FETCH_SPEC, PARSE_SPEC and DIFF_SPEC per spec source, through the real steps against PostgreSQL
- * 18 and an in-memory VCS. The other steps are scripted no-ops, as in WRK03FetchParseTest.
+ * The steps of a run on one spec source, through the real steps against PostgreSQL 18 and an
+ * in-memory VCS. Covers FETCH_SPEC, PARSE_SPEC and DIFF_SPEC, CALC_VERSION and FINALIZE (versions
+ * and release tags per source), RUN_GENERATORS (output under the source's directory, package names
+ * with the source's suffix, and the default source's output unchanged from v1). The other steps are
+ * scripted no-ops, as in WRK03FetchParseTest.
  */
 @SpringBootTest(
     classes = SRC04PerSourcePipelineIT.TestApp.class,
@@ -504,7 +507,9 @@ class SRC04PerSourcePipelineIT {
     // The workflow files are shared: they are dropped, and the log says how many.
     assertThat(log.infos).hasSize(1);
     assertThat(log.infos.getFirst())
-        .matches("skipped [1-9][0-9]* shared file\\(s\\) outside \\.emitkit/billing/");
+        .matches(
+            "skipped [1-9][0-9]* shared file\\(s\\) outside \\.emitkit/billing/"
+                + ": \\.github workflows are written only for the default source");
   }
 
   @Test
@@ -532,6 +537,27 @@ class SRC04PerSourcePipelineIT {
                 null,
                 "dev.acme",
                 "api-kotlin-billing"));
+  }
+
+  @Test
+  void packageSuffix_leavesUnsetNamesNull() throws IOException {
+    config.setNpmScope("acme");
+    config.setOutputs(new ArrayList<>(List.of(OutputKind.CLI)));
+    billing.setPackageSuffix("billing");
+    List<GeneratorContext> seen = new ArrayList<>();
+    GenerationRun run = generationRun(billing, FixtureSpecs.load("petstore"));
+
+    generatorsStep(new GeneratorRegistry(List.of(capturingCli(seen))))
+        .execute(generationContext(run, billing, RunLogger.NOOP));
+
+    String npm = repo.substring(repo.indexOf('/') + 1);
+    assertThat(seen).hasSize(1);
+    PackageNames names = seen.getFirst().names();
+    assertThat(names.npmName()).isEqualTo(npm + "-billing");
+    // The project never set these, so a suffix has nothing to append to.
+    assertThat(names.pypiName()).isNull();
+    assertThat(names.mavenArtifactId()).isNull();
+    assertThat(names.kotlinArtifactId()).isNull();
   }
 
   @Test

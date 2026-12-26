@@ -166,10 +166,15 @@ public class PipelineRunner {
       run = started.get();
       if (source.isEmpty()) {
         // Nothing to generate from, so no step runs. The run fails at FETCH_SPEC, its first step.
+        LOG.warn(
+            "generation run {}: spec source {} is missing or not in the run's project",
+            runId,
+            run.getSpecSourceId());
         recordFailure(runId, StepName.FETCH_SPEC, MISSING_SOURCE, log);
         log.done();
         return;
       }
+      SpecSource spec = source.get();
       // The work dir's files are the saved ones only if it holds RUN_GENERATORS' saved generation.
       // A saved COMMIT_OUTPUT means a PR exists, so nothing is re-run then.
       Optional<String> savedGeneration =
@@ -201,8 +206,7 @@ public class PipelineRunner {
           result =
               execute(
                   steps.get(name),
-                  new RunContext(
-                      run, project, config, vcs, log, cancellation, source.orElseThrow()));
+                  new RunContext(run, project, config, vcs, log, cancellation, spec));
         } catch (CancelledException e) {
           // The caller must see the cancellation, so a failed timing write is only attached to it.
           try {

@@ -182,7 +182,12 @@ public final class RunGeneratorsStep implements PipelineStep {
         files.stream().filter(file -> file.path().startsWith(outputDir)).toList();
     int skipped = files.size() - kept.size();
     if (skipped > 0) {
-      log.info("skipped " + skipped + " shared file(s) outside " + outputDir);
+      log.info(
+          "skipped "
+              + skipped
+              + " shared file(s) outside "
+              + outputDir
+              + ": .github workflows are written only for the default source");
     }
     return kept;
   }
