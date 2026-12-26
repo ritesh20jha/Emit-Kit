@@ -7,6 +7,7 @@ import { specHandlers } from "@/test/msw/handlers/spec";
 import { defaultMe } from "@/test/msw/handlers/me";
 import { projectHandlers } from "@/test/msw/handlers/projects";
 import { defaultSource, multiSpecHandlers, repoSource, urlSource } from "@/test/msw/handlers/spec-sources";
+import { qk } from "@/lib/api/queryKeys";
 import { server } from "@/test/msw/server";
 import { renderRoute, stubViewport } from "@/test/renderRoute";
 import { parseSourceSearch, selectedSourceSlug, withSource } from "./source-param";
@@ -70,6 +71,17 @@ async function editAtEnd(text: string) {
   const view = EditorView.findFromDOM(document.querySelector<HTMLElement>(".cm-editor") as HTMLElement);
   if (!view) throw new Error("editor view not found");
   act(() => view.dispatch({ changes: { from: view.state.doc.length, insert: text } }));
+}
+
+/** The editor's whole text. */
+function editorText() {
+  const dom = document.querySelector<HTMLElement>(".cm-editor");
+  return dom && EditorView.findFromDOM(dom)?.state.doc.toString();
+}
+
+/** Refetches the active queries under a key, the way a background refresh does, and waits for the result. */
+async function refetch(router: ReturnType<typeof renderRoute>, queryKey: readonly unknown[]) {
+  await act(() => router.options.context.queryClient.invalidateQueries({ queryKey }));
 }
 
 /** The query string of the current URL as a plain object. */
@@ -274,6 +286,53 @@ test("switching source with unsaved edits asks first", async () => {
 
   await waitFor(() => expect(router.state.location.search).toEqual({ source: "ledger" }));
   expect(router.state.location.pathname).toBe("/projects/p1/editor");
+});
+
+test("a background refetch that drops ?source=ledger keeps the dirty editor and asks before leaving", async () => {
+  const user = userEvent.setup();
+  serveSources();
+  const router = renderRoute("/projects/p1/editor?source=ledger");
+  await editAtEnd("\n# draft");
+
+  server.use(http.get(LIST, () => HttpResponse.json([defaultSource, urlSource])));
+  await refetch(router, qk.projects.specSources("p1"));
+
+  const dialog = await screen.findByRole("dialog", { name: "Leave with unsaved changes?" });
+  expect(editorText()).toContain("# draft");
+  await user.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(editorText()).toContain("# draft");
+  expect(params(router)).toEqual({ source: "ledger" });
+});
+
+test("a background refetch that turns MULTI_SPEC off keeps the dirty ledger editor, not the default spec", async () => {
+  serveSources();
+  const router = renderRoute("/projects/p1/editor?source=ledger");
+  await editAtEnd("\n# draft");
+
+  server.use(http.get("/api/v1/me", () => HttpResponse.json({ ...defaultMe, features: [] })));
+  await refetch(router, qk.features("org1"));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+  expect(editorText()).toContain("# draft");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(specSources()).not.toContain(null);
+});
+
+test("MULTI_SPEC turning on under a stray ?source=ledger moves the page to ledger's spec", async () => {
+  serveSources(ALL, []);
+  const router = renderRoute("/projects/p1/editor?source=ledger");
+  await waitFor(() => expect(specSources()).toEqual([null]));
+
+  server.use(
+    http.get("/api/v1/me", ({ request }) => {
+      const orgId = new URL(request.url).searchParams.get("orgId");
+      return HttpResponse.json({ ...defaultMe, features: orgId === "org1" ? ["MULTI_SPEC"] : [] });
+    }),
+  );
+  await refetch(router, qk.features("org1"));
+
+  await waitFor(() => expect(specSources().at(-1)).toBe("src-ledger"));
 });
 
 test("a URL source with no fetched spec offers Run", async () => {

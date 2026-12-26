@@ -28,13 +28,11 @@ function projectTabs(projectId: string, slug: string): RouteTab[] {
 }
 
 /**
- * The slug the header carries: the selection's own when ready, the URL's while blocked (the answer is not known yet),
- * and the default when unknown (the URL is about to be replaced).
+ * The slug the header carries: the selection's own when ready. Otherwise the URL's, because the page may still show
+ * that source (a dirty editor keeps it while the list no longer has it), so the header must not name another one.
  */
 function carriedSlug(selection: SourceSelection, urlSlug: string): string {
-  if (selection.status === "ready") return selection.slug;
-  if (selection.status === "blocked") return urlSlug;
-  return DEFAULT_SOURCE;
+  return selection.status === "ready" ? selection.slug : urlSlug;
 }
 
 /**
