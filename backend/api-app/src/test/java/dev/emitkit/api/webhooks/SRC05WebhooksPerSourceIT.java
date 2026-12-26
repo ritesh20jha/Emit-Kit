@@ -1,11 +1,14 @@
 package dev.emitkit.api.webhooks;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -25,6 +28,8 @@ import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunRepository;
 import dev.emitkit.domain.Organization;
 import dev.emitkit.domain.OrganizationRepository;
+import dev.emitkit.domain.OutboxEventRepository;
+import dev.emitkit.domain.OutputKind;
 import dev.emitkit.domain.OutputMode;
 import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
@@ -38,6 +43,8 @@ import dev.emitkit.domain.SpecSourceRepository;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
 import dev.emitkit.domain.VersionStrategy;
+import dev.emitkit.vcs.VcsProvider;
+import dev.emitkit.vcs.fake.InMemoryVcsClient;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
@@ -64,6 +71,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -73,8 +81,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * SRC-05: a push to the default branch starts one run per REPO_FILE spec source whose file it
- * changed, and the answer lists those runs in the sources' creation order. Runs against Postgres,
- * Redis and RabbitMQ.
+ * changed, and the answer lists those runs in the sources' creation order. A merged run tags its
+ * version with its source's slugged tag. Runs against Postgres, Redis and RabbitMQ; the VCS
+ * provider is an in-memory fake.
  */
 @SpringBootTest(
     properties = {
@@ -100,6 +109,7 @@ class SRC05WebhooksPerSourceIT {
   private static final String SECRET = "src-05-webhook-secret";
   private static final String SPEC_PATH = "openapi.yaml";
   private static final String BILLING_PATH = "specs/billing.yaml";
+  private static final String VERSION = "1.2.0";
   private static final Instant BEFORE_FIRST = Instant.parse("2026-02-01T10:00:00Z");
   private static final Instant FIRST = Instant.parse("2026-03-01T10:00:00Z");
   private static final Instant SECOND = Instant.parse("2026-03-02T10:00:00Z");
@@ -118,13 +128,23 @@ class SRC05WebhooksPerSourceIT {
   @Autowired private AmqpAdmin amqp;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private PlatformTransactionManager transactions;
+  @Autowired private OutboxEventRepository outbox;
 
   @MockitoSpyBean private RabbitTemplate rabbit;
   @MockitoSpyBean private AuditRecorder recorder;
+  @MockitoBean private VcsProvider vcsProvider;
+
+  private InMemoryVcsClient vcs;
 
   @BeforeEach
   void emptyQueue() {
     amqp.purgeQueue(Queues.JOBS_QUEUE, false);
+  }
+
+  @BeforeEach
+  void fakeVcs() {
+    vcs = new InMemoryVcsClient();
+    when(vcsProvider.forProject(anyString())).thenReturn(vcs);
   }
 
   @Test
@@ -277,6 +297,85 @@ class SRC05WebhooksPerSourceIT {
     assertThat(created).extracting(GenerationRun::getStatus).containsOnly(RunStatus.FAILED);
   }
 
+  @Test
+  void mergedDefaultRun_tagsSdkVersionUnchanged() throws Exception {
+    String repo = newRepo("default-merge");
+    Project project = connect(repo);
+    GenerationRun run = webhookRun(project, defaultSourceId(project));
+    String merge = commit(repo, "merged");
+
+    Response response = deliver("pull_request", pullRequest(repo, "closed", true, run, merge));
+
+    assertThat(response.body()).isEqualTo("{\"status\":\"tagged\"}");
+    assertThat(vcs.tags(repo)).containsOnly(entry("sdk/v" + VERSION, merge));
+  }
+
+  @Test
+  void mergedBillingRun_tagsSlugged() throws Exception {
+    String repo = newRepo("billing-merge");
+    Project project = connect(repo);
+    GenerationRun run = webhookRun(project, billingSource(project).getId());
+    String merge = commit(repo, "merged");
+
+    Response response = deliver("pull_request", pullRequest(repo, "closed", true, run, merge));
+
+    assertThat(response.body()).isEqualTo("{\"status\":\"tagged\"}");
+    assertThat(vcs.tags(repo)).containsOnly(entry("billing-api/sdk/v" + VERSION, merge));
+    assertThat(releaseTags(project)).containsExactly("billing-api/sdk/v" + VERSION);
+  }
+
+  @Test
+  void mergedBillingRun_defaultTagExists_stillTagsBilling() throws Exception {
+    String repo = newRepo("billing-default-exists");
+    Project project = connect(repo);
+    GenerationRun run = webhookRun(project, billingSource(project).getId());
+    String earlier = commit(repo, "earlier");
+    vcs.createTag(repo, "sdk/v" + VERSION, earlier);
+    String merge = commit(repo, "merged");
+
+    Response response = deliver("pull_request", pullRequest(repo, "closed", true, run, merge));
+
+    assertThat(response.body()).isEqualTo("{\"status\":\"tagged\"}");
+    assertThat(vcs.tags(repo))
+        .containsOnly(
+            entry("sdk/v" + VERSION, earlier), entry("billing-api/sdk/v" + VERSION, merge));
+  }
+
+  @Test
+  void mergedBillingRunWithMcpOutput_tagsSluggedMcp() throws Exception {
+    String repo = newRepo("billing-mcp");
+    Project project = connect(repo);
+    ProjectConfig config = configs.findLatest(project.getId()).orElseThrow();
+    config.setOutputs(List.of(OutputKind.SDK, OutputKind.MCP));
+    configs.save(config);
+    GenerationRun run = webhookRun(project, billingSource(project).getId());
+    String merge = commit(repo, "merged");
+
+    Response response = deliver("pull_request", pullRequest(repo, "closed", true, run, merge));
+
+    assertThat(response.body()).isEqualTo("{\"status\":\"tagged\"}");
+    assertThat(vcs.tags(repo))
+        .containsOnly(
+            entry("billing-api/sdk/v" + VERSION, merge),
+            entry("billing-api/mcp/v" + VERSION, merge));
+  }
+
+  @Test
+  void tagExists_stillOk200() throws Exception {
+    String repo = newRepo("billing-exists");
+    Project project = connect(repo);
+    GenerationRun run = webhookRun(project, billingSource(project).getId());
+    String earlier = commit(repo, "earlier");
+    vcs.createTag(repo, "billing-api/sdk/v" + VERSION, earlier);
+    String merge = commit(repo, "merged");
+
+    Response response = deliver("pull_request", pullRequest(repo, "closed", true, run, merge));
+
+    assertThat(response.status()).isEqualTo(200);
+    assertThat(response.body()).isEqualTo("{\"status\":\"ignored\",\"reason\":\"tag-exists\"}");
+    assertThat(vcs.tags(repo)).containsOnly(entry("billing-api/sdk/v" + VERSION, earlier));
+  }
+
   /**
    * Makes the create of the run of {@code sourceId} fail after the run is saved: its audit row is
    * written inside create, so the failure rolls back the whole fan-out. The stub is set inside a
@@ -301,9 +400,11 @@ class SRC05WebhooksPerSourceIT {
                 .record(any(), eq("run.trigger"), any(), any(), any()));
   }
 
-  /** A new repository name, unique so that no test's project shares a webhook candidate. */
-  private static String newRepo(String purpose) {
-    return "acme/" + purpose + "-" + UUID.randomUUID();
+  /** A new repository in the fake VCS, named uniquely so no test sees another's data. */
+  private String newRepo(String purpose) {
+    String name = purpose + "-" + UUID.randomUUID();
+    vcs.createRepo("acme", name, false);
+    return "acme/" + name;
   }
 
   /**
@@ -349,8 +450,8 @@ class SRC05WebhooksPerSourceIT {
             new SpecSource(
                 null,
                 project.getId(),
-                "billing",
-                "billing",
+                "billing-api",
+                "billing-api",
                 SpecSourceKind.REPO_FILE,
                 BILLING_PATH,
                 null));
@@ -365,6 +466,45 @@ class SRC05WebhooksPerSourceIT {
 
   private String defaultSourceId(Project project) {
     return sources.findDefault(project.getId()).orElseThrow().getId();
+  }
+
+  /** A run the worker has versioned at {@link #VERSION}, on the spec source {@code sourceId}. */
+  private GenerationRun webhookRun(Project project, String sourceId) {
+    ProjectConfig config = configs.findLatest(project.getId()).orElseThrow();
+    GenerationRun run =
+        new GenerationRun(null, project.getId(), config.getId(), RunTrigger.WEBHOOK, false, null);
+    run.setSpecSourceId(sourceId);
+    run.setSdkVersion(VERSION);
+    return runs.save(run);
+  }
+
+  /** A commit on the repository's default branch, which the fake returns as its sha. */
+  private String commit(String repo, String message) {
+    return vcs.putFile(repo, "file-" + UUID.randomUUID() + ".txt", message, null, message, "main")
+        .sha();
+  }
+
+  /** A pull_request payload for a run's branch, merged or closed as told. */
+  private static Map<String, Object> pullRequest(
+      String repo, String action, boolean merged, GenerationRun run, String sha) {
+    return Map.of(
+        "action", action,
+        "repository", Map.of("full_name", repo),
+        "pull_request",
+            Map.of(
+                "merged", merged,
+                "merge_commit_sha", sha,
+                "head", Map.of("ref", "emitkit/run-" + run.getId())));
+  }
+
+  /** The tags of the ReleaseTagged events in the outbox for {@code project}. */
+  private List<String> releaseTags(Project project) {
+    return outbox.findAll().stream()
+        .filter(row -> "ReleaseTagged".equals(row.getType()))
+        .map(row -> JSON.readTree(row.getPayload()).get("data"))
+        .filter(data -> project.getId().equals(data.get("projectId").asString()))
+        .map(data -> data.get("tag").asString())
+        .toList();
   }
 
   private List<GenerationRun> runsOf(Project project) {
