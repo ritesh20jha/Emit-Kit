@@ -10,6 +10,7 @@ import { qk } from "@/lib/api/queryKeys";
 import type { Me } from "@/lib/auth/session";
 import { defaultMe } from "@/test/msw/handlers/me";
 import { projectHandlers } from "@/test/msw/handlers/projects";
+import { defaultSource, repoSource } from "@/test/msw/handlers/spec-sources";
 import { server } from "@/test/msw/server";
 import { renderRoute } from "@/test/renderRoute";
 import { ThemeProvider, Toaster } from "@/ui";
@@ -98,6 +99,7 @@ function Page() {
         <input aria-label="Page search" data-search="" />
         <Outlet />
         <output data-testid="where">{useLocation().pathname}</output>
+        <output data-testid="search">{JSON.stringify(useLocation().search)}</output>
       </AppShell>
       <Toaster />
     </ThemeProvider>
@@ -121,6 +123,16 @@ function renderAt(path: string, me: Me, seed: (queryClient: QueryClient) => void
 }
 
 const where = () => screen.getByTestId("where");
+const search = () => screen.getByTestId("search");
+
+/** Seeds org1's flags (null leaves them uncached) and the project's source list (the default and Ledger). */
+function seedSources(flags: string[] | null = ["MULTI_SPEC"], list = [defaultSource, repoSource]) {
+  return (queryClient: QueryClient) => {
+    seedProjectDetail(queryClient);
+    if (flags) queryClient.setQueryData(qk.features("org1"), flags);
+    queryClient.setQueryData(qk.projects.specSources("p1"), list);
+  };
+}
 
 test("palette lists cached projects", async () => {
   const user = userEvent.setup();
@@ -260,4 +272,54 @@ test("project actions appear on a real project page", async () => {
     // A command with a shortcut hint reads as its label followed by the keys ("Runsgr"), so the label is a prefix.
     expect(await screen.findByRole("option", { name: new RegExp(`^${label}`) })).toBeInTheDocument();
   }
+});
+
+test("Trigger run on ?source=ledger posts the ledger's source id", async () => {
+  const user = userEvent.setup();
+  const bodies = stubStartRun(201, { id: "r3" });
+  renderAt("/projects/p1?source=ledger", meWithRole("ADMIN"), seedSources());
+
+  await chooseFromPalette(user, "Trigger run");
+
+  await waitFor(() => expect(where()).toHaveTextContent("/runs/r3"));
+  expect(bodies).toEqual([{ dryRun: false, specSourceId: "src-ledger" }]);
+});
+
+test("with MULTI_SPEC off, ?source=ledger still posts the v1 body", async () => {
+  const user = userEvent.setup();
+  const bodies = stubStartRun(201, { id: "r4" });
+  renderAt("/projects/p1?source=ledger", meWithRole("ADMIN"), seedSources([]));
+
+  await chooseFromPalette(user, "Trigger run");
+
+  await waitFor(() => expect(where()).toHaveTextContent("/runs/r4"));
+  expect(JSON.stringify(bodies)).toBe('[{"dryRun":false}]');
+});
+
+test("an unresolved ?source= hides Trigger run and Dry run, but the palette still opens the editor", async () => {
+  const user = userEvent.setup();
+  renderAt("/projects/p1?source=ledger", meWithRole("ADMIN"), seedSources(["MULTI_SPEC"], [defaultSource]));
+
+  await user.keyboard("{Control>}k{/Control}");
+  expect(await screen.findByRole("option", { name: "Open editor" })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "Trigger run" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "Dry run" })).not.toBeInTheDocument();
+  cleanup();
+
+  // The flags not cached yet is unresolved too.
+  renderAt("/projects/p1?source=ledger", meWithRole("ADMIN"), seedSources(null));
+  await user.keyboard("{Control>}k{/Control}");
+  expect(await screen.findByRole("option", { name: "Open editor" })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "Trigger run" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "Dry run" })).not.toBeInTheDocument();
+});
+
+test("g r keeps ?source=ledger", async () => {
+  const user = userEvent.setup();
+  renderAt("/projects/p1?source=ledger", meWithRole("ADMIN"), seedSources());
+
+  await user.keyboard("gr");
+
+  await waitFor(() => expect(where()).toHaveTextContent("/projects/p1/runs"));
+  expect(search()).toHaveTextContent('{"source":"ledger"}');
 });

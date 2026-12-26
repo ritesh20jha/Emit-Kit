@@ -12,6 +12,7 @@ type RunSummary = PageRunSummary["items"][number];
 
 export interface RunsTableProps {
   projectId: string;
+  specSourceId?: string;
   search: RunSearch;
   onClearFilters: () => void;
   onNext: (cursor: string) => void;
@@ -19,8 +20,8 @@ export interface RunsTableProps {
 }
 
 /** The project's runs, newest first, with Next page and First page. The four states of the list are here. */
-export function RunsTable({ projectId, search, onClearFilters, onNext, onFirstPage }: RunsTableProps) {
-  const query = useQuery(runsQuery(projectId, search));
+export function RunsTable({ projectId, specSourceId, search, onClearFilters, onNext, onFirstPage }: RunsTableProps) {
+  const query = useQuery(runsQuery(projectId, search, specSourceId));
   return (
     <QueryBody query={query} label="the runs" noAccess="view runs">
       {(page) =>

@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { components } from "@/lib/api/generated/schema";
 import { projectHandlers, run, runDetail, runs } from "@/test/msw/handlers/projects";
+import { multiSpecHandlers } from "@/test/msw/handlers/spec-sources";
 import { server } from "@/test/msw/server";
 import { renderRoute } from "@/test/renderRoute";
 import { runsQuery } from "./api";
@@ -269,4 +270,73 @@ test("an empty page reached by a cursor says so, even with filters set", async (
   renderRoute("/projects/p1/runs?status=FAILED&cursor=page-2");
   expect(await screen.findByRole("heading", { name: "No runs on this page." })).toBeInTheDocument();
   expect(screen.queryByText("No runs match these filters.")).not.toBeInTheDocument();
+});
+
+/** The source id the last list request carried. Null is the default source, which sends no param. */
+const lastSource = () => lastRequest()?.get("specSource") ?? null;
+
+test("runs list sends the selected source, and a filter keeps it in the URL and the request", async () => {
+  const user = userEvent.setup();
+  server.use(...multiSpecHandlers());
+  const router = renderRoute("/projects/p1/runs?source=ledger");
+  await screen.findByRole("table", { name: "Runs" });
+  expect(lastSource()).toBe("src-ledger");
+
+  await user.click(screen.getByRole("combobox", { name: "Run status" }));
+  await user.click(await screen.findByRole("option", { name: "Failed" }));
+
+  await waitFor(() => expect(lastRequest()?.get("status")).toBe("FAILED"));
+  expect(router.state.location.search).toEqual({ source: "ledger", status: "FAILED" });
+  expect(router.state.location.pathname).toBe("/projects/p1/runs");
+  expect(lastSource()).toBe("src-ledger");
+});
+
+test("paging keeps the source in the URL and the request", async () => {
+  const user = userEvent.setup();
+  server.use(...multiSpecHandlers());
+  serveRuns((params) =>
+    params.get("cursor") === "page-2" ? { items: runs.slice(5), nextCursor: null } : { items: runs.slice(0, 5), nextCursor: "page-2" },
+  );
+  const router = renderRoute("/projects/p1/runs?source=ledger");
+
+  await user.click(await screen.findByRole("button", { name: "Next page" }));
+  await waitFor(() => expect(lastRequest()?.get("cursor")).toBe("page-2"));
+  expect(router.state.location.search).toEqual({ source: "ledger", cursor: "page-2" });
+  expect(lastSource()).toBe("src-ledger");
+
+  await user.click(await screen.findByRole("button", { name: "First page" }));
+  await waitFor(() => expect(router.state.location.search).toEqual({ source: "ledger" }));
+  expect(lastSource()).toBe("src-ledger");
+});
+
+test("Clear filters keeps the source", async () => {
+  const user = userEvent.setup();
+  server.use(...multiSpecHandlers());
+  serveRuns(() => ({ items: [], nextCursor: null }));
+  const router = renderRoute("/projects/p1/runs?source=ledger&status=FAILED");
+
+  await user.click(await screen.findByRole("button", { name: "Clear filters" }));
+
+  await waitFor(() => expect(router.state.location.search).toEqual({ source: "ledger" }));
+  expect(router.state.location.pathname).toBe("/projects/p1/runs");
+  await waitFor(() => expect(lastRequest()?.has("status")).toBe(false));
+  expect(lastSource()).toBe("src-ledger");
+});
+
+test("trigger run on a second source posts its specSourceId", async () => {
+  const user = userEvent.setup();
+  const bodies: unknown[] = [];
+  server.use(
+    ...multiSpecHandlers(),
+    http.post(RUNS_PATH, async ({ request }) => {
+      bodies.push(await request.json());
+      return HttpResponse.json(runDetail(run("r9", "QUEUED", "MANUAL", 0, null)), { status: 201 });
+    }),
+  );
+  const router = renderRoute("/projects/p1/runs?source=ledger");
+
+  await user.click(await screen.findByRole("button", { name: "Trigger run" }));
+
+  await waitFor(() => expect(router.state.location.pathname).toBe("/runs/r9"));
+  expect(bodies).toEqual([{ dryRun: false, specSourceId: "src-ledger" }]);
 });

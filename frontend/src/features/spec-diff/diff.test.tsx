@@ -1,7 +1,9 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test } from "vitest";
 import { projectHandlers } from "@/test/msw/handlers/projects";
+import { multiSpecHandlers } from "@/test/msw/handlers/spec-sources";
 import { server } from "@/test/msw/server";
 import { renderRoute, stubViewport } from "@/test/renderRoute";
 
@@ -25,6 +27,11 @@ const DIFF = {
     },
   ],
 };
+
+// jsdom lacks the pointer-capture and scroll APIs that Radix Select calls when it opens.
+Element.prototype.hasPointerCapture = () => false;
+Element.prototype.releasePointerCapture = () => {};
+Element.prototype.scrollIntoView = () => {};
 
 beforeEach(() => {
   stubViewport();
@@ -73,9 +80,49 @@ test("only added operations are labelled as additions; change lines are context"
   }
 });
 
+afterEach(() => server.events.removeAllListeners());
+
+test("diff requests use the selected source", async () => {
+  const requested: { path: string; specSource: string | null }[] = [];
+  server.events.on("request:start", ({ request }) => {
+    const url = new URL(request.url);
+    requested.push({ path: url.pathname, specSource: url.searchParams.get("specSource") });
+  });
+  server.use(...multiSpecHandlers());
+  renderRoute("/projects/p1/diff?source=ledger");
+
+  await screen.findByRole("region", { name: "Changes" }, { timeout: 3000 });
+  const specRequests = requested.filter((request) => request.path.startsWith("/api/v1/projects/p1/spec/"));
+  expect(new Set(specRequests.map((request) => request.path))).toEqual(
+    new Set(["/api/v1/projects/p1/spec/snapshots", "/api/v1/projects/p1/spec/diff"]),
+  );
+  expect([...new Set(specRequests.map((request) => request.specSource))]).toEqual(["src-ledger"]);
+});
+
+test("changing a version keeps ?source=", async () => {
+  const user = userEvent.setup();
+  server.use(...multiSpecHandlers());
+  const router = renderRoute("/projects/p1/diff?source=ledger");
+
+  await user.click(await screen.findByRole("combobox", { name: "Older version" }));
+  await user.click(await screen.findByRole("option", { name: /0a9b8c7/ }));
+
+  await waitFor(() => expect(router.state.location.search).toEqual({ source: "ledger", from: "s1", to: "s3" }));
+  expect(router.state.location.pathname).toBe("/projects/p1/diff");
+});
+
 test("fewer than two saved versions show an empty state", async () => {
   server.use(http.get("/api/v1/projects/:id/spec/snapshots", () => HttpResponse.json([SNAPSHOTS[0]])));
   renderRoute("/projects/p1/diff");
 
   expect(await screen.findByRole("heading", { name: "Nothing to compare yet" })).toBeInTheDocument();
+  expect(screen.getByText("A comparison needs two saved versions of the spec. Each save adds one.")).toBeInTheDocument();
+});
+
+test("a non-default source's empty state says each new version adds one", async () => {
+  server.use(...multiSpecHandlers(), http.get("/api/v1/projects/:id/spec/snapshots", () => HttpResponse.json([SNAPSHOTS[0]])));
+  renderRoute("/projects/p1/diff?source=ledger");
+
+  expect(await screen.findByRole("heading", { name: "Nothing to compare yet" })).toBeInTheDocument();
+  expect(screen.getByText("A comparison needs two saved versions of the spec. Each new version adds one.")).toBeInTheDocument();
 });

@@ -9,6 +9,8 @@ const MergeView = lazy(() => import("./MergeView"));
 
 export interface ConflictDialogProps {
   projectId: string;
+  /** The spec source being saved. Reload and the merged save read and write this source. */
+  specSourceId?: string;
   /** The rejected save. Its `extra.currentSha` is the sha the server has now. */
   conflict: AppError;
   /** The editor's text, which is "mine" in a merge. */
@@ -30,11 +32,22 @@ export interface ConflictDialogProps {
  * Shown when a save is rejected as SPEC_CONFLICT. It offers the server's version (Reload) or a side-by-side merge
  * (Compare). The server's spec is read as soon as the conflict arrives, so Compare has it ready.
  */
-export function ConflictDialog({ projectId, conflict, mine, format, dirty, onDismiss, onReload, onMerged, onConflict }: ConflictDialogProps) {
+export function ConflictDialog({
+  projectId,
+  specSourceId,
+  conflict,
+  mine,
+  format,
+  dirty,
+  onDismiss,
+  onReload,
+  onMerged,
+  onConflict,
+}: ConflictDialogProps) {
   const queryClient = useQueryClient();
   const sha = typeof conflict.extra.currentSha === "string" ? conflict.extra.currentSha : "";
-  const current = useQuery(currentSpecQuery(projectId, sha));
-  const save = useSaveSpec(projectId);
+  const current = useQuery(currentSpecQuery(projectId, sha, specSourceId));
+  const save = useSaveSpec(projectId, specSourceId);
   const [comparing, setComparing] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [merged, setMerged] = useState(mine);
@@ -43,7 +56,7 @@ export function ConflictDialog({ projectId, conflict, mine, format, dirty, onDis
 
   /** Reads the server's spec fresh, then hands it over. A failure rejects, so the caller can show it. */
   async function loadServer() {
-    onReload(await queryClient.fetchQuery(currentSpecQuery(projectId, sha)));
+    onReload(await queryClient.fetchQuery(currentSpecQuery(projectId, sha, specSourceId)));
   }
 
   function reload() {

@@ -1,3 +1,11 @@
+/**
+ * A key for one spec source. The source id goes in as a trailing object, so it cannot collide with a literal segment
+ * such as `current`, and a prefix key such as qk.projects.spec(id) still matches every source.
+ */
+function forSource(key: readonly unknown[], sourceId?: string): unknown[] {
+  return sourceId ? [...key, { source: sourceId }] : [...key];
+}
+
 /** Query-key factory. Mutations invalidate these exact keys, so every key comes from here. */
 export const qk = {
   me: ["me"],
@@ -26,11 +34,16 @@ export const qk = {
     options: (orgId: string) => ["orgs", orgId, "projects", "options"],
     one: (id: string) => ["projects", id],
     config: (id: string) => ["projects", id, "config"],
-    spec: (id: string) => ["projects", id, "spec"],
+    /** One source's spec. Without a source id, the default source's (the v1 key). */
+    spec: (id: string, sourceId?: string) => forSource(["projects", id, "spec"], sourceId),
     /** The server's spec as of a conflicting sha. Under the spec key, so a save invalidates it too. */
-    currentSpec: (id: string, sha: string) => ["projects", id, "spec", "current", sha],
-    snapshots: (id: string) => ["projects", id, "spec", "snapshots"],
-    specDiff: (id: string, from: string, to: string) => ["projects", id, "spec", "diff", from, to],
+    currentSpec: (id: string, sha: string, sourceId?: string) =>
+      forSource(["projects", id, "spec", "current", sha], sourceId),
+    snapshots: (id: string, sourceId?: string) => forSource(["projects", id, "spec", "snapshots"], sourceId),
+    specDiff: (id: string, from: string, to: string, sourceId?: string) =>
+      forSource(["projects", id, "spec", "diff", from, to], sourceId),
+    /** The project's spec sources. SRC-09 uses the same key. */
+    specSources: (id: string) => ["projects", id, "spec-sources"],
   },
   runs: {
     list: (projectId: string, filters: Record<string, unknown> = {}) => ["projects", projectId, "runs", filters],
@@ -39,7 +52,7 @@ export const qk = {
     files: (id: string) => ["runs", id, "files"],
     lint: (id: string) => ["runs", id, "lint"],
   },
-  versions: (projectId: string) => ["projects", projectId, "versions"],
+  versions: (projectId: string, sourceId?: string) => forSource(["projects", projectId, "versions"], sourceId),
   analytics: {
     /** One day-by-day report. projectId is "all" when the report covers every project. */
     report: (orgId: string, projectId: string, from: string, to: string) => ["orgs", orgId, "analytics", projectId, from, to],

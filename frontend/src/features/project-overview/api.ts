@@ -11,13 +11,14 @@ export type RunDetail = components["schemas"]["RunDetail"];
 /** The overview lists this many runs. The first of them is the last run. */
 const RECENT_RUN_COUNT = 5;
 
-/** The newest runs of a project, one page. */
-export function recentRunsQuery(projectId: string) {
+/** The newest runs of a project, one page, for one spec source (the default when no id is given). */
+export function recentRunsQuery(projectId: string, specSourceId?: string) {
+  const filters = { limit: RECENT_RUN_COUNT, specSource: specSourceId };
   return queryOptions({
-    queryKey: qk.runs.list(projectId, { limit: RECENT_RUN_COUNT }),
+    queryKey: qk.runs.list(projectId, filters),
     queryFn: async () => {
       const { data, error, response } = await api.GET("/projects/{id}/runs", {
-        params: { path: { id: projectId }, query: { limit: RECENT_RUN_COUNT } },
+        params: { path: { id: projectId }, query: filters },
       });
       if (!response.ok) throw toAppError(response, error);
       return data as components["schemas"]["PageRunSummary"];
@@ -55,14 +56,14 @@ export function configQuery(projectId: string) {
   });
 }
 
-/** Starts a run of the project's current spec. Where the user goes next is the caller's choice. */
-export function useTriggerRun(projectId: string) {
+/** Starts a run of one spec source's saved spec (the default when no id is given). Where the user goes next is the caller's choice. */
+export function useTriggerRun(projectId: string, specSourceId?: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (): Promise<RunDetail> => {
       const { data, error, response } = await api.POST("/projects/{id}/runs", {
         params: { path: { id: projectId } },
-        body: { dryRun: false },
+        body: { dryRun: false, specSourceId },
       });
       if (!response.ok) throw toAppError(response, error);
       return data as RunDetail;

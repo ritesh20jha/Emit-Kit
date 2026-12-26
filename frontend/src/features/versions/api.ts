@@ -11,12 +11,14 @@ const CHANGE_TYPE: Record<VersionResponse["changeType"], string> = { MAJOR: "Maj
 /** The word for a version's change type, as the history and the overview show it. */
 export const changeTypeLabel = (changeType: VersionResponse["changeType"]) => CHANGE_TYPE[changeType];
 
-/** The project's published versions, newest first. */
-export function versionsQuery(projectId: string) {
+/** One spec source's published versions, newest first. Without a source id, the default source's. */
+export function versionsQuery(projectId: string, specSourceId?: string) {
   return queryOptions({
-    queryKey: qk.versions(projectId),
+    queryKey: qk.versions(projectId, specSourceId),
     queryFn: async (): Promise<VersionResponse[]> => {
-      const { data, error, response } = await api.GET("/projects/{id}/versions", { params: { path: { id: projectId } } });
+      const { data, error, response } = await api.GET("/projects/{id}/versions", {
+        params: { path: { id: projectId }, query: { specSource: specSourceId } },
+      });
       if (!response.ok) throw toAppError(response, error);
       return data as VersionResponse[];
     },

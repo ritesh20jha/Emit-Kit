@@ -25,6 +25,8 @@ export interface CodeEditorProps {
   onChange: (text: string) => void;
   /** Mod+S. */
   onSave: () => void;
+  /** The text can be searched and scrolled but not changed. */
+  readOnly?: boolean;
 }
 
 type Handlers = Pick<CodeEditorProps, "onChange" | "onSave">;
@@ -33,12 +35,12 @@ type Handlers = Pick<CodeEditorProps, "onChange" | "onSave">;
  * The spec's code editor: line numbers, folding, search and inline problem markers. It is loaded on its own so
  * CodeMirror only ships with the editor route.
  */
-export default function CodeEditor({ ref, initialText, format, problems, onChange, onSave }: CodeEditorProps) {
+export default function CodeEditor({ ref, initialText, format, problems, onChange, onSave, readOnly = false }: CodeEditorProps) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const handlers = useRef<Handlers>({ onChange, onSave });
   // The document and language are set once. Later changes to the text belong to the editor, not to props.
-  const [seed] = useState(() => ({ initialText, format }));
+  const [seed] = useState(() => ({ initialText, format, readOnly }));
 
   useEffect(() => {
     handlers.current = { onChange, onSave };
@@ -47,7 +49,7 @@ export default function CodeEditor({ ref, initialText, format, problems, onChang
   useEffect(() => {
     const instance = new EditorView({
       parent: host.current ?? undefined,
-      state: EditorState.create({ doc: seed.initialText, extensions: extensionsFor(seed.format, handlers) }),
+      state: EditorState.create({ doc: seed.initialText, extensions: extensionsFor(seed.format, handlers, seed.readOnly) }),
     });
     view.current = instance;
     return () => {
@@ -66,8 +68,10 @@ export default function CodeEditor({ ref, initialText, format, problems, onChang
   return <div ref={host} className="h-full min-h-0" />;
 }
 
-function extensionsFor(format: string, handlers: { current: Handlers }): Extension[] {
+function extensionsFor(format: string, handlers: { current: Handlers }, readOnly: boolean): Extension[] {
   return [
+    // Read-only still takes focus, so search and keyboard scrolling work.
+    EditorState.readOnly.of(readOnly),
     // CodeMirror's content is a textbox with no visible label of its own. The name tells a screen reader what it is.
     EditorView.contentAttributes.of({ "aria-label": "OpenAPI spec" }),
     keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (handlers.current.onSave(), true) }, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...defaultKeymap]),

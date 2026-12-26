@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type ProjectDetail, QueryBody, Panel } from "@/features/projects";
+import type { SpecSource } from "@/features/spec-sources";
 import { usePermission } from "@/lib/auth/permissions";
 import { relativeTime } from "@/lib/utils/dates";
 import { Button, buttonClasses, StatusPill } from "@/ui";
@@ -8,11 +9,11 @@ import { type RunDetail, type RunSummary, recentRunsQuery, useRerun, useTriggerR
 import { formatDuration, isFinished, runPath, TRIGGER_LABEL } from "./format";
 
 /** The newest run, with Trigger run and Rerun. Each button shows only when the user may use it. */
-export function LastRunCard({ project }: { project: ProjectDetail }) {
-  const runs = useQuery(recentRunsQuery(project.id));
+export function LastRunCard({ project, source }: { project: ProjectDetail; source?: SpecSource }) {
+  const runs = useQuery(recentRunsQuery(project.id, source?.id));
   const canTrigger = usePermission("RUN_TRIGGER", project.orgId);
   const canRerun = usePermission("RUN_RERUN", project.orgId);
-  const trigger = useTriggerRun(project.id);
+  const trigger = useTriggerRun(project.id, source?.id);
   const rerun = useRerun(project.id);
   const navigate = useNavigate();
   const openRun = (run: RunDetail) => void navigate({ to: runPath(run.id) });
