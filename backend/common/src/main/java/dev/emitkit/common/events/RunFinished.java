@@ -12,7 +12,7 @@ import org.jspecify.annotations.Nullable;
  * @param runId the generation run
  * @param projectId the project the run belongs to
  * @param repoFullName the repository the run targets, for example {@code acme/petstore-sdk}
- * @param specSourceId the spec source of the run, or null until SRC-04 sets it
+ * @param specSourceId the spec source of the run, or null if the run names none
  * @param status {@code SUCCESS}, {@code FAILED} or {@code CANCELLED}
  * @param trigger the run trigger name
  * @param version the generated version, or null if none was produced

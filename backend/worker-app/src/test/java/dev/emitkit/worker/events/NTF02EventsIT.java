@@ -220,6 +220,8 @@ class NTF02EventsIT {
     assertThat(data.get("trigger").asString()).isEqualTo("MANUAL");
     assertThat(data.get("projectId").asString()).isEqualTo(projectId);
     assertThat(data.get("repoFullName").asString()).isEqualTo(repo);
+    assertThat(data.get("specSourceId").asString())
+        .isEqualTo(specSources.findDefault(projectId).orElseThrow().getId());
     assertThat(data.get("version").asString()).isEqualTo(SDK_VERSION);
     assertThat(data.get("failureCode").isNull()).isTrue();
     GenerationRun run = reload(runId);
