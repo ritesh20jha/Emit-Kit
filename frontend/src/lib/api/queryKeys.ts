@@ -18,6 +18,8 @@ export const qk = {
     members: (id: string) => ["orgs", id, "members"],
     /** The org's API tokens. */
     tokens: (orgId: string) => ["orgs", orgId, "tokens"],
+    /** The revokes in flight for the org's tokens. A mutation key, so the list can find the rows still being revoked. */
+    tokenRevokes: (orgId: string) => ["orgs", orgId, "tokens", "revoke"],
     /** Every loaded page of audit rows for these filters. The filters are the key, so each view caches on its own; the cursor is not. */
     audit: (orgId: string, filters: Record<string, unknown>) => ["orgs", orgId, "audit", filters],
   },

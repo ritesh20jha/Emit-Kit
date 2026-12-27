@@ -6,7 +6,7 @@ import { AppError, failureFeedback } from "@/lib/api/appError";
 import { usePermission } from "@/lib/auth/permissions";
 import { type FeatureFlag, featuresQueryOptions, useFeatureStatus } from "@/lib/features";
 import { Button, ConfirmDialog, CopyOnceDialog, EmptyState, ErrorState, NoAccessState, Skeleton } from "@/ui";
-import { type Token, tokensQuery, useRevokeToken } from "./api";
+import { type Token, tokenPrefixLabel, tokensQuery, usePendingRevokeIds, useRevokeToken } from "./api";
 import { CreateTokenDialog } from "./CreateTokenDialog";
 import { TokensTable } from "./TokensTable";
 
@@ -78,7 +78,9 @@ function TokensSection({ orgId, canManage, headingRef, onCreated }: TokensSectio
     revoke.mutate(token);
   }
 
-  const rows = tokens.data;
+  // A row whose revoke is still in flight stays hidden, even when a read brings it back from the server.
+  const pending = usePendingRevokeIds(orgId);
+  const rows = tokens.data?.filter((token) => !pending.includes(token.id));
   // A 403 means the user may not manage this org's tokens, which is a permission state. It wins over cached rows.
   const forbidden = isForbidden(tokens.error);
   let body: ReactNode;
@@ -134,7 +136,12 @@ function TokensSection({ orgId, canManage, headingRef, onCreated }: TokensSectio
             if (!open) setRevoking(null);
           }}
           title={`Revoke ${revoking.name}?`}
-          description="Anything that uses this token stops working immediately. This cannot be undone."
+          description={
+            <>
+              Token <code className="font-mono text-xs">{tokenPrefixLabel(revoking.prefix)}</code>. Anything that uses
+              this token stops working immediately. This cannot be undone.
+            </>
+          }
           confirmLabel="Revoke token"
           tone="danger"
           onConfirm={() => confirmRevoke(revoking)}

@@ -1,5 +1,4 @@
-import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useRef } from "react";
+import { queryOptions, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 import { failureFeedback, toAppError } from "@/lib/api/appError";
 import { api } from "@/lib/api/client";
 import type { components } from "@/lib/api/generated/schema";
@@ -9,6 +8,11 @@ import { toast } from "@/ui";
 export type Token = components["schemas"]["TokenResponse"];
 export type CreateTokenRequest = components["schemas"]["CreateTokenRequest"];
 export type CreateTokenResponse = components["schemas"]["CreateTokenResponse"];
+
+/** The prefix as the list and the dialogs show it. The rest of a token is never shown. */
+export function tokenPrefixLabel(prefix: string): string {
+  return `ek_${prefix}_…`;
+}
 
 export function tokensQuery(orgId: string) {
   return queryOptions({
@@ -34,6 +38,8 @@ export function useCreateToken(orgId: string) {
       return data as CreateTokenResponse;
     },
     gcTime: 0,
+    // Runs even when the browser is offline, so a failed request is sent and reported, not left paused.
+    networkMode: "always",
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: qk.orgs.tokens(orgId) });
     },
@@ -41,21 +47,23 @@ export function useCreateToken(orgId: string) {
 }
 
 /**
- * Revokes one token. The row goes at once. A failure puts back that row only, so a revoke that finished meanwhile stays
- * gone. The list is read again when the last revoke in flight settles, so a refetch cannot show a token whose revoke is
- * still pending.
+ * Revokes one token. The row goes at once. A failure puts that row back and no other, so a revoke that finished in the
+ * meantime stays gone. The list is read again when the last revoke in flight settles. Until then, a token whose revoke
+ * is pending is hidden by usePendingRevokeIds, even when a read brings it back.
  */
 export function useRevokeToken(orgId: string) {
   const queryClient = useQueryClient();
   const key = qk.orgs.tokens(orgId);
-  const inFlight = useRef(0);
+  const mutationKey = qk.orgs.tokenRevokes(orgId);
   return useMutation({
+    mutationKey,
+    // As for create: a revoke made offline is sent, and its failure restores the row, rather than hanging paused.
+    networkMode: "always",
     mutationFn: async (token: Token): Promise<void> => {
       const { error, response } = await api.DELETE("/tokens/{tid}", { params: { path: { tid: token.id } } });
       if (!response.ok) throw toAppError(response, error);
     },
     onMutate: async (token): Promise<{ index: number } | undefined> => {
-      inFlight.current += 1;
       await queryClient.cancelQueries({ queryKey: key });
       const rows = queryClient.getQueryData<Token[]>(key);
       const index = rows?.findIndex((row) => row.id === token.id) ?? -1;
@@ -75,13 +83,24 @@ export function useRevokeToken(orgId: string) {
       }
       toast.error(failureFeedback(error));
     },
-    // In the hook, not in mutate(): the toast must still show if the dialog or the page has gone.
-    onSuccess: () => {
+    // In the hook, not in mutate(): the toast must still show if the dialog or the page has gone. The row is dropped
+    // from the cache here too, so a read made while this revoke was pending cannot show it once it has succeeded.
+    onSuccess: (_data, token) => {
+      queryClient.setQueryData<Token[]>(key, (rows) => rows?.filter((row) => row.id !== token.id));
       toast.success("Token revoked");
     },
-    onSettled: async () => {
-      inFlight.current -= 1;
-      if (inFlight.current === 0) await queryClient.invalidateQueries({ queryKey: key });
+    onSettled: () => {
+      // The mutation still counts as pending here, so a count of one means this is the last revoke in flight. The
+      // refetch is not awaited, so a revoke that settles during it still sees the count it expects.
+      if (queryClient.isMutating({ mutationKey }) === 1) void queryClient.invalidateQueries({ queryKey: key });
     },
+  });
+}
+
+/** The ids of the tokens whose revoke is still in flight. The list hides them until each revoke settles. */
+export function usePendingRevokeIds(orgId: string): string[] {
+  return useMutationState({
+    filters: { mutationKey: qk.orgs.tokenRevokes(orgId), status: "pending" },
+    select: (mutation) => (mutation.state.variables as Token).id,
   });
 }

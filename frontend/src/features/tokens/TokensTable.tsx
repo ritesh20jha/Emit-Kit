@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/utils/cn";
 import { formatDate } from "@/lib/utils/dates";
 import { Badge, Button, type ResponsiveColumn, ResponsiveTable } from "@/ui";
-import type { Token } from "./api";
+import { type Token, tokenPrefixLabel } from "./api";
 import { scopeLabel } from "./scopes";
 
 export interface TokensTableProps {
@@ -15,12 +15,17 @@ export interface TokensTableProps {
 export function TokensTable({ tokens, onRevoke }: TokensTableProps) {
   // The label starts with the visible word and names the token, so each button says which token it revokes.
   const revoke = (token: Token) => (
-    <Button variant="ghost" size="sm" aria-label={`Revoke ${token.name}`} onClick={(event) => onRevoke(token, event.currentTarget)}>
+    <Button
+      variant="ghost"
+      size="sm"
+      aria-label={`Revoke ${token.name}`}
+      onClick={(event) => onRevoke(token, event.currentTarget)}
+    >
       Revoke
     </Button>
   );
   const columns: ResponsiveColumn<Token>[] = [
-    { key: "name", header: "Name", cell: (token) => <span className="font-medium">{token.name}</span> },
+    { key: "name", header: "Name", cell: (token) => <span className="font-medium break-words">{token.name}</span> },
     { key: "prefix", header: "Prefix", cell: (token) => <PrefixLabel prefix={token.prefix} /> },
     { key: "scopes", header: "Scopes", cell: (token) => <ScopeBadges scopes={token.scopes} /> },
     { key: "lastUsed", header: "Last used", cell: (token) => <DateOrEmpty iso={token.lastUsedAt} empty="Never" /> },
@@ -36,7 +41,7 @@ export function TokensTable({ tokens, onRevoke }: TokensTableProps) {
       rowKey={(token) => token.id}
       renderCard={(token) => (
         <div className="flex flex-col gap-2">
-          <span className="font-medium text-fg">{token.name}</span>
+          <span className="min-w-0 font-medium break-words text-fg">{token.name}</span>
           <CardLine label="Prefix">
             <PrefixLabel prefix={token.prefix} />
           </CardLine>
@@ -67,7 +72,7 @@ function CardLine({ label, children }: { label: string; children: ReactNode }) {
 
 /** The prefix is the only part of a token the list API returns. The secret part is never in the list. */
 function PrefixLabel({ prefix }: { prefix: string }) {
-  return <code className="font-mono text-xs text-fg-muted">{`ek_${prefix}_…`}</code>;
+  return <code className="font-mono text-xs text-fg-muted">{tokenPrefixLabel(prefix)}</code>;
 }
 
 function ScopeBadges({ scopes, className }: { scopes: string[]; className?: string }) {

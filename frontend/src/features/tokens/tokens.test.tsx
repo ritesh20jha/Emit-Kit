@@ -1,3 +1,4 @@
+import { onlineManager } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -127,6 +128,7 @@ afterEach(() => {
   server.events.removeAllListeners();
   // Toasts live in a module-level store, so one test's toast would show in the next test without this.
   toast.dismiss();
+  onlineManager.setOnline(true);
 });
 
 describe("API tokens page", () => {
@@ -707,6 +709,31 @@ describe("create token dialog", () => {
     await waitFor(() => expect(opener).toHaveFocus());
   });
 
+  it("a create made while offline still sends the request, and the dialog shows the failure and can be cancelled", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    let posts = 0;
+    server.use(
+      http.post(TOKENS_PATH, () => {
+        posts += 1;
+        return HttpResponse.error();
+      }),
+    );
+    renderRoute(ROUTE);
+    const dialog = await openCreateDialog(user);
+    await fillName(user, dialog, "Deploy");
+    await pickScope(user, dialog, "Trigger runs");
+    onlineManager.setOnline(false);
+
+    await submitCreate(user, dialog);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Something went wrong. Try again.");
+    expect(posts).toBe(1);
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    expect(cancel).toBeEnabled();
+    await user.click(cancel);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Create API token" })).not.toBeInTheDocument());
+  });
+
   it("submitting twice quickly sends one request", async () => {
     const user = userEvent.setup();
     signedIn();
@@ -806,18 +833,8 @@ describe("create token dialog", () => {
     await user.click(within(copy).getByRole("button", { name: "I've copied it" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Token created" })).not.toBeInTheDocument());
 
-    // Leave the page through the router, then come back: the list is read again, and it still has no token.
-    await act(() => router.navigate({ to: "/orgs/$orgId/members", params: { orgId: "org1" } }));
-    expect(await screen.findByRole("heading", { name: "Members", level: 1 })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "API tokens", level: 2 })).not.toBeInTheDocument();
-    await act(() => router.navigate({ to: "/orgs/$orgId/settings/tokens", params: { orgId: "org1" } }));
-
-    // The list reads the new row back, without the token.
-    const table = await screen.findByRole("table", { name: "API tokens" });
-    expect(within(table).getByText("Deploy")).toBeInTheDocument();
-    expect(within(table).getByText("ek_Qq11Ww22_…")).toBeInTheDocument();
-
-    // The plaintext lives in no DOM, storage or cache once the copy dialog has closed (R4).
+    // Still on the page, before any navigation. The plaintext lives in no DOM, storage or cache once the copy dialog
+    // has closed (R4). The mutation cache is empty only because the dialog reset the create mutation.
     await waitFor(() => expect(client.getMutationCache().getAll()).toHaveLength(0));
     const stored = [...Object.values(localStorage), ...Object.values(sessionStorage)].join("\n");
     const cached = JSON.stringify([
@@ -827,6 +844,21 @@ describe("create token dialog", () => {
     expect(document.body.innerHTML).not.toContain(NEW_TOKEN);
     expect(stored).not.toContain(NEW_TOKEN);
     expect(cached).not.toContain(NEW_TOKEN);
+
+    // The list shows the new row at once, without leaving the page: the create request refreshed it.
+    const listed = await screen.findByRole("table", { name: "API tokens" });
+    expect(within(listed).getByText("Deploy")).toBeInTheDocument();
+    expect(within(listed).getByText("ek_Qq11Ww22_…")).toBeInTheDocument();
+
+    // Leave the page through the router, then come back: the list is read again, and it still has no token.
+    await act(() => router.navigate({ to: "/orgs/$orgId/members", params: { orgId: "org1" } }));
+    expect(await screen.findByRole("heading", { name: "Members", level: 1 })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "API tokens", level: 2 })).not.toBeInTheDocument();
+    await act(() => router.navigate({ to: "/orgs/$orgId/settings/tokens", params: { orgId: "org1" } }));
+
+    const table = await screen.findByRole("table", { name: "API tokens" });
+    expect(within(table).getByText("Deploy")).toBeInTheDocument();
+    expect(document.body.innerHTML).not.toContain(NEW_TOKEN);
   });
 });
 
@@ -837,13 +869,18 @@ type Answer = "ok" | "fail";
 
 /**
  * A stateful list for the revoke tests. The list reads back the rows the server still holds, and a DELETE removes its
- * row. `answer` decides each DELETE and may hold it open. `deletes` records every token id that was asked for.
+ * row. `answer` decides each DELETE and may hold it open. `deletes` records every token id that was asked for, and
+ * `listReads` counts the list requests.
  */
-function serveTokens(answer: (tid: string) => Promise<Answer> | Answer = () => "ok") {
-  let rows = [...tokens];
+function serveTokens(answer: (tid: string) => Promise<Answer> | Answer = () => "ok", initial: TokenResponse[] = tokens) {
+  let rows = [...initial];
   const deletes: string[] = [];
+  let reads = 0;
   server.use(
-    http.get(TOKENS_PATH, () => HttpResponse.json(rows)),
+    http.get(TOKENS_PATH, () => {
+      reads += 1;
+      return HttpResponse.json(rows);
+    }),
     http.delete(TOKEN_PATH, async ({ params }) => {
       const tid = String(params.tid);
       deletes.push(tid);
@@ -857,7 +894,7 @@ function serveTokens(answer: (tid: string) => Promise<Answer> | Answer = () => "
       return new HttpResponse(null, { status: 204 });
     }),
   );
-  return { deletes };
+  return { deletes, listReads: () => reads };
 }
 
 /** A DELETE answer the test releases by hand. */
@@ -1011,6 +1048,9 @@ describe("revoke API token", () => {
     expect(await screen.findByText(REVOKE_FAILED)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText("Docs bot")).toBeInTheDocument());
     expect(screen.queryByText("CI deploy")).not.toBeInTheDocument();
+    // The first revoke has settled, but the second is still in flight, so the list is not read again.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    const readsAfterFirst = store.listReads();
 
     // The second revoke succeeds. The list is read again and shows the server's state: Docs bot is still there.
     ci.release("ok");
@@ -1018,5 +1058,122 @@ describe("revoke API token", () => {
     await waitFor(() => expect(store.deletes).toEqual(["t2", "t1"]));
     await waitFor(() => expect(screen.queryByText("CI deploy")).not.toBeInTheDocument());
     expect(screen.getByText("Docs bot")).toBeInTheDocument();
+    await waitFor(() => expect(store.listReads()).toBe(readsAfterFirst + 1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(store.listReads()).toBe(readsAfterFirst + 1);
+  });
+
+  it("a row whose revoke is still pending does not come back when the page is left and reopened, or when another revoke settles", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const first = holdAnswer();
+    const store = serveTokens((tid) => (tid === "t1" ? first.answer : "ok"));
+    const router = renderRoute(ROUTE);
+    const table = await screen.findByRole("table", { name: "API tokens" });
+
+    // CI deploy's DELETE is held open. Then leave the page and come back: the list is read again, and the server
+    // still lists CI deploy, but its revoke is pending, so it stays hidden.
+    await revokeFrom(user, table, "CI deploy");
+    await act(() => router.navigate({ to: "/orgs/$orgId/members", params: { orgId: "org1" } }));
+    await screen.findByRole("heading", { name: "Members", level: 1 });
+    await act(() => router.navigate({ to: "/orgs/$orgId/settings/tokens", params: { orgId: "org1" } }));
+    const back = await screen.findByRole("table", { name: "API tokens" });
+    await waitFor(() => expect(store.listReads()).toBeGreaterThanOrEqual(2));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(within(back).queryByText("CI deploy")).not.toBeInTheDocument();
+    expect(within(back).getByText("Docs bot")).toBeInTheDocument();
+
+    // Docs bot is revoked and settles while CI deploy is still pending: the list is not read again, and CI deploy
+    // does not reappear.
+    const readsBeforeSecond = store.listReads();
+    await revokeFrom(user, back, "Docs bot");
+    expect(await screen.findByText("Token revoked")).toBeInTheDocument();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(store.listReads()).toBe(readsBeforeSecond);
+    expect(screen.queryByText("CI deploy")).not.toBeInTheDocument();
+    expect(screen.queryByText("Docs bot")).not.toBeInTheDocument();
+
+    // CI deploy's revoke succeeds: the list is read once, and shows the server's state.
+    first.release("ok");
+    await waitFor(() => expect(screen.getAllByText("Token revoked")).toHaveLength(2));
+    await waitFor(() => expect(store.listReads()).toBe(readsBeforeSecond + 1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(store.listReads()).toBe(readsBeforeSecond + 1);
+    expect(await screen.findByRole("heading", { name: "No API tokens yet" })).toBeInTheDocument();
+  });
+
+  it("a revoke that succeeds while another is still pending does not bring its row back from the cache", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const first = holdAnswer();
+    const second = holdAnswer();
+    const store = serveTokens((tid) => (tid === "t1" ? first.answer : second.answer));
+    const router = renderRoute(ROUTE);
+    const table = await screen.findByRole("table", { name: "API tokens" });
+
+    // CI deploy is revoked and held. Leaving and coming back reads the list, so the cache holds CI deploy again.
+    await revokeFrom(user, table, "CI deploy");
+    await act(() => router.navigate({ to: "/orgs/$orgId/members", params: { orgId: "org1" } }));
+    await screen.findByRole("heading", { name: "Members", level: 1 });
+    await act(() => router.navigate({ to: "/orgs/$orgId/settings/tokens", params: { orgId: "org1" } }));
+    await screen.findByRole("table", { name: "API tokens" });
+    await waitFor(() => expect(store.listReads()).toBeGreaterThanOrEqual(2));
+
+    // Docs bot is revoked and held too. CI deploy succeeds first, while Docs bot is still in flight.
+    await revokeFrom(user, await screen.findByRole("table", { name: "API tokens" }), "Docs bot");
+    first.release("ok");
+    expect(await screen.findByText("Token revoked")).toBeInTheDocument();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(screen.queryByText("CI deploy")).not.toBeInTheDocument();
+    expect(screen.queryByText("Docs bot")).not.toBeInTheDocument();
+
+    second.release("ok");
+    await waitFor(() => expect(screen.getAllByText("Token revoked")).toHaveLength(2));
+    expect(await screen.findByRole("heading", { name: "No API tokens yet" })).toBeInTheDocument();
+  });
+
+  it("the revoke dialog names the token by its prefix too, so two tokens with the same name are told apart", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const twin = { name: "CI deploy", scopes: ["runs:trigger"], createdBy: "octocat", createdAt: "2026-11-01T10:00:00Z", lastUsedAt: null, expiresAt: null };
+    const twins: TokenResponse[] = [
+      { ...twin, id: "t1", prefix: "Ab12Cd34" },
+      { ...twin, id: "t4", prefix: "Mn45Op67" },
+    ];
+    const store = serveTokens(() => "ok", twins);
+    renderRoute(ROUTE);
+    const table = await screen.findByRole("table", { name: "API tokens" });
+
+    await user.click(within(rowWith(table, "ek_Mn45Op67_…")).getByRole("button", { name: "Revoke CI deploy" }));
+    const dialog = await screen.findByRole("dialog", { name: "Revoke CI deploy?" });
+    expect(within(dialog).getByText("ek_Mn45Op67_…")).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent("ek_Ab12Cd34_…");
+
+    await user.click(within(dialog).getByRole("button", { name: "Revoke token" }));
+    await waitFor(() => expect(store.deletes).toEqual(["t4"]));
+    expect(await screen.findByText("Token revoked")).toBeInTheDocument();
+    await waitFor(() => expect(within(table).queryByText("ek_Mn45Op67_…")).not.toBeInTheDocument());
+    expect(within(table).getByText("ek_Ab12Cd34_…")).toBeInTheDocument();
+  });
+
+  it("a revoke made while offline still sends the DELETE, and a failure puts the row back", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const store = serveTokens();
+    // The network is down: the request fails. The DELETE must still be sent, so the failure is real.
+    server.use(
+      http.delete(TOKEN_PATH, ({ params }) => {
+        store.deletes.push(String(params.tid));
+        return HttpResponse.error();
+      }),
+    );
+    renderRoute(ROUTE);
+    const table = await screen.findByRole("table", { name: "API tokens" });
+    onlineManager.setOnline(false);
+
+    await revokeFrom(user, table, "CI deploy");
+    expect(await screen.findByText("Something went wrong. Try again.")).toBeInTheDocument();
+    expect(store.deletes).toEqual(["t1"]);
+    await waitFor(() => expect(within(table).getByText("CI deploy")).toBeInTheDocument());
   });
 });
