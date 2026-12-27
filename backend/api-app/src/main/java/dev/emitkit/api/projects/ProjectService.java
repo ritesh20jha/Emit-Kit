@@ -14,6 +14,7 @@ import dev.emitkit.common.secret.SecretContext;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunRepository;
 import dev.emitkit.domain.OutputMode;
+import dev.emitkit.domain.PrPreviews;
 import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfigRepository;
 import dev.emitkit.domain.ProjectRepository;
@@ -324,6 +325,23 @@ public class ProjectService {
       throw e;
     }
     return new WebhookStatus(true, hook.id());
+  }
+
+  /**
+   * Sets a project's PR preview setting. The project is loaded again inside the transaction, so the
+   * caller's copy is not written back. Callers check the permission.
+   *
+   * @throws AppException NOT_FOUND "project not found" when the project is gone
+   */
+  public Project setPrPreviews(String projectId, PrPreviews prPreviews) {
+    return transactions.execute(status -> {
+      Project project =
+          projects
+              .findById(projectId)
+              .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "project not found"));
+      project.setPrPreviews(prPreviews);
+      return project;
+    });
   }
 
   /**

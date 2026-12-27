@@ -79,7 +79,8 @@ public class ProjectController {
     return projects.reRegisterWebhook(projectAccess.require(id, Permission.CONFIG_EDIT));
   }
 
-  private static ProjectDetail toDetail(Project project) {
+  /** The API view of a project. Package-private so the settings endpoint answers with it too. */
+  static ProjectDetail toDetail(Project project) {
     Long webhookId = project.getWebhookId();
     return new ProjectDetail(
         project.getId(),
@@ -90,6 +91,7 @@ public class ProjectController {
         project.getOutputMode(),
         project.getOutputRepoFullName(),
         new WebhookStatus(webhookId != null, webhookId),
+        project.getPrPreviews(),
         project.getCreatedAt());
   }
 }
