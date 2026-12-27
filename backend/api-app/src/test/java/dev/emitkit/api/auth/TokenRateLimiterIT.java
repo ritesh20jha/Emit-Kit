@@ -4,11 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import com.github.dockerjava.api.DockerClient;
+import io.lettuce.core.RedisClient;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.testcontainers.DockerClientFactory;
@@ -19,7 +21,7 @@ import org.testcontainers.utility.DockerImageName;
 
 /**
  * The token limiter against a real Redis. Each test takes its own token, so the buckets do not
- * share state.
+ * share state. The wait after a failed connect is driven by a fake clock, so no test sleeps for it.
  */
 @Testcontainers
 class TokenRateLimiterIT {
@@ -32,20 +34,17 @@ class TokenRateLimiterIT {
       new GenericContainer<>(REDIS_IMAGE).withExposedPorts(REDIS_PORT);
 
   /**
-   * A drained bucket answers with a wait. The sixty drains are direct calls to the limiter, so no
-   * HTTP request is involved, and the 61st check follows within milliseconds. A refill needs a
-   * whole second, so the 61st check sees an empty bucket.
+   * A drained bucket answers with a wait. The sixty drains and the refused take go straight to the
+   * limiter, so the next take follows within milliseconds, while a refill needs a whole second.
    */
   @Test
   void aDrainedBucket_rejectsTheNextCheckWithAWaitOfAtMostOneSecond() {
     try (AnnotationConfigApplicationContext context =
-        LimiterTestContext.at(REDIS.getHost(), REDIS.getMappedPort(REDIS_PORT))) {
+        LimiterTestSupport.at(REDIS.getHost(), REDIS.getMappedPort(REDIS_PORT))) {
       TokenRateLimiter limiter = context.getBean(TokenRateLimiter.class);
       String token = "01TOKENIT000DRAINEDBUCKET";
 
-      for (long i = 0; i < TokenRateLimiter.CAPACITY; i++) {
-        assertThat(limiter.tryConsume(token)).isEmpty();
-      }
+      LimiterTestSupport.drainBucket(limiter, token);
       Optional<Duration> wait = limiter.tryConsume(token);
 
       assertThat(wait).isPresent();
@@ -60,11 +59,11 @@ class TokenRateLimiterIT {
   @Test
   void redisStopsAnswering_checkFailsOpenWithinThreeSeconds() throws Exception {
     try (AnnotationConfigApplicationContext context =
-        LimiterTestContext.at(REDIS.getHost(), REDIS.getMappedPort(REDIS_PORT))) {
+        LimiterTestSupport.at(REDIS.getHost(), REDIS.getMappedPort(REDIS_PORT))) {
       TokenRateLimiter limiter = context.getBean(TokenRateLimiter.class);
       String token = "01TOKENIT000PAUSEDREDIS00";
       List<ILoggingEvent> answered =
-          LimiterTestContext.capture(() -> assertThat(limiter.tryConsume(token)).isEmpty());
+          LimiterTestSupport.capture(() -> assertThat(limiter.tryConsume(token)).isEmpty());
       assertThat(answered).isEmpty();
 
       DockerClient docker = DockerClientFactory.instance().client();
@@ -72,7 +71,7 @@ class TokenRateLimiterIT {
       try {
         long started = System.nanoTime();
         List<ILoggingEvent> paused =
-            LimiterTestContext.capture(() -> assertThat(limiter.tryConsume(token)).isEmpty());
+            LimiterTestSupport.capture(() -> assertThat(limiter.tryConsume(token)).isEmpty());
 
         assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(3));
         assertThat(paused).hasSize(1);
@@ -83,30 +82,34 @@ class TokenRateLimiterIT {
   }
 
   /**
-   * The first connection fails because nothing listens on the port. The client is not left broken:
-   * once a Redis is listening there, the next checks connect, and the limit applies.
+   * The first connection fails because nothing listens on the port. Once the five-second wait is
+   * over and a Redis listens there, the next check connects, and the limit applies.
    */
   @Test
-  void aFailedFirstConnection_isRetried_andTheLimitAppliesOnceRedisIsUp() throws Exception {
+  void aFailedFirstConnection_isRetriedAfterTheWait_andTheLimitAppliesOnceRedisIsUp()
+      throws Exception {
     int port = freePort();
+    AtomicLong clock = new AtomicLong();
     String token = "01TOKENIT000RETRYAFTERFAIL0";
-    try (AnnotationConfigApplicationContext context = LimiterTestContext.at("127.0.0.1", port)) {
-      TokenRateLimiter limiter = context.getBean(TokenRateLimiter.class);
+    RedisClient client = Bucket4jConfig.redisClient(LimiterTestSupport.details("127.0.0.1", port));
+    try {
+      TokenRateLimiter limiter =
+          new TokenRateLimiter(() -> Bucket4jConfig.proxyManager(client), clock::get);
       List<ILoggingEvent> failed =
-          LimiterTestContext.capture(() -> assertThat(limiter.tryConsume(token)).isEmpty());
+          LimiterTestSupport.capture(() -> assertThat(limiter.tryConsume(token)).isEmpty());
       assertThat(failed).hasSize(1);
 
       GenericContainer<?> redis = new GenericContainer<>(REDIS_IMAGE).withExposedPorts(REDIS_PORT);
       redis.setPortBindings(List.of(port + ":" + REDIS_PORT));
       redis.start();
       try {
-        for (long i = 0; i < TokenRateLimiter.CAPACITY; i++) {
-          assertThat(limiter.tryConsume(token)).isEmpty();
-        }
-        assertThat(limiter.tryConsume(token)).isPresent();
+        clock.set(Duration.ofSeconds(5).toNanos());
+        LimiterTestSupport.drainBucket(limiter, token);
       } finally {
         redis.stop();
       }
+    } finally {
+      client.shutdown();
     }
   }
 

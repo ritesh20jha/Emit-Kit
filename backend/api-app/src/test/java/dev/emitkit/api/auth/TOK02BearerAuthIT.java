@@ -64,6 +64,7 @@ import dev.emitkit.domain.VersionStrategy;
 import jakarta.servlet.FilterChain;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -558,6 +559,12 @@ class TOK02BearerAuthIT {
     setLastUsed(token.id(), Instant.now().minusSeconds(61));
     runsRequest(projectId, token).andExpect(status().isOk());
     assertThat(lastUsed(token.id())).isAfter(Instant.now().minusSeconds(30));
+
+    // A value 30 s old is inside the window, so the next request leaves it unchanged.
+    Instant thirtySecondsAgo = Instant.now().minusSeconds(30).truncatedTo(ChronoUnit.MILLIS);
+    setLastUsed(token.id(), thirtySecondsAgo);
+    runsRequest(projectId, token).andExpect(status().isOk());
+    assertThat(lastUsed(token.id())).isEqualTo(thirtySecondsAgo);
   }
 
   @Test
@@ -808,11 +815,9 @@ class TOK02BearerAuthIT {
     return mvc.perform(get(PROJECT_RUNS, projectId).header(AUTHORIZATION, token.header()));
   }
 
-  /** Takes the bucket's whole capacity directly through the limiter. Every take must be allowed. */
+  /** Takes the bucket's sixty tokens directly through the limiter; see the shared helper. */
   private void drain(String tokenId) {
-    for (long i = 0; i < TokenRateLimiter.CAPACITY; i++) {
-      assertThat(rateLimiter.tryConsume(tokenId)).isEmpty();
-    }
+    LimiterTestSupport.drainBucket(rateLimiter, tokenId);
   }
 
   private Instant lastUsed(String tokenId) {

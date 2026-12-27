@@ -1,20 +1,25 @@
 package dev.emitkit.api.auth;
 
 import io.github.bucket4j.distributed.ExpirationAfterWriteStrategy;
+import io.github.bucket4j.distributed.proxy.ProxyManager;
 import io.github.bucket4j.redis.lettuce.Bucket4jLettuce;
-import io.github.bucket4j.redis.lettuce.cas.LettuceBasedProxyManager;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.RedisURI;
 import java.time.Duration;
 import org.springframework.boot.data.redis.autoconfigure.DataRedisConnectionDetails;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Lazy;
 
 /**
- * The Redis client behind the token rate limit. Both beans are lazy: nothing connects while the
- * context starts, so the app boots when Redis is down. The first rate-limit check connects, and a
- * failed connection is retried on the next check (see {@link TokenRateLimiter}).
+ * The Redis client behind the token rate limit. The limiter supports a single standalone Redis,
+ * which is what every EmitKit deployment uses. Sentinel, cluster and master/replica are not
+ * supported: such a configuration makes {@link #redisClient} throw, and the limiter fails open.
+ *
+ * <p>When Boot has a TLS bundle for Redis, the client connects with TLS on, but the bundle's trust
+ * material is not applied, so only a Redis whose certificate the JVM already trusts works.
+ *
+ * <p>Creating the client opens no connection, so the app starts with Redis down. The first check
+ * connects (see {@link TokenRateLimiter}).
  */
 @Configuration(proxyBeanMethods = false)
 public class Bucket4jConfig {
@@ -29,8 +34,16 @@ public class Bucket4jConfig {
   private static final Duration BUCKET_EXPIRY = Duration.ofMinutes(2);
 
   @Bean(destroyMethod = "shutdown")
-  @Lazy
   RedisClient tokenRedisClient(DataRedisConnectionDetails details) {
+    return redisClient(details);
+  }
+
+  /**
+   * Builds the client from Boot's connection details. Creating it does not connect.
+   *
+   * @throws NullPointerException when the details have no standalone Redis
+   */
+  static RedisClient redisClient(DataRedisConnectionDetails details) {
     DataRedisConnectionDetails.Standalone standalone = details.getStandalone();
     RedisURI.Builder uri =
         RedisURI.builder()
@@ -51,10 +64,9 @@ public class Bucket4jConfig {
     return RedisClient.create(uri.build());
   }
 
-  @Bean
-  @Lazy
-  LettuceBasedProxyManager<byte[]> tokenProxyManager(RedisClient tokenRedisClient) {
-    return Bucket4jLettuce.casBasedBuilder(tokenRedisClient)
+  /** Connects and builds the proxy manager. Throws when Redis cannot be reached in time. */
+  static ProxyManager<byte[]> proxyManager(RedisClient client) {
+    return Bucket4jLettuce.casBasedBuilder(client)
         .expirationAfterWrite(
             ExpirationAfterWriteStrategy.basedOnTimeForRefillingBucketUpToMax(BUCKET_EXPIRY))
         .requestTimeout(REDIS_TIMEOUT)
