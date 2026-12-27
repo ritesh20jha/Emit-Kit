@@ -28,6 +28,8 @@ awaitility = "4.3.0"
 # scan fails (checked 2026-11-22). Move to 13.x only after a keyless run is verified on it.
 owasp-dependency-check = "12.2.2"
 commonmark = "0.24.0"
+# Token rate limit (TOK-02). Both modules share one release; 8.23.0 is from 2026-11-22.
+bucket4j = "8.23.0"
 
 [libraries]
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
@@ -66,6 +68,8 @@ spring-boot-starter-oauth2-client = { module = "org.springframework.boot:spring-
 spring-data-redis = { module = "org.springframework.data:spring-data-redis" }
 spring-boot-starter-data-redis = { module = "org.springframework.boot:spring-boot-starter-data-redis" }
 lettuce-core = { module = "io.lettuce:lettuce-core" }
+bucket4j-core = { module = "com.bucket4j:bucket4j_jdk17-core", version.ref = "bucket4j" }
+bucket4j-lettuce = { module = "com.bucket4j:bucket4j_jdk17-lettuce", version.ref = "bucket4j" }
 # Boot's Redis auto-configuration (StringRedisTemplate, spring.data.redis.*); not pulled in by spring-data-redis alone.
 spring-boot-data-redis = { module = "org.springframework.boot:spring-boot-data-redis" }
 awaitility = { module = "org.awaitility:awaitility", version.ref = "awaitility" }

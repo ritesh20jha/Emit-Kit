@@ -1,7 +1,6 @@
 package dev.emitkit.api.projects;
 
-import dev.emitkit.api.auth.CurrentUser;
-import dev.emitkit.api.auth.EmitKitUser;
+import dev.emitkit.api.access.OrgAccessService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -59,9 +58,9 @@ public class ProjectSpecController {
       @Valid @RequestBody SaveSpecRequest request,
       @Parameter(description = "Save the spec of this spec source; the default source when absent")
           @RequestParam(name = "specSource", required = false)
-          @Nullable String specSource,
-      @CurrentUser EmitKitUser user) {
-    SaveSpecResponse saved = specs.save(id, request, user.userId(), specSource);
+          @Nullable String specSource) {
+    SaveSpecResponse saved =
+        specs.save(id, request, OrgAccessService.currentUserIdOrNull(), specSource);
     HttpStatus status = saved.runError() == null ? HttpStatus.OK : HttpStatus.ACCEPTED;
     return ResponseEntity.status(status).body(saved);
   }
