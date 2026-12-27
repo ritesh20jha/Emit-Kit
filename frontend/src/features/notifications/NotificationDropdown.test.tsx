@@ -571,6 +571,41 @@ describe("NotificationDropdown", () => {
     expect(screen.getByRole("menu")).toBeInTheDocument();
   });
 
+  test("keyboard_markAllReadIsDisabledWhileTheFirstPageLoads", async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let posts = 0;
+    server.use(
+      http.get(FEED_PATH, async () => {
+        await gate;
+        return HttpResponse.json(page);
+      }),
+      http.post(READ_PATH, () => {
+        posts += 1;
+        return HttpResponse.json({ unreadCount: 0 });
+      }),
+    );
+    // The stream already says 3 unread while the first page is still on its way.
+    renderMenu(3);
+    (await screen.findByRole("button", OPENER)).focus();
+    await user.keyboard("{Enter}");
+
+    await screen.findByRole("status");
+    expect(screen.getByRole("menuitem", { name: "Mark all read" })).toHaveAttribute("aria-disabled", "true");
+    // Enter here must not reach "Mark all read", which would mark every row read.
+    await user.keyboard("{Enter}");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(posts).toBe(0);
+
+    release();
+    const row = await screen.findByRole("menuitem", { name: /Run failed/ });
+    await user.keyboard("{ArrowDown}");
+    await waitFor(() => expect(row).toHaveFocus());
+  });
+
   test("keyboard_openInErrorStateFocusesRetry", async () => {
     const user = userEvent.setup();
     server.use(http.get(FEED_PATH, () => problem(500, "INTERNAL", "Notifications are unavailable")));

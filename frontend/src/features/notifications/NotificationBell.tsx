@@ -39,7 +39,7 @@ export function NotificationBell() {
               <Badge
                 aria-hidden="true"
                 variant="accent"
-                className="pointer-events-none absolute -top-1 -right-1 h-4 min-w-4 justify-center bg-surface px-1 ring-2 ring-bg"
+                className="pointer-events-none absolute left-3 -top-3 h-4 min-w-4 justify-center bg-surface px-0.5 ring-2 ring-bg"
               >
                 {unread > 99 ? "99+" : unread}
               </Badge>

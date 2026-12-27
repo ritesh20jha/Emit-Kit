@@ -144,6 +144,28 @@ describe("NotificationBell", () => {
     expect(within(bell).getByText("3")).toBeInTheDocument();
   });
 
+  test("bell_badgeAnchoredByItsLeftEdge", async () => {
+    renderBell();
+    await deliver(frame(1, 120));
+
+    const bell = await screen.findByRole("button", { name: "Notifications, 120 unread" });
+    // Anchored by the left edge, so "99+" grows to the right of the glyph instead of covering it.
+    const badge = within(bell).getByText("99+");
+    expect(badge).toHaveClass("left-3");
+    expect(badge).toHaveClass("-top-3");
+    expect(badge).not.toHaveClass("-right-1");
+  });
+
+  test("unmount_closesTheEventSource", async () => {
+    const { unmount } = renderBell();
+    await deliver(frame(1, 3));
+    const source = latestSource();
+
+    unmount();
+
+    expect(source.closed).toBe(true);
+  });
+
   test("bell_badgeHasOpaqueBackground", async () => {
     renderBell();
     await deliver(frame(1, 3));

@@ -40,8 +40,9 @@ export function NotificationDropdown({ unreadCount }: NotificationDropdownProps)
   const items = feed.data?.items ?? [];
 
   // Retry is mounted from the first failure until the rows arrive, through the pending retry too. Radix moves focus
-  // to the item it removes, so an unmounted Retry would hand the focus to "Mark all read" and a second Enter would
-  // mark every row read. errorUpdateCount survives the reset to pending, which the status alone does not.
+  // to the item it removes, so an unmounted Retry would hand the focus to "Mark all read". That item is disabled
+  // while there is no data, so an Enter there cannot mark rows read. errorUpdateCount survives the reset to pending,
+  // which the status alone does not.
   const retryable = feed.data === undefined && feed.errorUpdateCount > 0;
 
   // Once the rows arrive after a retry, the Retry item is gone: move focus to the first row.
@@ -110,7 +111,7 @@ export function NotificationDropdown({ unreadCount }: NotificationDropdownProps)
       </div>
       <DropdownMenuSeparator />
       <DropdownMenuItem
-        disabled={unreadCount === 0}
+        disabled={unreadCount === 0 || feed.data === undefined}
         onSelect={(event) => {
           event.preventDefault();
           markRead.mutate({ all: true });
