@@ -112,6 +112,41 @@ public class RunService {
   }
 
   /**
+   * Queues a dry-run preview of a spec source at a pull request's head commit. The preview runs of
+   * the same pull request and source that have not finished are cancelled first, in the same
+   * transaction. The advisory lock on the pull request and source makes two deliveries for it wait
+   * for each other, so only the later one's run is left queued.
+   */
+  @Transactional
+  @Audited(
+      action = "run.trigger",
+      targetType = "run",
+      target = "#result.id",
+      org = "@auditScopes.orgOfProject(#source.projectId)",
+      metadata = "{'trigger': 'PR_PREVIEW', 'dryRun': true}")
+  public GenerationRun createPreview(SpecSource source, String headSha, int prNumber) {
+    String projectId = source.getProjectId();
+    runs.lockKey(projectId + "#" + prNumber + "#" + source.getId());
+    for (GenerationRun superseded : runs.findSupersedable(projectId, prNumber, source.getId())) {
+      try {
+        cancel(superseded.getId());
+      } catch (AppException e) {
+        // The run finished after it was loaded. Its own outcome stands.
+        if (e.code() != ErrorCode.CONFLICT) {
+          throw e;
+        }
+        continue;
+      }
+      auditRecorder.record(
+          auditScopes.orgOfProject(projectId), "run.cancel", "run", superseded.getId(), Map.of());
+    }
+    GenerationRun run = create(source, RunTrigger.PR_PREVIEW, true, null, null);
+    run.setSourceRef(headSha);
+    run.setPreviewPrNumber(prNumber);
+    return run;
+  }
+
+  /**
    * One page of a project's runs of one spec source, newest first. A null status, trigger or limit
    * is no filter.
    */
