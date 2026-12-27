@@ -9,19 +9,23 @@ const ROLE_OPTIONS: SelectOption[] = (Object.keys(ROLE_LABELS) as Role[]).map((r
 }));
 
 export interface RoleSelectProps {
-  login: string;
-  role: Role;
-  onChange: (role: Role) => void;
+  /** The member's login. Given for a member row, which names the select after it. */
+  login?: string;
+  role?: Role;
+  onChange?: (role: Role) => void;
 }
 
-/** Inline role picker for one member. Named by the member's login, since the row is the context. */
+/**
+ * Role picker. A member row passes its login, role and onChange. Inside a FormField it takes none of them: the field
+ * supplies the value, and the form label names the select.
+ */
 export function RoleSelect({ login, role, onChange }: RoleSelectProps) {
   return (
     <Select
-      aria-label={`Role for ${login}`}
+      aria-label={login === undefined ? undefined : `Role for ${login}`}
       options={ROLE_OPTIONS}
       value={role}
-      onValueChange={(next) => onChange(next as Role)}
+      onValueChange={onChange && ((next) => onChange(next as Role))}
       className="w-28"
     />
   );

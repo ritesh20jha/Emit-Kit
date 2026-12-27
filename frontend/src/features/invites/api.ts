@@ -1,0 +1,61 @@
+import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
+import { toAppError } from "@/lib/api/appError";
+import { api } from "@/lib/api/client";
+import type { components } from "@/lib/api/generated/schema";
+import { qk } from "@/lib/api/queryKeys";
+
+export type Invite = components["schemas"]["InviteResponse"];
+export type CreateInviteRequest = components["schemas"]["CreateInviteRequest"];
+
+/** The pending invites of one org. The server lists only pending invites, with `expired` set by its own clock. */
+export function invitesQuery(orgId: string) {
+  return queryOptions({
+    queryKey: qk.orgs.invites(orgId),
+    queryFn: async (): Promise<Invite[]> => {
+      const { data, error, response } = await api.GET("/orgs/{orgId}/invites", { params: { path: { orgId } } });
+      if (!response.ok) throw toAppError(response, error);
+      return data as Invite[];
+    },
+  });
+}
+
+/** Invites someone by email. The list is read again on settle, so the new invite shows up (or a failure leaves it as it was). */
+export function useCreateInvite(orgId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: CreateInviteRequest): Promise<Invite> => {
+      const { data, error, response } = await api.POST("/orgs/{orgId}/invites", {
+        params: { path: { orgId } },
+        body,
+      });
+      if (!response.ok) throw toAppError(response, error);
+      return data as Invite;
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: qk.orgs.invites(orgId) }),
+  });
+}
+
+/** Sends a pending invite again, renewing it if it has expired. The variables are the invite id. */
+export function useResendInvite(orgId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (iid: string): Promise<Invite> => {
+      const { data, error, response } = await api.POST("/invites/{iid}/resend", { params: { path: { iid } } });
+      if (!response.ok) throw toAppError(response, error);
+      return data as Invite;
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: qk.orgs.invites(orgId) }),
+  });
+}
+
+/** Cancels a pending invite. The variables are the invite id. */
+export function useCancelInvite(orgId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (iid: string): Promise<void> => {
+      const { error, response } = await api.DELETE("/invites/{iid}", { params: { path: { iid } } });
+      if (!response.ok) throw toAppError(response, error);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: qk.orgs.invites(orgId) }),
+  });
+}

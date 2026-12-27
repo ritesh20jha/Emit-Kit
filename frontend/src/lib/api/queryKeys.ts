@@ -16,6 +16,8 @@ export const qk = {
     all: ["orgs"],
     one: (id: string) => ["orgs", id],
     members: (id: string) => ["orgs", id, "members"],
+    /** The pending invites of one org. */
+    invites: (id: string) => ["orgs", id, "invites"],
     /** Every loaded page of audit rows for these filters. The filters are the key, so each view caches on its own; the cursor is not. */
     audit: (orgId: string, filters: Record<string, unknown>) => ["orgs", orgId, "audit", filters],
   },
