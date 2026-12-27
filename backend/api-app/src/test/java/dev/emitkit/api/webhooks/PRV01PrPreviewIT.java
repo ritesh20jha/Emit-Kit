@@ -66,11 +66,13 @@ import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -451,6 +453,7 @@ class PRV01PrPreviewIT {
     vcs.setPullRequestFiles(repo, PR, List.of(new PullRequestFile(SPEC_PATH, "modified")));
     CountDownLatch locked = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
+    AtomicInteger finisherPid = new AtomicInteger();
     ExecutorService pool = Executors.newFixedThreadPool(2);
     try {
       // Another transaction locks the run's row, finishes the run, and holds the lock until
@@ -462,15 +465,18 @@ class PRV01PrPreviewIT {
                     runs.findByIdForUpdate(running.getId())
                         .orElseThrow()
                         .setStatus(RunStatus.SUCCESS);
+                    // Read on the transaction's own connection, so this is the session that
+                    // holds the row lock.
+                    finisherPid.set(backendPid());
                     locked.countDown();
                     awaitLatch(release);
                   }));
-      awaitLatch(locked);
+      awaitLocked(locked, finisher);
       Future<Response> delivery =
           pool.submit(
               (Callable<Response>)
                   () -> deliver("pull_request", pullRequest("synchronize", repo, PR, NEXT_SHA)));
-      awaitBlockedOnRowLock();
+      awaitBlockedBy(finisherPid.get());
       release.countDown();
       finisher.get(60, TimeUnit.SECONDS);
       assertThat(delivery.get(60, TimeUnit.SECONDS).status()).isEqualTo(200);
@@ -575,8 +581,9 @@ class PRV01PrPreviewIT {
     String repo = newRepo("quick");
     Project connected = connect(repo, null);
     vcs.setPullRequestFiles(repo, PR, List.of(new PullRequestFile(SPEC_PATH, "modified")));
-    // Both deliveries wait in the VCS lookup, the last step before createPreview, so they reach
-    // the advisory lock together.
+    // Both deliveries wait at the VCS provider lookup. That is not the last step before
+    // createPreview: the file list and the sources query still run after it. So the barrier only
+    // lines the two up roughly. The advisory lock in createPreview is what orders them.
     CyclicBarrier lined = new CyclicBarrier(2);
     when(vcsProvider.forProject(anyString()))
         .thenAnswer(invocation -> {
@@ -952,25 +959,54 @@ class PRV01PrPreviewIT {
   }
 
   /**
-   * Waits until a session is blocked on a row lock that another transaction holds, which is what a
-   * select for update on the run's row does while the other transaction has it. Polls the server's
-   * lock table, and fails after 30 seconds.
+   * Waits until some session is blocked by the session {@code pid}, which is what a select for
+   * update on a row does while the session {@code pid} holds that row's lock. Polls the server's
+   * activity view, and fails after 30 seconds.
    */
-  private void awaitBlockedOnRowLock() throws InterruptedException {
+  private void awaitBlockedBy(int pid) throws InterruptedException {
     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
-    while (blockedOnRowLocks() == 0) {
+    while (blockedBy(pid) == 0) {
       if (System.nanoTime() > deadline) {
-        throw new AssertionError("no session waited on a row lock");
+        throw new AssertionError("no session waited on backend " + pid);
       }
       Thread.sleep(20);
     }
   }
 
-  private long blockedOnRowLocks() {
-    return jdbc.sql(
-            "SELECT count(*) FROM pg_locks WHERE locktype = 'transactionid' AND NOT granted")
+  private long blockedBy(int pid) {
+    return jdbc.sql("SELECT count(*) FROM pg_stat_activity WHERE :pid = ANY(pg_blocking_pids(pid))")
+        .param("pid", pid)
         .query(Long.class)
         .single();
+  }
+
+  /** The process id of the server session this code runs on. */
+  private int backendPid() {
+    return jdbc.sql("SELECT pg_backend_pid()").query(Integer.class).single();
+  }
+
+  /**
+   * Waits until the finisher has locked the run and counted down {@code locked}. A finisher that
+   * fails first fails the test with its own exception, not with a timeout.
+   */
+  private static void awaitLocked(CountDownLatch locked, Future<?> finisher) {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+    try {
+      while (!locked.await(20, TimeUnit.MILLISECONDS)) {
+        if (finisher.isDone() && locked.getCount() > 0) {
+          finisher.get();
+          throw new AssertionError("finisher ended without locking the run");
+        }
+        if (System.nanoTime() > deadline) {
+          throw new AssertionError("run not locked in time");
+        }
+      }
+    } catch (ExecutionException e) {
+      throw new AssertionError("finisher failed before locking the run", e.getCause());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(e);
+    }
   }
 
   /** Waits for {@code latch} for up to a minute, failing the test if it is not counted down. */
