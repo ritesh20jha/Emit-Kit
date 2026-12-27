@@ -75,6 +75,7 @@ function seedProjectDetail(queryClient: QueryClient) {
     defaultBranch: "main",
     outputMode: "APPEND",
     outputRepoFullName: null,
+    prPreviews: "OFF",
     specPath: "openapi.yaml",
     webhook: { registered: true, webhookId: 1 },
   };
