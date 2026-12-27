@@ -75,6 +75,34 @@ public interface GenerationRunRepository extends JpaRepository<GenerationRun, St
   List<GenerationRun> findByProjectIdAndStatusInForUpdate(
       @Param("projectId") String projectId, @Param("statuses") Collection<RunStatus> statuses);
 
+  /**
+   * Takes a transaction-scoped advisory lock on {@code key}, waiting for another transaction that
+   * holds it. The lock ends with the transaction. Call only inside a transaction. The function
+   * returns void, so its result is cast to text for the mapping.
+   */
+  @Query(value = "SELECT CAST(pg_advisory_xact_lock(hashtext(:key)) AS text)", nativeQuery = true)
+  String lockKey(@Param("key") String key);
+
+  /**
+   * The preview runs of one pull request and spec source that have not finished, oldest id first,
+   * with their rows locked until the transaction ends. Call only inside a transaction, after {@link
+   * #lockKey} has taken the lock for that pull request and source. The rows are locked so a cancel
+   * reads their current status, not one loaded before the lock.
+   */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query(
+      "select r from GenerationRun r where r.projectId = :projectId"
+          + " and r.trigger = dev.emitkit.domain.RunTrigger.PR_PREVIEW"
+          + " and r.previewPrNumber = :prNumber and r.specSourceId = :specSourceId"
+          + " and r.status in (dev.emitkit.domain.RunStatus.QUEUED,"
+          + " dev.emitkit.domain.RunStatus.RUNNING,"
+          + " dev.emitkit.domain.RunStatus.AWAITING_APPROVAL)"
+          + " order by r.id")
+  List<GenerationRun> findSupersedable(
+      @Param("projectId") String projectId,
+      @Param("prNumber") int prNumber,
+      @Param("specSourceId") String specSourceId);
+
   Optional<GenerationRun> findFirstByProjectIdAndStatusAndDryRunFalseOrderByCreatedAtDescIdDesc(
       String projectId, RunStatus status);
 

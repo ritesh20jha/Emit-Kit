@@ -19,6 +19,7 @@ export const project: ProjectDetail = {
   specPath: "openapi/billing.yaml",
   outputMode: "APPEND",
   outputRepoFullName: null,
+  prPreviews: "OFF",
   webhook: { registered: true, webhookId: 42 },
   createdAt: "2026-11-01T10:00:00Z",
 };

@@ -39,6 +39,10 @@ public class Project extends BaseEntity {
   @Column(name = "output_repo_full_name", length = 255)
   private String outputRepoFullName;
 
+  @Enumerated(EnumType.STRING)
+  @Column(name = "pr_previews", nullable = false, length = 3)
+  private PrPreviews prPreviews = PrPreviews.OFF;
+
   @Column(name = "webhook_id")
   private Long webhookId;
 
@@ -110,6 +114,14 @@ public class Project extends BaseEntity {
 
   public void setOutputRepoFullName(String outputRepoFullName) {
     this.outputRepoFullName = outputRepoFullName;
+  }
+
+  public PrPreviews getPrPreviews() {
+    return prPreviews;
+  }
+
+  public void setPrPreviews(PrPreviews prPreviews) {
+    this.prPreviews = prPreviews;
   }
 
   public Long getWebhookId() {
