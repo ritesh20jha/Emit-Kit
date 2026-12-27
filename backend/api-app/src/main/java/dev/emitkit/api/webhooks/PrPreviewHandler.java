@@ -80,8 +80,9 @@ class PrPreviewHandler {
     if (matching.isEmpty()) {
       return WebhookOutcome.ignored("no-spec-changed");
     }
-    // Each source is its own transaction. If a later one fails and GitHub redelivers, the new run
-    // of an earlier source supersedes the one already queued, so no run is left behind twice.
+    // Each source is its own transaction. If a later one fails and GitHub redelivers, an earlier
+    // source gets a second run, which supersedes the first. So that source does not end up with
+    // two queued runs.
     List<String> runIds = new ArrayList<>();
     for (SpecSource source : matching) {
       GenerationRun run = runs.createPreview(source, headSha, prNumber);

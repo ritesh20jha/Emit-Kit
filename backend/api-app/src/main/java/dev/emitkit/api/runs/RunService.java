@@ -128,6 +128,10 @@ public class RunService {
     String projectId = source.getProjectId();
     runs.lockKey(projectId + "#" + prNumber + "#" + source.getId());
     for (GenerationRun superseded : runs.findSupersedable(projectId, prNumber, source.getId())) {
+      // A running run that an earlier delivery already asked to stop is cancelled and audited once.
+      if (superseded.getStatus() == RunStatus.RUNNING && superseded.isCancelRequested()) {
+        continue;
+      }
       try {
         cancel(superseded.getId());
       } catch (AppException e) {

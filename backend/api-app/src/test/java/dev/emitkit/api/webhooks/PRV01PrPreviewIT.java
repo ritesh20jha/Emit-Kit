@@ -2,7 +2,10 @@ package dev.emitkit.api.webhooks;
 
 import static dev.emitkit.common.flags.FeatureFlag.PR_PREVIEWS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -62,6 +65,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -90,6 +94,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -165,6 +171,7 @@ class PRV01PrPreviewIT {
   @Autowired private GenerationRunRepository runs;
   @Autowired private SpecSourceRepository sources;
   @Autowired private SecretCipher cipher;
+  @Autowired private PlatformTransactionManager transactions;
 
   @MockitoBean private VcsProvider vcsProvider;
 
@@ -386,6 +393,14 @@ class PRV01PrPreviewIT {
     assertThat(response.status()).isEqualTo(200);
     assertThat(statusOf(otherPr)).isEqualTo(RunStatus.QUEUED);
     assertThat(statusOf(otherSource)).isEqualTo(RunStatus.QUEUED);
+    List<GenerationRun> created =
+        previewRunsOf(connected).stream()
+            .filter(run -> NEXT_SHA.equals(run.getSourceRef()))
+            .toList();
+    assertThat(created).hasSize(1);
+    assertThat(created.get(0).getStatus()).isEqualTo(RunStatus.QUEUED);
+    assertThat(created.get(0).getSpecSourceId()).isEqualTo(defaultId);
+    assertThat(created.get(0).getPreviewPrNumber()).isEqualTo(PR);
   }
 
   @Test
@@ -404,6 +419,73 @@ class PRV01PrPreviewIT {
     assertThat(stored.getStatus()).isEqualTo(RunStatus.RUNNING);
     assertThat(stored.isCancelRequested()).isTrue();
     assertThat(runsWithStatus(connected, RunStatus.QUEUED)).hasSize(1);
+  }
+
+  @Test
+  void supersede_runningPreviewSupersededTwice_isCancelledAndAuditedOnce() throws Exception {
+    flags.set(PR_PREVIEWS, true);
+    String repo = newRepo("running-twice");
+    Project connected = connect(repo, null);
+    GenerationRun running =
+        previewRun(connected, defaultSourceId(connected), PR, HEAD_SHA, RunStatus.RUNNING);
+    vcs.setPullRequestFiles(repo, PR, List.of(new PullRequestFile(SPEC_PATH, "modified")));
+
+    assertThat(deliver("pull_request", pullRequest("synchronize", repo, PR, NEXT_SHA)).status())
+        .isEqualTo(200);
+    assertThat(deliver("pull_request", pullRequest("synchronize", repo, PR, NEXT_SHA)).status())
+        .isEqualTo(200);
+
+    GenerationRun stored = runs.findById(running.getId()).orElseThrow();
+    assertThat(stored.getStatus()).isEqualTo(RunStatus.RUNNING);
+    assertThat(stored.isCancelRequested()).isTrue();
+    assertThat(runAuditRows()).containsOnlyOnce("run.cancel run " + running.getId());
+  }
+
+  @Test
+  void supersede_waitsForRowLock_andLeavesCommittedRunAlone() throws Exception {
+    flags.set(PR_PREVIEWS, true);
+    String repo = newRepo("row-lock");
+    Project connected = connect(repo, null);
+    GenerationRun running =
+        previewRun(connected, defaultSourceId(connected), PR, HEAD_SHA, RunStatus.RUNNING);
+    vcs.setPullRequestFiles(repo, PR, List.of(new PullRequestFile(SPEC_PATH, "modified")));
+    CountDownLatch locked = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      // Another transaction locks the run's row, finishes the run, and holds the lock until
+      // released.
+      Future<?> finisher =
+          pool.submit(() ->
+              new TransactionTemplate(transactions)
+                  .executeWithoutResult(status -> {
+                    runs.findByIdForUpdate(running.getId())
+                        .orElseThrow()
+                        .setStatus(RunStatus.SUCCESS);
+                    locked.countDown();
+                    awaitLatch(release);
+                  }));
+      awaitLatch(locked);
+      Future<Response> delivery =
+          pool.submit(
+              (Callable<Response>)
+                  () -> deliver("pull_request", pullRequest("synchronize", repo, PR, NEXT_SHA)));
+      awaitBlockedOnRowLock();
+      release.countDown();
+      finisher.get(60, TimeUnit.SECONDS);
+      assertThat(delivery.get(60, TimeUnit.SECONDS).status()).isEqualTo(200);
+    } finally {
+      release.countDown();
+      pool.shutdownNow();
+    }
+
+    GenerationRun stored = runs.findById(running.getId()).orElseThrow();
+    assertThat(stored.getStatus()).isEqualTo(RunStatus.SUCCESS);
+    assertThat(stored.isCancelRequested()).isFalse();
+    assertThat(runAuditRows()).doesNotContain("run.cancel run " + running.getId());
+    List<GenerationRun> queued = runsWithStatus(connected, RunStatus.QUEUED);
+    assertThat(queued).hasSize(1);
+    assertThat(queued.get(0).getSourceRef()).isEqualTo(NEXT_SHA);
   }
 
   @Test
@@ -493,24 +575,24 @@ class PRV01PrPreviewIT {
     String repo = newRepo("quick");
     Project connected = connect(repo, null);
     vcs.setPullRequestFiles(repo, PR, List.of(new PullRequestFile(SPEC_PATH, "modified")));
-    CountDownLatch start = new CountDownLatch(1);
+    // Both deliveries wait in the VCS lookup, the last step before createPreview, so they reach
+    // the advisory lock together.
+    CyclicBarrier lined = new CyclicBarrier(2);
+    when(vcsProvider.forProject(anyString()))
+        .thenAnswer(invocation -> {
+          lined.await(30, TimeUnit.SECONDS);
+          return vcs;
+        });
     ExecutorService pool = Executors.newFixedThreadPool(2);
     try {
       Future<Response> first =
           pool.submit(
               (Callable<Response>)
-                  () -> {
-                    start.await();
-                    return deliver("pull_request", pullRequest("synchronize", repo, PR, HEAD_SHA));
-                  });
+                  () -> deliver("pull_request", pullRequest("synchronize", repo, PR, HEAD_SHA)));
       Future<Response> second =
           pool.submit(
               (Callable<Response>)
-                  () -> {
-                    start.await();
-                    return deliver("pull_request", pullRequest("synchronize", repo, PR, NEXT_SHA));
-                  });
-      start.countDown();
+                  () -> deliver("pull_request", pullRequest("synchronize", repo, PR, NEXT_SHA)));
       assertThat(first.get(60, TimeUnit.SECONDS).status()).isEqualTo(200);
       assertThat(second.get(60, TimeUnit.SECONDS).status()).isEqualTo(200);
     } finally {
@@ -651,6 +733,7 @@ class PRV01PrPreviewIT {
         .isEqualTo("{\"status\":\"ignored\",\"reason\":\"pr-previews-off\"}");
     assertThat(previewRunsOf(connected)).isEmpty();
     assertThat(vcs.calls("listPullRequestFiles")).isEmpty();
+    verify(vcsProvider, never()).forProject(any());
   }
 
   @Test
@@ -666,6 +749,7 @@ class PRV01PrPreviewIT {
         .isEqualTo("{\"status\":\"ignored\",\"reason\":\"pr-previews-off\"}");
     assertThat(previewRunsOf(connected)).isEmpty();
     assertThat(vcs.calls("listPullRequestFiles")).isEmpty();
+    verify(vcsProvider, never()).forProject(any());
   }
 
   @Test
@@ -682,6 +766,7 @@ class PRV01PrPreviewIT {
     assertThat(response.body()).isEqualTo("{\"status\":\"ignored\",\"reason\":\"repo\"}");
     assertThat(previewRunsOf(connected)).isEmpty();
     assertThat(vcs.calls("listPullRequestFiles")).isEmpty();
+    verify(vcsProvider, never()).forProject(any());
   }
 
   @Test
@@ -698,6 +783,7 @@ class PRV01PrPreviewIT {
     assertThat(response.body()).isEqualTo("{\"status\":\"ignored\",\"reason\":\"fork\"}");
     assertThat(previewRunsOf(connected)).isEmpty();
     assertThat(vcs.calls("listPullRequestFiles")).isEmpty();
+    verify(vcsProvider, never()).forProject(any());
   }
 
   @Test
@@ -713,6 +799,7 @@ class PRV01PrPreviewIT {
     assertThat(response.body()).isEqualTo("{\"status\":\"ignored\",\"reason\":\"fork\"}");
     assertThat(previewRunsOf(connected)).isEmpty();
     assertThat(vcs.calls("listPullRequestFiles")).isEmpty();
+    verify(vcsProvider, never()).forProject(any());
   }
 
   @Test
@@ -728,6 +815,7 @@ class PRV01PrPreviewIT {
     assertThat(response.body()).isEqualTo("{\"status\":\"ignored\",\"reason\":\"payload\"}");
     assertThat(previewRunsOf(connected)).isEmpty();
     assertThat(vcs.calls("listPullRequestFiles")).isEmpty();
+    verify(vcsProvider, never()).forProject(any());
   }
 
   @Test
@@ -743,6 +831,7 @@ class PRV01PrPreviewIT {
     assertThat(response.body()).isEqualTo("{\"status\":\"ignored\",\"reason\":\"payload\"}");
     assertThat(previewRunsOf(connected)).isEmpty();
     assertThat(vcs.calls("listPullRequestFiles")).isEmpty();
+    verify(vcsProvider, never()).forProject(any());
   }
 
   @Test
@@ -860,6 +949,40 @@ class PRV01PrPreviewIT {
 
   private List<GenerationRun> runsWithStatus(Project project, RunStatus status) {
     return previewRunsOf(project).stream().filter(run -> run.getStatus() == status).toList();
+  }
+
+  /**
+   * Waits until a session is blocked on a row lock that another transaction holds, which is what a
+   * select for update on the run's row does while the other transaction has it. Polls the server's
+   * lock table, and fails after 30 seconds.
+   */
+  private void awaitBlockedOnRowLock() throws InterruptedException {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+    while (blockedOnRowLocks() == 0) {
+      if (System.nanoTime() > deadline) {
+        throw new AssertionError("no session waited on a row lock");
+      }
+      Thread.sleep(20);
+    }
+  }
+
+  private long blockedOnRowLocks() {
+    return jdbc.sql(
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'transactionid' AND NOT granted")
+        .query(Long.class)
+        .single();
+  }
+
+  /** Waits for {@code latch} for up to a minute, failing the test if it is not counted down. */
+  private static void awaitLatch(CountDownLatch latch) {
+    try {
+      if (!latch.await(60, TimeUnit.SECONDS)) {
+        throw new AssertionError("latch not released in time");
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(e);
+    }
   }
 
   /** The run audit rows of the acme organization, as {@code action target_type target_id}. */
