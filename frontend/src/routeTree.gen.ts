@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
+import { Route as InviteTokenRouteImport } from './routes/invite/$token'
 import { Route as AppProjectsIdRouteImport } from './routes/_app/projects/$id'
 import { Route as AppRunsRunIdRouteImport } from './routes/_app/runs/$runId'
 import { Route as AppOrgsOrgIdIndexRouteImport } from './routes/_app/orgs/$orgId/index'
@@ -33,6 +34,7 @@ import { Route as AppRunsRunIdLintRouteImport } from './routes/_app/runs/$runId/
 import { Route as AppRunsRunIdLogsRouteImport } from './routes/_app/runs/$runId/logs'
 import { Route as AppOrgsOrgIdProjectsNewRouteImport } from './routes/_app/orgs/$orgId/projects/new'
 import { Route as AppOrgsOrgIdSettingsIndexRouteImport } from './routes/_app/orgs/$orgId/settings/index'
+import { Route as AppOrgsOrgIdSettingsInvitesRouteImport } from './routes/_app/orgs/$orgId/settings/invites'
 import { Route as AppProjectsIdSettingsIndexRouteImport } from './routes/_app/projects/$id/settings/index'
 import { Route as AppProjectsIdSettingsSourcesRouteImport } from './routes/_app/projects/$id/settings/sources'
 
@@ -49,6 +51,11 @@ const AppIndexRoute = AppIndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => AppRoute,
+} as any)
+const InviteTokenRoute = InviteTokenRouteImport.update({
+  id: '/invite/$token',
+  path: '/invite/$token',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const AppProjectsIdRoute = AppProjectsIdRouteImport.update({
   id: '/projects/$id',
@@ -156,6 +163,12 @@ const AppOrgsOrgIdSettingsIndexRoute =
     path: '/',
     getParentRoute: () => AppOrgsOrgIdSettingsRoute,
   } as any)
+const AppOrgsOrgIdSettingsInvitesRoute =
+  AppOrgsOrgIdSettingsInvitesRouteImport.update({
+    id: '/invites',
+    path: '/invites',
+    getParentRoute: () => AppOrgsOrgIdSettingsRoute,
+  } as any)
 const AppProjectsIdSettingsIndexRoute =
   AppProjectsIdSettingsIndexRouteImport.update({
     id: '/',
@@ -172,6 +185,7 @@ const AppProjectsIdSettingsSourcesRoute =
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/login': typeof LoginRoute
+  '/invite/$token': typeof InviteTokenRoute
   '/projects/$id': typeof AppProjectsIdRouteWithChildren
   '/runs/$runId': typeof AppRunsRunIdRouteWithChildren
   '/orgs/$orgId/analytics': typeof AppOrgsOrgIdAnalyticsRoute
@@ -192,12 +206,14 @@ export interface FileRoutesByFullPath {
   '/projects/$id/': typeof AppProjectsIdIndexRoute
   '/runs/$runId/': typeof AppRunsRunIdIndexRoute
   '/orgs/$orgId/projects/new': typeof AppOrgsOrgIdProjectsNewRoute
+  '/orgs/$orgId/settings/invites': typeof AppOrgsOrgIdSettingsInvitesRoute
   '/projects/$id/settings/sources': typeof AppProjectsIdSettingsSourcesRoute
   '/orgs/$orgId/settings/': typeof AppOrgsOrgIdSettingsIndexRoute
   '/projects/$id/settings/': typeof AppProjectsIdSettingsIndexRoute
 }
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
+  '/invite/$token': typeof InviteTokenRoute
   '/': typeof AppIndexRoute
   '/orgs/$orgId/analytics': typeof AppOrgsOrgIdAnalyticsRoute
   '/orgs/$orgId/audit': typeof AppOrgsOrgIdAuditRoute
@@ -215,6 +231,7 @@ export interface FileRoutesByTo {
   '/projects/$id': typeof AppProjectsIdIndexRoute
   '/runs/$runId': typeof AppRunsRunIdIndexRoute
   '/orgs/$orgId/projects/new': typeof AppOrgsOrgIdProjectsNewRoute
+  '/orgs/$orgId/settings/invites': typeof AppOrgsOrgIdSettingsInvitesRoute
   '/projects/$id/settings/sources': typeof AppProjectsIdSettingsSourcesRoute
   '/orgs/$orgId/settings': typeof AppOrgsOrgIdSettingsIndexRoute
   '/projects/$id/settings': typeof AppProjectsIdSettingsIndexRoute
@@ -223,6 +240,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_app': typeof AppRouteWithChildren
   '/login': typeof LoginRoute
+  '/invite/$token': typeof InviteTokenRoute
   '/_app/': typeof AppIndexRoute
   '/_app/projects/$id': typeof AppProjectsIdRouteWithChildren
   '/_app/runs/$runId': typeof AppRunsRunIdRouteWithChildren
@@ -244,6 +262,7 @@ export interface FileRoutesById {
   '/_app/projects/$id/': typeof AppProjectsIdIndexRoute
   '/_app/runs/$runId/': typeof AppRunsRunIdIndexRoute
   '/_app/orgs/$orgId/projects/new': typeof AppOrgsOrgIdProjectsNewRoute
+  '/_app/orgs/$orgId/settings/invites': typeof AppOrgsOrgIdSettingsInvitesRoute
   '/_app/projects/$id/settings/sources': typeof AppProjectsIdSettingsSourcesRoute
   '/_app/orgs/$orgId/settings/': typeof AppOrgsOrgIdSettingsIndexRoute
   '/_app/projects/$id/settings/': typeof AppProjectsIdSettingsIndexRoute
@@ -253,6 +272,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/login'
+    | '/invite/$token'
     | '/projects/$id'
     | '/runs/$runId'
     | '/orgs/$orgId/analytics'
@@ -273,12 +293,14 @@ export interface FileRouteTypes {
     | '/projects/$id/'
     | '/runs/$runId/'
     | '/orgs/$orgId/projects/new'
+    | '/orgs/$orgId/settings/invites'
     | '/projects/$id/settings/sources'
     | '/orgs/$orgId/settings/'
     | '/projects/$id/settings/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/login'
+    | '/invite/$token'
     | '/'
     | '/orgs/$orgId/analytics'
     | '/orgs/$orgId/audit'
@@ -296,6 +318,7 @@ export interface FileRouteTypes {
     | '/projects/$id'
     | '/runs/$runId'
     | '/orgs/$orgId/projects/new'
+    | '/orgs/$orgId/settings/invites'
     | '/projects/$id/settings/sources'
     | '/orgs/$orgId/settings'
     | '/projects/$id/settings'
@@ -303,6 +326,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/_app'
     | '/login'
+    | '/invite/$token'
     | '/_app/'
     | '/_app/projects/$id'
     | '/_app/runs/$runId'
@@ -324,6 +348,7 @@ export interface FileRouteTypes {
     | '/_app/projects/$id/'
     | '/_app/runs/$runId/'
     | '/_app/orgs/$orgId/projects/new'
+    | '/_app/orgs/$orgId/settings/invites'
     | '/_app/projects/$id/settings/sources'
     | '/_app/orgs/$orgId/settings/'
     | '/_app/projects/$id/settings/'
@@ -332,6 +357,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   LoginRoute: typeof LoginRoute
+  InviteTokenRoute: typeof InviteTokenRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -356,6 +382,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/'
       preLoaderRoute: typeof AppIndexRouteImport
       parentRoute: typeof AppRoute
+    }
+    '/invite/$token': {
+      id: '/invite/$token'
+      path: '/invite/$token'
+      fullPath: '/invite/$token'
+      preLoaderRoute: typeof InviteTokenRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/_app/projects/$id': {
       id: '/_app/projects/$id'
@@ -504,6 +537,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgsOrgIdSettingsIndexRouteImport
       parentRoute: typeof AppOrgsOrgIdSettingsRoute
     }
+    '/_app/orgs/$orgId/settings/invites': {
+      id: '/_app/orgs/$orgId/settings/invites'
+      path: '/invites'
+      fullPath: '/orgs/$orgId/settings/invites'
+      preLoaderRoute: typeof AppOrgsOrgIdSettingsInvitesRouteImport
+      parentRoute: typeof AppOrgsOrgIdSettingsRoute
+    }
     '/_app/projects/$id/settings/': {
       id: '/_app/projects/$id/settings/'
       path: '/'
@@ -581,10 +621,12 @@ const AppRunsRunIdRouteWithChildren = AppRunsRunIdRoute._addFileChildren(
 )
 
 interface AppOrgsOrgIdSettingsRouteChildren {
+  AppOrgsOrgIdSettingsInvitesRoute: typeof AppOrgsOrgIdSettingsInvitesRoute
   AppOrgsOrgIdSettingsIndexRoute: typeof AppOrgsOrgIdSettingsIndexRoute
 }
 
 const AppOrgsOrgIdSettingsRouteChildren: AppOrgsOrgIdSettingsRouteChildren = {
+  AppOrgsOrgIdSettingsInvitesRoute: AppOrgsOrgIdSettingsInvitesRoute,
   AppOrgsOrgIdSettingsIndexRoute: AppOrgsOrgIdSettingsIndexRoute,
 }
 
@@ -620,6 +662,7 @@ const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   LoginRoute: LoginRoute,
+  InviteTokenRoute: InviteTokenRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
