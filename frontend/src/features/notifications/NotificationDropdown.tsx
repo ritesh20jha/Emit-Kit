@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Bell } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { failureFeedback } from "@/lib/api/appError";
 import type { components } from "@/lib/api/generated/schema";
 import { relativeTime } from "@/lib/utils/dates";
@@ -36,26 +37,30 @@ export function NotificationDropdown({ unreadCount }: NotificationDropdownProps)
     void navigate({ to: item.link as "/" });
   }
 
-  const failed = feed.data === undefined && feed.isError;
   const items = feed.data?.items ?? [];
+
+  // Retry is mounted from the first failure until the rows arrive, through the pending retry too. Radix moves focus
+  // to the item it removes, so an unmounted Retry would hand the focus to "Mark all read" and a second Enter would
+  // mark every row read. errorUpdateCount survives the reset to pending, which the status alone does not.
+  const retryable = feed.data === undefined && feed.errorUpdateCount > 0;
+
+  // Once the rows arrive after a retry, the Retry item is gone: move focus to the first row.
+  const firstRow = useRef<HTMLDivElement>(null);
+  const retrying = useRef(false);
+  useEffect(() => {
+    if (retryable) {
+      retrying.current = true;
+    } else if (retrying.current && feed.data !== undefined) {
+      retrying.current = false;
+      firstRow.current?.focus();
+    }
+  }, [retryable, feed.data]);
 
   return (
     <div className="flex w-[min(24rem,calc(100vw-2rem))] flex-col">
       <div className="max-h-[min(28rem,70vh)] overflow-y-auto">
-        {failed && (
-          <>
-            <ErrorState error={failureFeedback(feed.error)} />
-            <DropdownMenuItem
-              onSelect={(event) => {
-                event.preventDefault();
-                void feed.refetch();
-              }}
-            >
-              Retry
-            </DropdownMenuItem>
-          </>
-        )}
-        {!failed && feed.data === undefined && (
+        {feed.data === undefined && feed.isError && <ErrorState error={failureFeedback(feed.error)} />}
+        {feed.data === undefined && !feed.isError && (
           <div role="status" aria-busy="true" className="flex flex-col gap-2 p-2">
             <span className="sr-only">Loading notifications</span>
             <Skeleton className="h-12" />
@@ -63,22 +68,33 @@ export function NotificationDropdown({ unreadCount }: NotificationDropdownProps)
             <Skeleton className="h-12" />
           </div>
         )}
+        {retryable && (
+          <DropdownMenuItem
+            onSelect={(event) => {
+              event.preventDefault();
+              void feed.refetch();
+            }}
+          >
+            Retry
+          </DropdownMenuItem>
+        )}
         {feed.data !== undefined && items.length === 0 && (
           <EmptyState icon={Bell} title="No notifications yet" />
         )}
-        {items.map((item) => (
+        {items.map((item, index) => (
           <DropdownMenuItem
             key={item.id}
+            ref={index === 0 ? firstRow : undefined}
             onSelect={() => void openItem(item)}
             className="h-auto flex-col items-stretch gap-0.5 px-3 py-2"
           >
             <span className="flex min-w-0 items-start gap-2">
               <span className="min-w-0 flex-1">
-                <span className={cn("line-clamp-2 block text-sm wrap-anywhere", item.readAt === null && "font-medium")}>
+                <span className={cn("line-clamp-2 text-sm wrap-anywhere", item.readAt === null && "font-medium")}>
                   {item.title}
                 </span>
                 {item.body && (
-                  <span className="line-clamp-2 block text-xs wrap-anywhere text-fg-muted">{item.body}</span>
+                  <span className="line-clamp-2 text-xs wrap-anywhere text-fg-muted">{item.body}</span>
                 )}
                 <span className="block text-xs text-fg-subtle">{relativeTime(item.createdAt)}</span>
               </span>

@@ -144,6 +144,16 @@ describe("NotificationBell", () => {
     expect(within(bell).getByText("3")).toBeInTheDocument();
   });
 
+  test("bell_badgeHasOpaqueBackground", async () => {
+    renderBell();
+    await deliver(frame(1, 3));
+
+    const bell = await screen.findByRole("button", { name: "Notifications, 3 unread" });
+    // The accent variant's background is an 8% tint, which shows the bell icon through it. The badge must drop it.
+    expect(within(bell).getByText("3")).toHaveClass("bg-surface");
+    expect(within(bell).getByText("3")).not.toHaveClass("bg-accent/8");
+  });
+
   test("bell_noFrameYet_usesPageCount", async () => {
     server.use(http.get(FEED_PATH, () => HttpResponse.json({ ...emptyPage, unreadCount: 4 })));
     renderBell();
@@ -317,8 +327,10 @@ describe("NotificationBellSlot", () => {
     );
     await waitForFeatures(queryClient, "org1");
 
-    expect(await screen.findByText("top bar still here")).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole("button", { name: /Notifications/ })).toBeNull());
+    // The bell's import is the one that fails. Wait until it has settled, then check that the sibling is still there.
+    await act(() => vi.dynamicImportSettled());
+    expect(screen.getByText("top bar still here")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Notifications/ })).toBeNull();
     expect(FakeEventSource.instances).toHaveLength(0);
   });
 });

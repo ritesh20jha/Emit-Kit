@@ -408,6 +408,11 @@ describe("NotificationDropdown", () => {
     await openWithMouse(user);
 
     const unreadRow = await screen.findByRole("menuitem", { name: /Run failed/ });
+    // Title and body are clamped by line-clamp-2, which only works while they are not forced to display: block.
+    expect(within(unreadRow).getByText("Run failed")).toHaveClass("line-clamp-2");
+    expect(within(unreadRow).getByText("Run failed")).not.toHaveClass("block");
+    expect(within(unreadRow).getByText("billing-api 1.4.0")).toHaveClass("line-clamp-2");
+    expect(within(unreadRow).getByText("billing-api 1.4.0")).not.toHaveClass("block");
     expect(within(unreadRow).getByText("billing-api 1.4.0")).toBeInTheDocument();
     expect(unreadRow).toHaveTextContent(relativeTime(unread.createdAt));
     expect(within(unreadRow).getByText("Unread")).toBeInTheDocument();
@@ -566,6 +571,66 @@ describe("NotificationDropdown", () => {
     expect(screen.getByRole("menu")).toBeInTheDocument();
   });
 
+  test("keyboard_openInErrorStateFocusesRetry", async () => {
+    const user = userEvent.setup();
+    server.use(http.get(FEED_PATH, () => problem(500, "INTERNAL", "Notifications are unavailable")));
+    const { queryClient } = renderMenu();
+    await openWithKeyboard(user, queryClient);
+
+    // Opening refetches the failed query. Retry stays mounted through that, so it keeps the focus Radix gave it.
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: "Retry" })).toHaveFocus());
+  });
+
+  test("keyboard_retryKeepsFocusWhileTheRetryIsPending", async () => {
+    const user = userEvent.setup();
+    let mode: "fail" | "hold" | "ok" = "fail";
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let posts = 0;
+    const bodies: unknown[] = [];
+    server.use(
+      http.get(FEED_PATH, async () => {
+        if (mode === "fail") return problem(500, "INTERNAL", "Notifications are unavailable");
+        if (mode === "hold") await gate;
+        return HttpResponse.json(page);
+      }),
+      http.post(READ_PATH, async ({ request }) => {
+        posts += 1;
+        bodies.push(await request.json());
+        return HttpResponse.json({ unreadCount: 0 });
+      }),
+    );
+    const { queryClient } = renderMenu();
+    await openWithKeyboard(user, queryClient);
+    const retry = await screen.findByRole("menuitem", { name: "Retry" });
+    await waitFor(() => expect(retry).toHaveFocus());
+
+    mode = "hold";
+    await user.keyboard("{Enter}");
+    // The retry is pending: the error state is gone and the skeleton shows, but the same Retry item stays focused.
+    await screen.findByRole("status");
+    expect(screen.getByRole("menuitem", { name: "Retry" })).toBe(retry);
+    expect(retry).toHaveFocus();
+
+    // A second Enter runs Retry again. It must not reach "Mark all read", which would mark every row read.
+    await user.keyboard("{Enter}");
+    expect(retry).toHaveFocus();
+    expect(posts).toBe(0);
+
+    mode = "ok";
+    release();
+    const row = await screen.findByRole("menuitem", { name: /Run failed/ });
+    // Once the rows are in, Retry is gone and focus moves to the first row, not to "Mark all read".
+    await waitFor(() => expect(row).toHaveFocus());
+    expect(screen.queryByRole("menuitem", { name: "Retry" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Mark all read" })).not.toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(bodies).toEqual([{ ids: ["n1"] }]));
+  });
+
   test("keyboard_retryIsReachableAndReloadsTheFeed", async () => {
     const user = userEvent.setup();
     let failing = true;
@@ -577,15 +642,13 @@ describe("NotificationDropdown", () => {
     const { queryClient } = renderMenu();
     await openWithKeyboard(user, queryClient);
 
-    // Opening the menu refetches the failed query, so the menu shows its skeleton first and focus lands on
-    // "Mark all read". The Retry item arrives after it, and one ArrowUp reaches it.
     const retry = await screen.findByRole("menuitem", { name: "Retry" });
-    await user.keyboard("{ArrowUp}");
     await waitFor(() => expect(retry).toHaveFocus());
     failing = false;
     await user.keyboard("{Enter}");
 
-    expect(await screen.findByRole("menuitem", { name: /Run failed/ })).toBeInTheDocument();
+    const row = await screen.findByRole("menuitem", { name: /Run failed/ });
+    await waitFor(() => expect(row).toHaveFocus());
     expect(screen.getByRole("menu")).toBeInTheDocument();
   });
 });
