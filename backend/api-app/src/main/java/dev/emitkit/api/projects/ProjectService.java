@@ -328,8 +328,10 @@ public class ProjectService {
   }
 
   /**
-   * Sets a project's PR preview setting. The project is loaded again inside the transaction, so the
-   * caller's copy is not written back. Callers check the permission.
+   * Sets a project's PR preview setting. The row is locked from the read to the commit. The flush
+   * writes every column, so a read that was not locked could write back a row that a concurrent
+   * soft delete or webhook re-registration has just changed. A project deleted while this waited is
+   * not found. Callers check the permission.
    *
    * @throws AppException NOT_FOUND "project not found" when the project is gone
    */
@@ -337,7 +339,7 @@ public class ProjectService {
     return transactions.execute(status -> {
       Project project =
           projects
-              .findById(projectId)
+              .findByIdForUpdate(projectId)
               .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "project not found"));
       project.setPrPreviews(prPreviews);
       return project;

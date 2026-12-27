@@ -1099,6 +1099,51 @@ class PRV01PrPreviewIT {
     return "sha256=" + HexFormat.of().formatHex(mac.doFinal(body));
   }
 
+  @Test
+  void patchSettings_projectDeletedWhileWaiting_returns404AndStaysDeleted() throws Exception {
+    flags.set(PR_PREVIEWS, true);
+    CountDownLatch locked = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    AtomicInteger deleterPid = new AtomicInteger();
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      // Another transaction locks the project's row and marks it deleted, holding the lock until
+      // released.
+      Future<?> deleter =
+          pool.submit(() ->
+              new TransactionTemplate(transactions)
+                  .executeWithoutResult(status -> {
+                    projects
+                        .findByIdForUpdate(project.getId())
+                        .orElseThrow()
+                        .markDeleted(Instant.now());
+                    deleterPid.set(backendPid());
+                    locked.countDown();
+                    awaitLatch(release);
+                  }));
+      awaitLocked(locked, deleter);
+      Future<ResultActions> patch = pool.submit(() -> patchSettings(octo, project.getId(), ON));
+      awaitBlockedBy(deleterPid.get());
+      release.countDown();
+      deleter.get(60, TimeUnit.SECONDS);
+      patch
+          .get(60, TimeUnit.SECONDS)
+          .andExpect(status().isNotFound())
+          .andExpect(jsonPath("$.detail").value("project not found"));
+    } finally {
+      release.countDown();
+      pool.shutdownNow();
+    }
+
+    Long deleted =
+        jdbc.sql("SELECT count(*) FROM projects WHERE id = :id AND deleted_at IS NOT NULL")
+            .param("id", project.getId())
+            .query(Long.class)
+            .single();
+    assertThat(deleted).isEqualTo(1L);
+    assertThat(storedPrPreviews(project.getId())).isEqualTo("OFF");
+  }
+
   private ResultActions patchSettings(User user, String projectId, String body) throws Exception {
     return mvc.perform(
         patch(SETTINGS, projectId)
