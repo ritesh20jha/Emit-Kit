@@ -44,6 +44,27 @@ class TokenRateLimiterTest {
   private static final Duration RECONNECT_WAIT = TokenRateLimiter.RECONNECT_WAIT;
 
   @Test
+  void failedConnect_logsTheRootCause() {
+    IllegalStateException refused = new IllegalStateException("WRONGPASS invalid password");
+    TokenRateLimiter limiter =
+        new TokenRateLimiter(
+            () -> {
+              throw new IllegalStateException("Unable to connect", refused);
+            },
+            () -> 0L);
+
+    List<ILoggingEvent> logs =
+        LimiterTestSupport.capture(() -> assertThat(limiter.tryConsume(TOKEN)).isEmpty());
+
+    assertThat(logs)
+        .singleElement()
+        .satisfies(event ->
+            assertThat(event.getFormattedMessage())
+                .contains("Unable to connect")
+                .contains("WRONGPASS invalid password"));
+  }
+
+  @Test
   void backendFailure_failsOpen() {
     ProxyManager<byte[]> proxies = proxyManager();
     when(proxies.getProxy(any(), any())).thenThrow(new IllegalStateException("backend down"));

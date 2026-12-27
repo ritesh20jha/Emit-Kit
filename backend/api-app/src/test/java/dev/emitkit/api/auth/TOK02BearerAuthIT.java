@@ -987,9 +987,10 @@ class TOK02BearerAuthIT {
   }
 
   /**
-   * The filter alone, on a plain request, so the session check does not depend on MockMvc state. A
-   * test that signs in through authentication() leaves session-backed CSRF handling on the shared
-   * context, and a later MockMvc request can then get a session of its own.
+   * The filter alone, on a plain request, so the session check does not depend on MockMvc state.
+   * The csrf() test helper swaps a session-backed token repository into the shared CsrfFilter and
+   * never restores it, so a later MockMvc request can get a session that production would not
+   * create.
    */
   @Test
   void bearerFilter_tokenRequest_createsNoHttpSession() throws Exception {

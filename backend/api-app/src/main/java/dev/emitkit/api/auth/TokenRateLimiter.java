@@ -15,6 +15,7 @@ import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.stereotype.Component;
 
 /**
@@ -133,11 +134,12 @@ public class TokenRateLimiter {
   }
 
   /**
-   * The exception's class and message. The stack trace is not logged: during an outage it would
-   * repeat on every request.
+   * The exception and its root cause, which holds the reason for a refused login. The stack trace
+   * is not logged: during an outage it would repeat on every request.
    */
   private static String describe(RuntimeException e) {
-    return e.getClass().getName() + ": " + e.getMessage();
+    Throwable root = NestedExceptionUtils.getRootCause(e);
+    return root == null ? e.toString() : e + "; caused by " + root;
   }
 
   private boolean inReconnectWait() {
