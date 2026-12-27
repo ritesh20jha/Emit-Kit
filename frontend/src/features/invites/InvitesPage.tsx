@@ -2,11 +2,11 @@ import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import { Mail } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { membersQuery } from "@/features/members";
-import { failureFeedback } from "@/lib/api/appError";
+import { AppError, failureFeedback } from "@/lib/api/appError";
 import { usePermission } from "@/lib/auth/permissions";
 import { type FeatureFlag, featuresQueryOptions, useFeatureStatus } from "@/lib/features";
 import { Button, ConfirmDialog, EmptyState, ErrorState, NoAccessState, Skeleton, toast } from "@/ui";
-import { type Invite, invitesQuery, useCancelInvite, useResendInvite } from "./api";
+import { type Invite, invitesQuery, useCancelInvite } from "./api";
 import { InviteDialog } from "./InviteDialog";
 import { InvitesTable } from "./InvitesTable";
 
@@ -47,13 +47,15 @@ function NoAccess({ orgId }: { orgId: string }) {
 /** The list and its four states, the invite dialog, and the cancel confirmation. Mounted only past the gates. */
 function InvitesSection({ orgId }: { orgId: string }) {
   const query = useQuery(invitesQuery(orgId));
-  const resend = useResendInvite(orgId);
   const cancel = useCancelInvite(orgId);
   const [inviting, setInviting] = useState(false);
   /** The invite whose cancellation is being confirmed, or null. */
   const [cancelling, setCancelling] = useState<Invite | null>(null);
   // The header button outlives every row, so it is where focus goes when a dialog closes.
   const inviteButton = useRef<HTMLButtonElement>(null);
+
+  // A 403 is a permission answer, not a failure: it shows the same NoAccessState as the gate, with no Retry.
+  if (query.isError && isForbidden(query.error)) return <NoAccess orgId={orgId} />;
 
   let body: ReactNode;
   if (query.isPending) {
@@ -71,17 +73,7 @@ function InvitesSection({ orgId }: { orgId: string }) {
     );
   } else {
     body = (
-      <InvitesTable
-        invites={query.data}
-        resendingId={resend.isPending ? resend.variables : undefined}
-        onResend={(invite) =>
-          resend.mutate(invite.id, {
-            onSuccess: () => toast.success(`Invite resent to ${invite.email}`),
-            onError: (error) => toast.error(failureFeedback(error)),
-          })
-        }
-        onCancel={(invite) => setCancelling(invite)}
-      />
+      <InvitesTable orgId={orgId} invites={query.data} onCancel={(invite) => setCancelling(invite)} />
     );
   }
 
@@ -120,6 +112,10 @@ function InvitesSection({ orgId }: { orgId: string }) {
       )}
     </div>
   );
+}
+
+function isForbidden(error: unknown): boolean {
+  return error instanceof AppError && error.status === 403;
 }
 
 function LoadingRows() {

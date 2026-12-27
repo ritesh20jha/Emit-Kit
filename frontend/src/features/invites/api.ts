@@ -1,8 +1,9 @@
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
-import { toAppError } from "@/lib/api/appError";
+import { failureFeedback, toAppError } from "@/lib/api/appError";
 import { api } from "@/lib/api/client";
 import type { components } from "@/lib/api/generated/schema";
 import { qk } from "@/lib/api/queryKeys";
+import { toast } from "@/ui";
 
 export type Invite = components["schemas"]["InviteResponse"];
 export type CreateInviteRequest = components["schemas"]["CreateInviteRequest"];
@@ -35,15 +36,20 @@ export function useCreateInvite(orgId: string) {
   });
 }
 
-/** Sends a pending invite again, renewing it if it has expired. The variables are the invite id. */
+/**
+ * Sends a pending invite again, renewing it if it has expired. Each row makes its own instance, so one row's busy state
+ * and outcome never follow another row's. The toasts are in the options, so they show even if the row has gone.
+ */
 export function useResendInvite(orgId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (iid: string): Promise<Invite> => {
-      const { data, error, response } = await api.POST("/invites/{iid}/resend", { params: { path: { iid } } });
+    mutationFn: async ({ id }: { id: string; email: string }): Promise<Invite> => {
+      const { data, error, response } = await api.POST("/invites/{iid}/resend", { params: { path: { iid: id } } });
       if (!response.ok) throw toAppError(response, error);
       return data as Invite;
     },
+    onSuccess: (_invite, { email }) => toast.success(`Invite resent to ${email}`),
+    onError: (error) => toast.error(failureFeedback(error)),
     onSettled: () => queryClient.invalidateQueries({ queryKey: qk.orgs.invites(orgId) }),
   });
 }

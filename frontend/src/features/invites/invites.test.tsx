@@ -285,7 +285,7 @@ describe("invites settings page", () => {
     expect(screen.queryByText("ada@example.test")).not.toBeInTheDocument();
   });
 
-  test("resend is disabled while its request is in flight", async () => {
+  test("resend is busy (aria-disabled, not disabled) while its request is in flight", async () => {
     const user = userEvent.setup();
     signedIn();
     serveInvites([pending]);
@@ -303,9 +303,103 @@ describe("invites settings page", () => {
 
     const resend = await screen.findByRole("button", { name: "Resend invite to ada@example.test" });
     await user.click(resend);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Resend invite to ada@example.test" })).toBeDisabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Resend invite to ada@example.test" })).toHaveAttribute("aria-disabled", "true"));
     release();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Resend invite to ada@example.test" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Resend invite to ada@example.test" })).not.toHaveAttribute("aria-disabled"));
+  });
+
+  test("two rows resend independently: the first stays busy, and its outcome still reaches the user", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const second: Invite = { ...pending, id: "i4", email: "linus@example.test" };
+    const store = serveInvites([pending, second]);
+    // The first row's resend waits until the test fails it. The second row's resend answers at once.
+    let failFirst: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      failFirst = resolve;
+    });
+    server.use(
+      http.post(RESEND_PATH, async ({ params }) => {
+        store.sent.push({ action: "resend", id: String(params.iid) });
+        if (params.iid !== "i1") return HttpResponse.json(second);
+        await gate;
+        return problem(500, "INTERNAL", "The invite could not be resent.");
+      }),
+    );
+    renderRoute(PAGE);
+
+    await user.click(await screen.findByRole("button", { name: "Resend invite to ada@example.test" }));
+    await user.click(screen.getByRole("button", { name: "Resend invite to linus@example.test" }));
+    expect(await screen.findByText("Invite resent to linus@example.test")).toBeInTheDocument();
+
+    // The first row is still busy: aria-disabled (focus kept), and a second click sends nothing.
+    const busy = screen.getByRole("button", { name: "Resend invite to ada@example.test" });
+    expect(busy).toHaveAttribute("aria-disabled", "true");
+    await user.click(busy);
+    expect(store.sent.filter((sent) => sent.id === "i1")).toHaveLength(1);
+
+    // Its failure still reaches the user, even though another row was resent after it.
+    failFirst();
+    expect(await screen.findByText("The invite could not be resent.")).toBeInTheDocument();
+    expect(store.sent.filter((sent) => sent.id === "i1")).toHaveLength(1);
+  });
+
+  test("cancel failure is shown in the confirm dialog", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const store = serveInvites([pending]);
+    server.use(http.delete(CANCEL_PATH, () => problem(500, "INTERNAL", "The invite could not be cancelled.")));
+    renderRoute(PAGE);
+
+    await user.click(await screen.findByRole("button", { name: "Cancel invite to ada@example.test" }));
+    const confirm = await screen.findByRole("dialog", { name: "Cancel invite to ada@example.test?" });
+    await user.click(within(confirm).getByRole("button", { name: "Cancel invite" }));
+
+    expect(await within(confirm).findByText("The invite could not be cancelled.")).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Cancel invite to ada@example.test?" })).toBeInTheDocument();
+    expect(store.rows).toHaveLength(1);
+    expect(screen.queryByText("Invite cancelled")).not.toBeInTheDocument();
+  });
+
+  test("a non-409 create failure shows the alert and keeps the input", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const store = serveInvites([pending]);
+    server.use(http.post(LIST_PATH, () => problem(500, "INTERNAL", "The invite could not be sent.")));
+    renderRoute(PAGE);
+
+    const dialog = await openInviteDialog(user);
+    await user.type(within(dialog).getByLabelText("Email"), "new@example.test");
+    await user.click(within(dialog).getByRole("button", { name: "Send invite" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("The invite could not be sent.");
+    expect(within(dialog).getByLabelText("Email")).toHaveValue("new@example.test");
+    expect(store.sent).toEqual([]);
+  });
+
+  test("an invalid email is refused client-side with no POST", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const store = serveInvites([pending]);
+    renderRoute(PAGE);
+
+    const dialog = await openInviteDialog(user);
+    await user.type(within(dialog).getByLabelText("Email"), "not-an-email");
+    await user.click(within(dialog).getByRole("button", { name: "Send invite" }));
+
+    expect(await within(dialog).findByText("Enter a valid email address.")).toBeInTheDocument();
+    expect(store.sent).toEqual([]);
+  });
+
+  test("a forbidden list shows NoAccessState, not a retry", async () => {
+    signedIn();
+    serveInvites([pending]);
+    server.use(http.get(LIST_PATH, () => problem(403, "FORBIDDEN", "Not allowed.")));
+    renderRoute(PAGE);
+
+    expect(await screen.findByText("You need admin access to manage invites. Ask an org admin.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Invite" })).not.toBeInTheDocument();
   });
 
   test("flag off shows the not-available state and makes no invites request", async () => {
