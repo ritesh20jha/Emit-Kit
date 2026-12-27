@@ -7,6 +7,7 @@ export { Checkbox, type CheckboxProps } from "./Checkbox";
 export { CodeBlock, type CodeBlockProps } from "./CodeBlock";
 export { ConfirmDialog, type ConfirmDialogProps } from "./ConfirmDialog";
 export { CopyButton, type CopyButtonProps } from "./CopyButton";
+export { CopyOnceDialog, type CopyOnceDialogProps } from "./CopyOnceDialog";
 export { DataList, type DataListProps } from "./DataList";
 export { Dialog, type DialogProps } from "./Dialog";
 export {
