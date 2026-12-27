@@ -1,4 +1,4 @@
-import { ResponsiveTable, type ResponsiveColumn } from "@/ui";
+import { Button, ResponsiveTable, type ResponsiveColumn } from "@/ui";
 import { type Member, type Role } from "./api";
 import { RoleSelect } from "./RoleSelect";
 
@@ -8,10 +8,16 @@ export interface MembersTableProps {
   members: Member[];
   canEditRoles: boolean;
   onRoleChange: (userId: string, role: Role) => void;
+  /** Adds a Remove action to each row, in the table and on the cards. */
+  canRemove?: boolean;
+  onRemove?: (member: Member) => void;
 }
 
-/** The member list: a table from 768 px, cards below. Roles are selects only for users who may change them. */
-export function MembersTable({ members, canEditRoles, onRoleChange }: MembersTableProps) {
+/**
+ * The member list: a table from 768 px, cards below. Roles are selects only for users who may change them, and Remove
+ * shows only when `canRemove` is set. Each Remove names its row's member.
+ */
+export function MembersTable({ members, canEditRoles, onRoleChange, canRemove = false, onRemove }: MembersTableProps) {
   const roleCell = (member: Member) =>
     canEditRoles ? (
       <RoleSelect login={member.login} role={member.role} onChange={(role) => onRoleChange(member.userId, role)} />
@@ -19,10 +25,19 @@ export function MembersTable({ members, canEditRoles, onRoleChange }: MembersTab
       member.role
     );
 
+  const actions = (member: Member) => (
+    <div className="flex justify-end">
+      <Button variant="ghost" size="sm" aria-label={`Remove ${member.login}`} onClick={() => onRemove?.(member)}>
+        Remove
+      </Button>
+    </div>
+  );
+
   const columns: ResponsiveColumn<Member>[] = [
     { key: "member", header: "Member", cell: (member) => <MemberName member={member} /> },
     { key: "role", header: "Role", cell: roleCell },
     { key: "source", header: "Source", cell: (member) => SOURCE_LABEL[member.roleSource] },
+    ...(canRemove ? [{ key: "actions", header: <span className="sr-only">Actions</span>, cell: actions }] : []),
   ];
 
   return (
@@ -42,6 +57,7 @@ export function MembersTable({ members, canEditRoles, onRoleChange }: MembersTab
             <span className="text-fg-muted">Source</span>
             <span>{SOURCE_LABEL[member.roleSource]}</span>
           </div>
+          {canRemove && actions(member)}
         </div>
       )}
     />

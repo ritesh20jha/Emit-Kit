@@ -1,14 +1,16 @@
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import type { QueryClient } from "@tanstack/react-query";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { OrgSettings } from "@/features/orgs";
 import type { components } from "@/lib/api/generated/schema";
+import { qk } from "@/lib/api/queryKeys";
 import { useMe } from "@/lib/auth/session";
 import { defaultMe } from "@/test/msw/handlers/me";
 import { server } from "@/test/msw/server";
 import { renderWithProviders } from "@/test/render";
-import { ThemeProvider, Toaster } from "@/ui";
+import { ThemeProvider, Toaster, toast } from "@/ui";
 import { MembersPage } from "./MembersPage";
 
 type Member = components["schemas"]["MemberResponse"];
@@ -22,6 +24,10 @@ const ADMIN_ME: Me = defaultMe;
 const VIEWER_ME: Me = {
   ...defaultMe,
   orgs: [{ orgId: ORG, name: "Acme", slug: "acme", isPersonal: false, role: "VIEWER" }],
+};
+const EDITOR_ME: Me = {
+  ...defaultMe,
+  orgs: [{ orgId: ORG, name: "Acme", slug: "acme", isPersonal: false, role: "EDITOR" }],
 };
 
 const MEMBERS: Member[] = [
@@ -51,11 +57,31 @@ function MeProbe() {
   return null;
 }
 
+/** /me with INVITES on for every read, which the members page reads for its Remove action. */
+const flagsOn = (me: Me = ADMIN_ME) =>
+  http.get("/api/v1/me", () => HttpResponse.json({ ...me, features: ["INVITES"] }));
+
+/** Resolves once the org's flag list has loaded, so an absent Remove cannot pass while the flag is still loading. */
+function waitForFlags(queryClient: QueryClient) {
+  return waitFor(() => expect(queryClient.getQueryState(qk.features(ORG))?.status).toBe("success"));
+}
+
+/** Opens one row's Remove and confirms it, as a pointer user does. */
+async function removeMember(user: ReturnType<typeof userEvent.setup>, login: string) {
+  await user.click(await screen.findByRole("button", { name: `Remove ${login}` }));
+  await user.click(await screen.findByRole("button", { name: "Remove member" }));
+}
+
 /** Opens one row's role select and picks an option, as a pointer user does. */
 async function pickRole(user: ReturnType<typeof userEvent.setup>, login: string, role: string) {
   await user.click(await screen.findByRole("combobox", { name: `Role for ${login}` }));
   await user.click(await screen.findByRole("option", { name: role }));
 }
+
+afterEach(() => {
+  // Sonner keeps toasts across mounts, so one test's message would still be on screen in the next.
+  toast.dismiss();
+});
 
 beforeEach(() => {
   // jsdom has no matchMedia. A 1280 px viewport shows the table rather than the card list.
@@ -223,6 +249,221 @@ describe("members", () => {
     renderMembers(VIEWER_ME);
     expect(await screen.findByText("You need admin access to change member roles. Ask an org admin.")).toBeInTheDocument();
     expect(screen.getByText("Org admins: octocat")).toBeInTheDocument();
+  });
+});
+
+describe("remove member", () => {
+  test("admin sees Remove on each row; editor does not", async () => {
+    server.use(flagsOn(), listMembers(MEMBERS));
+    renderMembers();
+    expect(await screen.findByRole("button", { name: "Remove octocat" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove hubot" })).toBeInTheDocument();
+    cleanup();
+
+    // The flag is on, so only the role keeps Remove away from the editor.
+    server.use(flagsOn(EDITOR_ME), listMembers(MEMBERS));
+    const editor = renderMembers(EDITOR_ME);
+    await screen.findByText("octocat");
+    await waitForFlags(editor.queryClient);
+    expect(screen.queryByRole("button", { name: /^Remove / })).not.toBeInTheDocument();
+  });
+
+  test("remove asks for confirmation; SYNC member gets the return-on-sync note", async () => {
+    const user = userEvent.setup();
+    let deletes = 0;
+    server.use(
+      flagsOn(),
+      listMembers(MEMBERS),
+      http.delete("/api/v1/orgs/:orgId/members/:userId", () => {
+        deletes += 1;
+        return HttpResponse.json({ willReturnOnSync: true });
+      }),
+    );
+    renderMembers();
+
+    await user.click(await screen.findByRole("button", { name: "Remove octocat" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove octocat?" });
+    expect(
+      within(dialog).getByText("They come back on the next GitHub sync if they are still in the organization."),
+    ).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Remove octocat" })).toBeInTheDocument();
+    expect(deletes).toBe(0);
+    // Focus goes back to the page, not to the body, so keyboard users keep their place.
+    expect(screen.getByRole("heading", { level: 1, name: "Members" }).closest("[tabindex]")).toHaveFocus();
+  });
+
+  test("MANUAL member gets the lose-access-now note", async () => {
+    const user = userEvent.setup();
+    server.use(flagsOn(), listMembers(MEMBERS));
+    renderMembers();
+
+    await user.click(await screen.findByRole("button", { name: "Remove hubot" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove hubot?" });
+    expect(within(dialog).getByText("They lose access now.")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/GitHub sync/)).not.toBeInTheDocument();
+  });
+
+  test("willReturnOnSync true → toast says they return on next sync", async () => {
+    const user = userEvent.setup();
+    // hubot is MANUAL, yet the server says a sync brings them back: the toast follows the server, not the source.
+    server.use(
+      flagsOn(),
+      listMembers(MEMBERS),
+      http.delete("/api/v1/orgs/:orgId/members/:userId", () => HttpResponse.json({ willReturnOnSync: true })),
+    );
+    renderMembers();
+
+    await removeMember(user, "hubot");
+    expect(await screen.findByText("Removed hubot. They come back on the next GitHub sync.")).toBeInTheDocument();
+  });
+
+  test("willReturnOnSync false → toast says they were removed", async () => {
+    const user = userEvent.setup();
+    server.use(
+      flagsOn(),
+      listMembers(MEMBERS),
+      http.delete("/api/v1/orgs/:orgId/members/:userId", () => HttpResponse.json({ willReturnOnSync: false })),
+    );
+    renderMembers();
+
+    await removeMember(user, "octocat");
+    expect(await screen.findByText("Removed octocat from the organization.")).toBeInTheDocument();
+  });
+
+  test("400 last admin shows the server message and keeps the row", async () => {
+    const user = userEvent.setup();
+    let listReads = 0;
+    server.use(
+      flagsOn(),
+      http.get("/api/v1/orgs/:orgId/members", () => {
+        listReads += 1;
+        // Only the first read returns rows. Later reads hang, so the row can come back only by the rollback.
+        return listReads === 1 ? HttpResponse.json(MEMBERS) : new Promise(() => {});
+      }),
+      http.delete("/api/v1/orgs/:orgId/members/:userId", () =>
+        HttpResponse.json(
+          {
+            type: "about:blank",
+            title: "Bad Request",
+            status: 400,
+            code: "VALIDATION_FAILED",
+            detail: "An organization needs at least one admin",
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderMembers();
+
+    await removeMember(user, "octocat");
+    expect(await screen.findByText("An organization needs at least one admin")).toBeInTheDocument();
+    expect(screen.getByText("VALIDATION_FAILED")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove octocat" })).toBeInTheDocument();
+  });
+
+  test("Remove is hidden when INVITES is off for the org", async () => {
+    server.use(listMembers(MEMBERS));
+    const { queryClient } = renderMembers();
+    expect(await screen.findByText("octocat")).toBeInTheDocument();
+    await waitForFlags(queryClient);
+    expect(screen.queryByRole("button", { name: /^Remove / })).not.toBeInTheDocument();
+  });
+
+  test("removing yourself refetches /me; removing someone else does not", async () => {
+    const user = userEvent.setup();
+    const rows: Member[] = MEMBERS.map((member) => ({ ...member }));
+    let listReads = 0;
+    let meReads = 0;
+    server.use(
+      http.get("/api/v1/me", ({ request }) => {
+        // The flag read carries orgId. Only the session read counts here.
+        if (!new URL(request.url).searchParams.has("orgId")) meReads += 1;
+        return HttpResponse.json({ ...ADMIN_ME, features: ["INVITES"] });
+      }),
+      http.get("/api/v1/orgs/:orgId/members", () => {
+        listReads += 1;
+        return HttpResponse.json(rows);
+      }),
+      http.delete("/api/v1/orgs/:orgId/members/:userId", ({ params }) => {
+        rows.splice(rows.findIndex((row) => row.userId === params.userId), 1);
+        return HttpResponse.json({ willReturnOnSync: false });
+      }),
+    );
+    renderWithProviders(
+      <ThemeProvider>
+        <Toaster />
+        <MeProbe />
+        <MembersPage orgId={ORG} />
+      </ThemeProvider>,
+      { me: ADMIN_ME },
+    );
+
+    await removeMember(user, "hubot");
+    await waitFor(() => expect(listReads).toBe(2));
+    expect(meReads).toBe(0);
+
+    await removeMember(user, "octocat");
+    await waitFor(() => expect(meReads).toBe(1));
+  });
+
+  test("overlapping removals: a failed one restores only its own row, and both outcomes are toasted", async () => {
+    const user = userEvent.setup();
+    // The rows the list returns. A removal edits them, so a refetch agrees with the server.
+    const rows: Member[] = MEMBERS.map((member) => ({ ...member }));
+    let listReads = 0;
+    // Each DELETE waits on its own gate, so the test decides which removal settles first.
+    let releaseOctocat: () => void = () => {};
+    let releaseHubot: () => void = () => {};
+    const octocatGate = new Promise<void>((resolve) => {
+      releaseOctocat = resolve;
+    });
+    const hubotGate = new Promise<void>((resolve) => {
+      releaseHubot = resolve;
+    });
+    server.use(
+      flagsOn(),
+      http.get("/api/v1/orgs/:orgId/members", () => {
+        listReads += 1;
+        return HttpResponse.json(rows);
+      }),
+      http.delete("/api/v1/orgs/:orgId/members/:userId", async ({ params }) => {
+        if (params.userId === "u1") {
+          // The first removal fails after the second has started, so its rollback must not bring the second back.
+          await octocatGate;
+          return HttpResponse.json(
+            { type: "about:blank", title: "Internal", status: 500, code: "INTERNAL", detail: "Could not remove octocat" },
+            { status: 500 },
+          );
+        }
+        await hubotGate;
+        rows.splice(rows.findIndex((row) => row.userId === params.userId), 1);
+        return HttpResponse.json({ willReturnOnSync: false });
+      }),
+    );
+    const { queryClient } = renderMembers();
+
+    await removeMember(user, "octocat");
+    await removeMember(user, "hubot");
+    expect(screen.queryByRole("button", { name: /^Remove / })).not.toBeInTheDocument();
+
+    releaseOctocat();
+    expect(await screen.findByText("Could not remove octocat")).toBeInTheDocument();
+    // octocat's row is back; hubot's stays out, because its removal is still in flight.
+    expect(screen.getByRole("button", { name: "Remove octocat" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove hubot" })).not.toBeInTheDocument();
+
+    releaseHubot();
+    expect(await screen.findByText("Removed hubot from the organization.")).toBeInTheDocument();
+    // Both outcomes stay on screen: the second removal did not replace the first one's toast.
+    expect(screen.getByText("Could not remove octocat")).toBeInTheDocument();
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    // One list read at the start, and one after the last removal settles. An earlier refetch would show hubot again.
+    expect(listReads).toBe(2);
+    expect(screen.getByRole("button", { name: "Remove octocat" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove hubot" })).not.toBeInTheDocument();
   });
 });
 
