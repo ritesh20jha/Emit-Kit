@@ -1,5 +1,5 @@
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
-import { failureFeedback, toAppError } from "@/lib/api/appError";
+import { AppError, failureFeedback, toAppError } from "@/lib/api/appError";
 import { api } from "@/lib/api/client";
 import type { components } from "@/lib/api/generated/schema";
 import { qk } from "@/lib/api/queryKeys";
@@ -115,15 +115,20 @@ export function useRemoveMember(orgId: string, onSelfRemoved?: () => void) {
       }
       toast.error(failureFeedback(error));
     },
-    onSettled: (data, _error, { userId }) => {
+    onSettled: (data, error, { userId }) => {
+      const refetches: Promise<unknown>[] = [];
+      // A refused removal means the role this session was built on is out of date, so /me is read again.
+      if (error instanceof AppError && error.status === 403) {
+        refetches.push(queryClient.invalidateQueries({ queryKey: qk.me, exact: true }));
+      }
       // The signed-in user's own removal left this page, and the list now answers 404 for it: it is not read again.
-      if (data !== undefined && isSelf(userId)) return undefined;
+      const leftPage = data !== undefined && isSelf(userId);
       // Only the last removal to settle refetches. An earlier refetch would bring back a member whose removal is
       // still in flight. This mutation still counts as pending here, so a count of one means it is the last.
-      if (queryClient.isMutating({ mutationKey, exact: true }) === 1) {
-        return queryClient.invalidateQueries({ queryKey: key });
+      if (!leftPage && queryClient.isMutating({ mutationKey, exact: true }) === 1) {
+        refetches.push(queryClient.invalidateQueries({ queryKey: key }));
       }
-      return undefined;
+      return Promise.all(refetches);
     },
   });
 }

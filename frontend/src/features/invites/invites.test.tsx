@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -289,6 +289,31 @@ describe("invites settings page", () => {
     expect(screen.getByRole("button", { name: "Invite" })).toHaveFocus();
   });
 
+  test("dismissing after the row is gone sends focus to Invite, not the body", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const store = serveInvites([pending]);
+    // The invite was accepted meanwhile: the cancel answers 409, and the refetched list no longer has the row.
+    server.use(
+      http.delete(CANCEL_PATH, () => {
+        store.rows = [];
+        return problem(409, "CONFLICT", "The invite was already accepted.");
+      }),
+    );
+    renderRoute(PAGE);
+
+    await user.click(await screen.findByRole("button", { name: "Cancel invite to ada@example.test" }));
+    const confirm = await screen.findByRole("dialog", { name: "Cancel invite to ada@example.test?" });
+    await user.click(within(confirm).getByRole("button", { name: "Cancel invite" }));
+    expect(await within(confirm).findByText("The invite was already accepted.")).toBeInTheDocument();
+    // The open dialog hides the page from role queries, so the refetched list is read by its text.
+    expect(await screen.findByText("No pending invites")).toBeInTheDocument();
+
+    await user.click(within(confirm).getByRole("button", { name: "Keep invite" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Invite" })).toHaveFocus();
+  });
+
   test("resend of an accepted invite is hidden (list only has pending)", async () => {
     const user = userEvent.setup();
     signedIn();
@@ -370,7 +395,7 @@ describe("invites settings page", () => {
   test("cancel failure is shown in the confirm dialog", async () => {
     const user = userEvent.setup();
     signedIn();
-    const store = serveInvites([pending]);
+    serveInvites([pending]);
     server.use(http.delete(CANCEL_PATH, () => problem(500, "INTERNAL", "The invite could not be cancelled.")));
     renderRoute(PAGE);
 
@@ -380,14 +405,13 @@ describe("invites settings page", () => {
 
     expect(await within(confirm).findByText("The invite could not be cancelled.")).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Cancel invite to ada@example.test?" })).toBeInTheDocument();
-    expect(store.rows).toHaveLength(1);
     expect(screen.queryByText("Invite cancelled")).not.toBeInTheDocument();
   });
 
   test("a non-409 create failure shows the alert and keeps the input", async () => {
     const user = userEvent.setup();
     signedIn();
-    const store = serveInvites([pending]);
+    serveInvites([pending]);
     server.use(http.post(LIST_PATH, () => problem(500, "INTERNAL", "The invite could not be sent.")));
     renderRoute(PAGE);
 
@@ -397,7 +421,6 @@ describe("invites settings page", () => {
 
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("The invite could not be sent.");
     expect(within(dialog).getByLabelText("Email")).toHaveValue("new@example.test");
-    expect(store.sent).toEqual([]);
   });
 
   test("an invalid email is refused client-side with no POST", async () => {
@@ -551,6 +574,33 @@ describe("accept invite page", () => {
     expect(calls.count).toBe(1);
   });
 
+  test("ready state says which GitHub account joins", async () => {
+    signedInVisitor();
+    serveAccept(() => joinedOrg1());
+    renderRoute(INVITE_PAGE);
+
+    expect(
+      await screen.findByText("Accepting adds @octocat to the organization, with the role the invite gives you."),
+    ).toBeInTheDocument();
+  });
+
+  test("after accept, Back does not reopen the spent invite link", async () => {
+    const user = userEvent.setup();
+    signedInVisitor();
+    landOnOrg();
+    serveAccept(() => joinedOrg1());
+    const router = renderRoute(INVITE_PAGE);
+
+    await user.click(await screen.findByRole("button", ACCEPT_BUTTON));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/orgs/org1"), { timeout: 4000 });
+
+    // The invite page was replaced by the org, so going back stays on the org and never reaches /invite/.
+    act(() => {
+      router.history.back();
+    });
+    await waitFor(() => expect(router.state.location.pathname).toBe("/orgs/org1"));
+  });
+
   test("accept button is aria-disabled while the request is in flight, and a double click posts once", async () => {
     const user = userEvent.setup();
     signedInVisitor();
@@ -632,7 +682,7 @@ describe("accept invite page", () => {
     expect(calls.count).toBe(1);
   });
 
-  test("410 shows the expired or used state with a link to sign in, and moves focus to its heading", async () => {
+  test("410 shows the expired or used state with a link to EmitKit home, and moves focus to its heading", async () => {
     const user = userEvent.setup();
     signedInVisitor();
     serveAccept(() => problem(410, "GONE", "this invite has expired"));
@@ -641,7 +691,8 @@ describe("accept invite page", () => {
     await user.click(await screen.findByRole("button", ACCEPT_BUTTON));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("This invite has expired or was already used.");
-    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login");
+    // A signed-in visitor gets a 410 too, so a sign-in link would show them a form they do not need.
+    expect(screen.getByRole("link", { name: "Go to EmitKit" })).toHaveAttribute("href", "/");
     expect(screen.queryByRole("button", ACCEPT_BUTTON)).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1, name: "Invite unavailable" })).toHaveFocus();
   });

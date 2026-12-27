@@ -85,7 +85,10 @@ export function MembersPage({ orgId, onSelfRemoved }: MembersPageProps) {
         <ConfirmDialog
           open
           onOpenChange={(open) => {
-            if (!open) setPending(null);
+            if (open) return;
+            // A refetch can remove the row while the dialog is open. Its Remove button is then gone, so focus goes to the page.
+            if (!returnFocus.current?.isConnected) returnFocus.current = pageRef.current;
+            setPending(null);
           }}
           title={`Remove ${pending.login}?`}
           description={RETURN_NOTE[pending.roleSource]}

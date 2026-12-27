@@ -84,7 +84,8 @@ export function useAcceptInvite(token: string) {
     },
     onSuccess: async ({ orgId }) => {
       await queryClient.invalidateQueries({ queryKey: qk.me, exact: true });
-      await router.navigate({ to: "/orgs/$orgId", params: { orgId } });
+      // replace: the invite link is spent, so Back must not return to it.
+      await router.navigate({ to: "/orgs/$orgId", params: { orgId }, replace: true });
     },
   });
 }

@@ -60,7 +60,7 @@ export function AcceptInvitePage({ token }: AcceptInvitePageProps) {
     return (
       <Frame title="Invite unavailable" focusTitle>
         <p role="alert" className={NOTICE}>This invite has expired or was already used.</p>
-        <Link to="/login" className={cn(LINK, "self-start")}>Sign in</Link>
+        <Link to="/" className={cn(LINK, "self-start")}>Go to EmitKit</Link>
       </Frame>
     );
   }
@@ -86,9 +86,15 @@ export function AcceptInvitePage({ token }: AcceptInvitePageProps) {
   }
 
   const busy = accept.isPending || accept.isSuccess;
+  // The account that joins is the signed-in one. The generic line covers a session that has no login to show.
+  const login = me.data?.login;
   return (
     <Frame title="Join the organization">
-      <p className="text-sm text-fg-muted">Accepting adds your GitHub account to the organization, with the role the invite gives you.</p>
+      <p className="text-sm text-fg-muted">
+        {login
+          ? `Accepting adds @${login} to the organization, with the role the invite gives you.`
+          : "Accepting adds your GitHub account to the organization, with the role the invite gives you."}
+      </p>
       {accept.isError && <p role="alert" className={NOTICE}>{failureFeedback(accept.error).message}</p>}
       <Button
         className="self-start"

@@ -393,6 +393,30 @@ describe("remove member", () => {
     expect(screen.getByRole("button", { name: "Remove octocat" })).toBeInTheDocument();
   });
 
+  test("a 403 on remove refreshes the session: Remove goes once /me reports a lower role", async () => {
+    const user = userEvent.setup();
+    // The server has demoted the signed-in user. The removal is refused, and /me from then on says VIEWER.
+    let role: Role = "ADMIN";
+    server.use(
+      http.get("/api/v1/me", () =>
+        HttpResponse.json({ ...ADMIN_ME, orgs: [{ ...ADMIN_ME.orgs[0], role }], features: ["INVITES"] }),
+      ),
+      listMembers(MEMBERS),
+      http.delete("/api/v1/orgs/:orgId/members/:userId", () => {
+        role = "VIEWER";
+        return HttpResponse.json(
+          { type: "about:blank", title: "Forbidden", status: 403, code: "FORBIDDEN", detail: "Only org admins can remove members" },
+          { status: 403 },
+        );
+      }),
+    );
+    renderMembers();
+
+    await removeMember(user, "hubot");
+    expect(await screen.findByText("Only org admins can remove members")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryAllByRole("button", { name: /^Remove / })).toHaveLength(0));
+  });
+
   test("Remove is hidden when INVITES is off for the org", async () => {
     server.use(listMembers(MEMBERS));
     const { queryClient } = renderMembers();

@@ -100,7 +100,10 @@ function InvitesSection({ orgId }: { orgId: string }) {
         <ConfirmDialog
           open
           onOpenChange={(open) => {
-            if (!open) setCancelling(null);
+            if (open) return;
+            // A refetch can remove the row while the dialog is open. Its Cancel button is then gone, so focus goes to Invite.
+            if (!cancelReturn.current?.isConnected) cancelReturn.current = inviteButton.current;
+            setCancelling(null);
           }}
           title={`Cancel invite to ${cancelling.email}?`}
           description="The invite link stops working. You can send a new invite later."
