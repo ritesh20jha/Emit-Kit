@@ -1,7 +1,11 @@
 package dev.emitkit.api.config;
 
+import dev.emitkit.api.auth.BearerTokenFilter;
 import dev.emitkit.api.auth.GitHubUserService;
 import dev.emitkit.api.auth.LoginSuccessHandler;
+import dev.emitkit.api.auth.SecurityProblems;
+import dev.emitkit.api.auth.TokenAuthenticator;
+import dev.emitkit.domain.FeatureFlags;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.Filter;
 import jakarta.servlet.http.HttpServletRequest;
@@ -13,7 +17,6 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
-import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -25,6 +28,7 @@ import org.springframework.security.oauth2.client.OAuth2AuthorizedClient;
 import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestRedirectFilter;
 import org.springframework.security.oauth2.client.web.OAuth2AuthorizedClientRepository;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.logout.LogoutFilter;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.csrf.CsrfToken;
@@ -43,13 +47,6 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties({CorsProperties.class, WebProperties.class})
 public class SecurityConfig {
-
-  private static final String UNAUTHENTICATED_BODY =
-      "{\"type\":\"https://emitkit.dev/errors/UNAUTHENTICATED\",\"title\":\"Unauthorized\","
-          + "\"status\":401,\"detail\":\"Authentication is required.\",\"code\":\"UNAUTHENTICATED\"}";
-  private static final String FORBIDDEN_BODY =
-      "{\"type\":\"https://emitkit.dev/errors/FORBIDDEN\",\"title\":\"Forbidden\","
-          + "\"status\":403,\"detail\":\"Access denied.\",\"code\":\"FORBIDDEN\"}";
 
   /** Webhook intake: no session, no CSRF, open to the network (HMAC is checked in HOOK-01). */
   @Bean
@@ -83,7 +80,11 @@ public class SecurityConfig {
         .build();
   }
 
-  /** Browser and API traffic: CSRF cookie for SPAs, CORS allowlist, /api/v1 requires login. */
+  /**
+   * Browser and API traffic: CSRF cookie for SPAs, CORS allowlist, /api/v1 requires login. A
+   * request with an API token is authenticated by {@link BearerTokenFilter} before LogoutFilter, so
+   * a junk token header cannot log a session out.
+   */
   @Bean
   @Order(2)
   public SecurityFilterChain appChain(
@@ -91,11 +92,15 @@ public class SecurityConfig {
       @Qualifier("corsConfigurationSource") CorsConfigurationSource cors,
       GitHubUserService gitHubUserService,
       OAuth2AuthorizedClientRepository authorizedClientRepository,
-      LoginSuccessHandler loginSuccessHandler)
+      LoginSuccessHandler loginSuccessHandler,
+      TokenAuthenticator tokenAuthenticator,
+      FeatureFlags featureFlags)
       throws Exception {
     return http.cors(c -> c.configurationSource(cors))
         .csrf(csrfCustomizer())
         .addFilterAfter(csrfCookieFilter(), CsrfFilter.class)
+        .addFilterBefore(
+            new BearerTokenFilter(tokenAuthenticator, featureFlags), LogoutFilter.class)
         .addFilterBefore(rememberNext(), OAuth2AuthorizationRequestRedirectFilter.class)
         // No saved request: an anonymous 401 must not create a session for a retry.
         .requestCache(cache -> cache.requestCache(new NullRequestCache()))
@@ -149,9 +154,11 @@ public class SecurityConfig {
 
   private static Customizer<CsrfConfigurer<HttpSecurity>> csrfCustomizer() {
     // Plain (unmasked) token handling: the SPA echoes the XSRF-TOKEN cookie value as the header.
+    // A token request carries no session, so it has no CSRF token; the filter authenticates it.
     return csrf ->
         csrf.csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse())
-            .csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler());
+            .csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler())
+            .ignoringRequestMatchers(BearerTokenFilter::isTokenRequest);
   }
 
   /** Touches the CSRF token on every request so the XSRF-TOKEN cookie is always issued. */
@@ -187,13 +194,13 @@ public class SecurityConfig {
   private static void unauthenticated(
       HttpServletRequest request, HttpServletResponse response, AuthenticationException ex)
       throws IOException {
-    writeProblem(response, 401, UNAUTHENTICATED_BODY);
+    SecurityProblems.write(response, 401, SecurityProblems.UNAUTHENTICATED_BODY);
   }
 
   private static void forbidden(
       HttpServletRequest request, HttpServletResponse response, AccessDeniedException ex)
       throws IOException {
-    writeProblem(response, 403, FORBIDDEN_BODY);
+    SecurityProblems.write(response, 403, SecurityProblems.FORBIDDEN_BODY);
   }
 
   /** Answers "no client" to every lookup and drops every save and removal. */
@@ -219,12 +226,5 @@ public class SecurityConfig {
         Authentication principal,
         HttpServletRequest request,
         HttpServletResponse response) {}
-  }
-
-  private static void writeProblem(HttpServletResponse response, int status, String body)
-      throws IOException {
-    response.setStatus(status);
-    response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-    response.getWriter().write(body);
   }
 }

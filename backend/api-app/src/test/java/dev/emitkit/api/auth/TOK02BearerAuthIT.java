@@ -1,8 +1,24 @@
 package dev.emitkit.api.auth;
 
+import static dev.emitkit.domain.Role.ADMIN;
+import static dev.emitkit.domain.RunTrigger.MANUAL;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import dev.emitkit.api.GitHubTestCredentials;
 import dev.emitkit.api.PostgresTestConfig;
@@ -12,16 +28,39 @@ import dev.emitkit.api.access.OrgAccessService;
 import dev.emitkit.api.access.Permission;
 import dev.emitkit.api.auth.TokenAuthentication.TokenPrincipal;
 import dev.emitkit.api.flags.FlagTestSupport;
+import dev.emitkit.api.flags.FlagTestSupport.FlagSwitch;
+import dev.emitkit.api.tokens.TokenGenerator;
 import dev.emitkit.api.tokens.TokenScope;
 import dev.emitkit.common.error.AppException;
 import dev.emitkit.common.error.ErrorCode;
+import dev.emitkit.common.flags.FeatureFlag;
+import dev.emitkit.domain.ApiToken;
+import dev.emitkit.domain.ApiTokenRepository;
+import dev.emitkit.domain.GenerationRun;
+import dev.emitkit.domain.GenerationRunLog;
+import dev.emitkit.domain.GenerationRunLogRepository;
+import dev.emitkit.domain.GenerationRunRepository;
 import dev.emitkit.domain.OAuthAccountRepository;
+import dev.emitkit.domain.OrgMember;
 import dev.emitkit.domain.OrgMemberRepository;
 import dev.emitkit.domain.Organization;
 import dev.emitkit.domain.OrganizationRepository;
+import dev.emitkit.domain.OutputMode;
+import dev.emitkit.domain.Project;
+import dev.emitkit.domain.ProjectConfig;
+import dev.emitkit.domain.ProjectConfigRepository;
 import dev.emitkit.domain.ProjectRepository;
+import dev.emitkit.domain.RoleSource;
+import dev.emitkit.domain.RunStatus;
+import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
+import dev.emitkit.domain.VersionStrategy;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,11 +71,19 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.MockMvcBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.security.test.context.TestSecurityContextHolder;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 /**
- * TOK-02 bearer token auth, at the service level: a token principal on the security context is
- * checked by {@link OrgAccessService} against its org and its scopes.
+ * TOK-02 bearer token auth. The service-level tests check {@link OrgAccessService} against a token
+ * principal on the security context. The MockMvc tests send real {@code Authorization: Bearer ek_}
+ * headers through the security chain.
  */
 @SpringBootTest(
     properties = {
@@ -58,17 +105,43 @@ class TOK02BearerAuthIT {
   }
 
   private static final String TOKEN_ID = "01TOKENTOK02TESTTOKEN0001";
+  private static final String AUTHORIZATION = HttpHeaders.AUTHORIZATION;
+  private static final String SET_COOKIE = HttpHeaders.SET_COOKIE;
+  private static final String PROJECT_RUNS = "/api/v1/projects/{id}/runs";
+  private static final String RUN = "/api/v1/runs/{runId}";
+  private static final String STREAM = "/api/v1/runs/{runId}/logs/stream";
+  private static final String FORBIDDEN_BODY =
+      "{\"type\":\"https://emitkit.dev/errors/FORBIDDEN\",\"title\":\"Forbidden\","
+          + "\"status\":403,\"detail\":\"Access denied.\",\"code\":\"FORBIDDEN\"}";
+  private static final String MISSING_ID = "01MISSINGRUN0000000000000A";
+  private static final String TRIGGER_BODY = "{\"dryRun\":false}";
+  private static final String UNAUTHENTICATED_BODY =
+      "{\"type\":\"https://emitkit.dev/errors/UNAUTHENTICATED\",\"title\":\"Unauthorized\","
+          + "\"status\":401,\"detail\":\"Authentication is required.\",\"code\":\"UNAUTHENTICATED\"}";
+  private static final Instant BASE = Instant.parse("2026-03-01T10:00:00Z");
 
+  @Autowired private MockMvc mvc;
   @Autowired private OrgAccessService orgAccess;
-  @Autowired private ProjectRepository projects;
-  @Autowired private OrgMemberRepository orgMembers;
+  @Autowired private FlagSwitch flags;
   @Autowired private OrganizationRepository organizations;
-  @Autowired private OAuthAccountRepository oauth;
   @Autowired private UserRepository users;
+  @Autowired private OrgMemberRepository orgMembers;
+  @Autowired private ProjectRepository projects;
+  @Autowired private ProjectConfigRepository configs;
+  @Autowired private GenerationRunRepository generationRuns;
+  @Autowired private GenerationRunLogRepository logs;
+  @Autowired private OAuthAccountRepository oauth;
+  @MockitoSpyBean private ApiTokenRepository tokens;
 
   @BeforeEach
   void resetData() {
+    flags.resetAll();
+    flags.set(FeatureFlag.API_TOKENS, true);
+    logs.deleteAllInBatch();
+    generationRuns.deleteAllInBatch();
+    configs.deleteAll();
     projects.deleteAll();
+    tokens.deleteAll();
     orgMembers.deleteAll();
     organizations.deleteAll();
     oauth.deleteAll();
@@ -79,6 +152,8 @@ class TOK02BearerAuthIT {
   void clearSecurityContext() {
     TestSecurityContextHolder.clearContext();
   }
+
+  // ---- OrgAccessService on a token principal -------------------------------------------------
 
   @Test
   void tokenForOwnOrg_requireGrantedPermission_returnsMembershipWithNullUser() {
@@ -129,6 +204,500 @@ class TOK02BearerAuthIT {
             () -> orgAccess.require(acme.getId(), Permission.ORG_VIEW), AppException.class);
 
     assertThat(thrown.code()).isEqualTo(ErrorCode.FORBIDDEN);
+  }
+
+  // ---- OrgAccessService.currentUserIdOrNull() ------------------------------------------------
+
+  @Test
+  void currentUserIdOrNull_tokenGivesNull() {
+    Organization acme = org("acme");
+    signIn(token(acme.getId(), TokenScope.RUNS_READ));
+
+    assertThat(OrgAccessService.currentUserIdOrNull()).isNull();
+  }
+
+  @Test
+  void currentUserIdOrNull_sessionUserGivesTheUserId() {
+    TestSecurityContextHolder.setAuthentication(
+        new OAuth2AuthenticationToken(
+            new EmitKitUser("01SESSIONUSER000000000000A", "octo"), List.of(), "github"));
+
+    assertThat(OrgAccessService.currentUserIdOrNull()).isEqualTo("01SESSIONUSER000000000000A");
+  }
+
+  @Test
+  void currentUserIdOrNull_withoutAuthentication_throwsIllegalState() {
+    TestSecurityContextHolder.clearContext();
+
+    assertThatThrownBy(() -> OrgAccessService.currentUserIdOrNull())
+        .isInstanceOf(IllegalStateException.class);
+  }
+
+  // ---- the bearer filter, through MockMvc ----------------------------------------------------
+
+  @Test
+  void tokenForOtherOrg_projectAndRunRoutes_return404() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Tenant beta = tenant("beta", 2);
+    Seeded acmeToken = seedToken(acme, "runs:read");
+
+    String missingProject =
+        mvc.perform(get(PROJECT_RUNS, MISSING_ID).header(AUTHORIZATION, acmeToken.header()))
+            .andExpect(status().isNotFound())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    MvcResult crossProject =
+        mvc.perform(
+                get(PROJECT_RUNS, beta.project().getId()).header(AUTHORIZATION, acmeToken.header()))
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.detail").value("project not found"))
+            .andReturn();
+    assertThat(withoutInstance(body(crossProject))).isEqualTo(withoutInstance(missingProject));
+
+    String missingRun =
+        mvc.perform(get(RUN, MISSING_ID).header(AUTHORIZATION, acmeToken.header()))
+            .andExpect(status().isNotFound())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    MvcResult crossRun =
+        mvc.perform(get(RUN, beta.run().getId()).header(AUTHORIZATION, acmeToken.header()))
+            .andExpect(status().isNotFound())
+            .andReturn();
+    assertThat(withoutInstance(body(crossRun))).isEqualTo(withoutInstance(missingRun));
+  }
+
+  @Test
+  void validToken_authenticatesAsTokenPrincipal() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, "runs:read");
+
+    mvc.perform(get(PROJECT_RUNS, acme.project().getId()).header(AUTHORIZATION, token.header()))
+        .andExpect(status().isOk());
+  }
+
+  @Test
+  void bearerTokenRequest_skipsCsrf() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, "runs:read");
+
+    // runs:read cannot trigger a run, so the answer is the permission 403, not the CSRF "Access
+    // denied." body. Task 4 makes the runs:trigger POST succeed.
+    mvc.perform(
+            post(PROJECT_RUNS, acme.project().getId())
+                .header(AUTHORIZATION, token.header())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(TRIGGER_BODY))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.detail").value("token scope does not allow RUN_TRIGGER"));
+  }
+
+  @Test
+  void tokenRequest_createsNoSession() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, "runs:read");
+
+    MvcResult result =
+        mvc.perform(get(PROJECT_RUNS, acme.project().getId()).header(AUTHORIZATION, token.header()))
+            .andExpect(status().isOk())
+            .andReturn();
+
+    List<String> sessionCookies =
+        result.getResponse().getHeaders(SET_COOKIE).stream()
+            .filter(cookie -> cookie.startsWith("SESSION="))
+            .toList();
+    assertThat(sessionCookies).isEmpty();
+  }
+
+  @Test
+  void wrongSecret_returns401() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, "runs:read");
+
+    mvc.perform(
+            get(PROJECT_RUNS, acme.project().getId())
+                .header(AUTHORIZATION, flipLastChar(token.header())))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+  }
+
+  @Test
+  void malformedToken_returns401() throws Exception {
+    Tenant acme = tenant("acme", 1);
+
+    mvc.perform(get(PROJECT_RUNS, acme.project().getId()).header(AUTHORIZATION, "Bearer ek_short"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+  }
+
+  @Test
+  void unknownPrefix_returns401() throws Exception {
+    Tenant acme = tenant("acme", 1);
+
+    mvc.perform(
+            get(PROJECT_RUNS, acme.project().getId())
+                .header(AUTHORIZATION, "Bearer ek_ZZZZZZZZ_" + "A".repeat(32)))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+  }
+
+  @Test
+  void revokedToken_returns401() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, "runs:read");
+    revoke(token.id());
+
+    mvc.perform(get(PROJECT_RUNS, acme.project().getId()).header(AUTHORIZATION, token.header()))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+  }
+
+  @Test
+  void expiredToken_returns401() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = saveToken(acme, Instant.parse("2020-01-01T00:00:00Z"), "runs:read");
+
+    mvc.perform(get(PROJECT_RUNS, acme.project().getId()).header(AUTHORIZATION, token.header()))
+        .andExpect(status().isUnauthorized())
+        .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+  }
+
+  @Test
+  void nonEkBearer_isIgnored_andSessionRulesApply() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    clearInvocations(tokens);
+
+    mvc.perform(get(PROJECT_RUNS, acme.project().getId()).header(AUTHORIZATION, "Bearer foo"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(content().string(UNAUTHENTICATED_BODY));
+    verify(tokens, never()).findByPrefix(anyString());
+  }
+
+  @Test
+  void unknownStoredScope_isIgnored_notA500() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = saveToken(acme, null, "runs:read", "legacy:x");
+
+    mvc.perform(get(PROJECT_RUNS, acme.project().getId()).header(AUTHORIZATION, token.header()))
+        .andExpect(status().isOk());
+    // Only runs:read survived, so the trigger is still refused by permission.
+    mvc.perform(
+            post(PROJECT_RUNS, acme.project().getId())
+                .header(AUTHORIZATION, token.header())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(TRIGGER_BODY))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.detail").value("token scope does not allow RUN_TRIGGER"));
+  }
+
+  @Test
+  void tokenFlagOff_returns404() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, "runs:read");
+    flags.set(FeatureFlag.API_TOKENS, false);
+
+    // The filter answers, so the controller's own "project not found" never appears.
+    mvc.perform(get(PROJECT_RUNS, acme.project().getId()).header(AUTHORIZATION, token.header()))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.code").value("NOT_FOUND"))
+        .andExpect(jsonPath("$.detail").value("Not found."));
+  }
+
+  @Test
+  void tokenFlagOnForOtherOrgOnly_returns404() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Tenant beta = tenant("beta", 2);
+    Seeded acmeToken = seedToken(acme, "runs:read");
+    Seeded betaToken = seedToken(beta, "runs:read");
+    flags.allowOrgs(FeatureFlag.API_TOKENS, beta.org().getId());
+
+    mvc.perform(get(PROJECT_RUNS, acme.project().getId()).header(AUTHORIZATION, acmeToken.header()))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.detail").value("Not found."));
+    mvc.perform(get(PROJECT_RUNS, beta.project().getId()).header(AUTHORIZATION, betaToken.header()))
+        .andExpect(status().isOk());
+  }
+
+  @Test
+  void invalidBearer_doesNotFallBackToSession() throws Exception {
+    // The session user is an admin of the project's org, so a fallback to it would answer 200.
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, "runs:read");
+
+    mvc.perform(
+            get(PROJECT_RUNS, acme.project().getId())
+                .with(signedInAs(acme.owner()))
+                .header(AUTHORIZATION, flipLastChar(token.header())))
+        .andExpect(status().isUnauthorized())
+        .andExpect(content().string(UNAUTHENTICATED_BODY));
+  }
+
+  @Test
+  void validBearer_withSessionCookie_actsAsTokenNotUser() throws Exception {
+    // The session is an admin of beta; the token is for acme. The token context replaces the
+    // session, so beta's project is not visible to the request.
+    Tenant acme = tenant("acme", 1);
+    Tenant beta = tenant("beta", 2);
+    Seeded acmeToken = seedToken(acme, "runs:read");
+
+    mvc.perform(
+            get(PROJECT_RUNS, beta.project().getId())
+                .with(signedInAs(beta.owner()))
+                .header(AUTHORIZATION, acmeToken.header()))
+        .andExpect(status().isNotFound())
+        .andExpect(jsonPath("$.detail").value("project not found"));
+  }
+
+  @Test
+  void sessionRequest_withoutBearer_stillNeedsCsrf() throws Exception {
+    Tenant acme = tenant("acme", 1);
+
+    mvc.perform(
+            post(PROJECT_RUNS, acme.project().getId())
+                .with(signedInAs(acme.owner()))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(TRIGGER_BODY))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.detail").value("Access denied."));
+  }
+
+  @Test
+  void tokenOutsideAllowlist_returns403() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, "runs:read", "specs:write");
+    String orgId = acme.org().getId();
+
+    mvc.perform(get("/api/v1/orgs/{orgId}/projects", orgId).header(AUTHORIZATION, token.header()))
+        .andExpect(status().isForbidden())
+        .andExpect(content().string(FORBIDDEN_BODY));
+    mvc.perform(get("/api/v1/me").header(AUTHORIZATION, token.header()))
+        .andExpect(status().isForbidden())
+        .andExpect(content().string(FORBIDDEN_BODY));
+    mvc.perform(get("/api/v1/orgs/{orgId}/tokens", orgId).header(AUTHORIZATION, token.header()))
+        .andExpect(status().isForbidden())
+        .andExpect(content().string(FORBIDDEN_BODY));
+    mvc.perform(post("/api/v1/lint").header(AUTHORIZATION, token.header()))
+        .andExpect(status().isForbidden())
+        .andExpect(content().string(FORBIDDEN_BODY));
+  }
+
+  @Test
+  void errorBodies_doNotRevealWhichCheckFailed() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded valid = seedToken(acme, "runs:read");
+    Seeded revoked = seedToken(acme, "runs:read");
+    revoke(revoked.id());
+    Seeded expired = saveToken(acme, Instant.parse("2020-01-01T00:00:00Z"), "runs:read");
+    String projectId = acme.project().getId();
+
+    List<String> bodies = new ArrayList<>();
+    bodies.add(bodyOfRejected(projectId, flipLastChar(valid.header())));
+    bodies.add(bodyOfRejected(projectId, "Bearer ek_ZZZZZZZZ_" + "A".repeat(32)));
+    bodies.add(bodyOfRejected(projectId, revoked.header()));
+    bodies.add(bodyOfRejected(projectId, expired.header()));
+
+    assertThat(bodies).containsOnly(UNAUTHENTICATED_BODY);
+  }
+
+  @Test
+  void sseLogStream_withToken_completes() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    storeLogs(acme.run().getId(), 1, 3);
+    Seeded token = seedToken(acme, "runs:read");
+
+    MvcResult stream =
+        mvc.perform(
+                get(STREAM, acme.run().getId())
+                    .header(AUTHORIZATION, token.header())
+                    .accept(MediaType.TEXT_EVENT_STREAM))
+            .andExpect(request().asyncStarted())
+            .andReturn();
+    await(() -> body(stream).contains("event:done"));
+    assertCompleted(stream);
+
+    // The async dispatch runs through the chain again and is not rejected.
+    mvc.perform(asyncDispatch(stream)).andExpect(status().isOk());
+    assertThat(body(stream)).contains("event:done").doesNotContain("UNAUTHENTICATED");
+  }
+
+  /** R10: a token revoked before the async dispatch does not write into or continue the stream. */
+  @Test
+  void tokenRevokedMidStream_asyncDispatchWritesNothing() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    storeLogs(acme.run().getId(), 1, 3);
+    Seeded token = seedToken(acme, "runs:read");
+
+    MvcResult stream =
+        mvc.perform(
+                get(STREAM, acme.run().getId())
+                    .header(AUTHORIZATION, token.header())
+                    .accept(MediaType.TEXT_EVENT_STREAM))
+            .andExpect(request().asyncStarted())
+            .andReturn();
+    await(() -> body(stream).contains("event:done"));
+    assertCompleted(stream);
+    String before = body(stream);
+
+    revoke(token.id());
+    mvc.perform(asyncDispatch(stream)).andExpect(status().isOk());
+
+    assertThat(body(stream)).isEqualTo(before).doesNotContain("UNAUTHENTICATED");
+  }
+
+  @Test
+  void tokenRequest_cannotReachLogout() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, "runs:read");
+
+    // A valid token on the logout route is outside the allowlist: 403, and no logout happens.
+    MvcResult valid =
+        mvc.perform(
+                post("/api/v1/logout")
+                    .with(signedInAs(acme.owner()))
+                    .header(AUTHORIZATION, token.header()))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.detail").value("Access denied."))
+            .andReturn();
+    assertThat(sessionCookies(valid)).isEmpty();
+
+    // A junk Bearer ek_ value is rejected before LogoutFilter, so the session cannot be ended.
+    MvcResult junk =
+        mvc.perform(
+                post("/api/v1/logout")
+                    .with(signedInAs(acme.owner()))
+                    .header(AUTHORIZATION, "Bearer ek_short"))
+            .andExpect(status().isUnauthorized())
+            .andExpect(content().string(UNAUTHENTICATED_BODY))
+            .andReturn();
+    assertThat(sessionCookies(junk)).isEmpty();
+  }
+
+  // ---- helpers -------------------------------------------------------------------------------
+
+  /** A token row and the header that carries its plaintext. */
+  private record Seeded(String id, String header) {}
+
+  /** An org with one admin owner, one project and one finished run. */
+  private record Tenant(Organization org, User owner, Project project, GenerationRun run) {}
+
+  private Tenant tenant(String slug, long githubId) {
+    Organization org =
+        organizations.save(new Organization(null, null, "vcs-" + slug, slug, slug, false, null));
+    User owner = user(githubId, slug + "-owner");
+    orgMembers.save(new OrgMember(org.getId(), owner.getId(), ADMIN, RoleSource.SYNC));
+    Project project =
+        projects.save(
+            new Project(
+                null,
+                org.getId(),
+                slug + "/widgets",
+                "openapi.yaml",
+                "main",
+                OutputMode.APPEND,
+                owner.getId()));
+    ProjectConfig config =
+        configs.save(
+            new ProjectConfig(
+                null, project.getId(), 1, VersionStrategy.EMITKIT_MANAGED, owner.getId()));
+    GenerationRun run =
+        new GenerationRun(
+            null, project.getId(), config.getId(), MANUAL, false, BASE.plusSeconds(1));
+    run.setStatus(RunStatus.SUCCESS);
+    run.setFinishedAt(BASE);
+    return new Tenant(org, owner, project, generationRuns.saveAndFlush(run));
+  }
+
+  private User user(long githubId, String login) {
+    return users.save(
+        new User(null, githubId, login, null, null, "https://avatars.example.com/u/" + githubId));
+  }
+
+  private Seeded seedToken(Tenant tenant, String... scopes) {
+    return saveToken(tenant, null, scopes);
+  }
+
+  /** Stores a token row for the tenant's org, with the plaintext the caller would send. */
+  private Seeded saveToken(Tenant tenant, @Nullable Instant expiresAt, String... scopes) {
+    TokenGenerator.GeneratedToken generated = TokenGenerator.generate();
+    ApiToken row =
+        tokens.save(
+            new ApiToken(
+                null,
+                tenant.org().getId(),
+                "ci",
+                generated.hash(),
+                generated.prefix(),
+                List.of(scopes),
+                tenant.owner().getId(),
+                Instant.now(),
+                expiresAt));
+    return new Seeded(row.getId(), "Bearer " + generated.plaintext());
+  }
+
+  private void revoke(String tokenId) {
+    ApiToken row = tokens.findById(tokenId).orElseThrow();
+    row.revoke(Instant.now());
+    tokens.saveAndFlush(row);
+  }
+
+  /** The header with its last secret character changed: the same prefix, a wrong secret. */
+  private static String flipLastChar(String header) {
+    char last = header.charAt(header.length() - 1);
+    return header.substring(0, header.length() - 1) + (last == 'a' ? 'b' : 'a');
+  }
+
+  /** The body of a request that must be rejected with 401 for the given bearer header. */
+  private String bodyOfRejected(String projectId, String header) throws Exception {
+    return mvc.perform(get(PROJECT_RUNS, projectId).header(AUTHORIZATION, header))
+        .andExpect(status().isUnauthorized())
+        .andReturn()
+        .getResponse()
+        .getContentAsString();
+  }
+
+  /** The body without its {@code instance} member, which echoes the request path. */
+  private static String withoutInstance(String body) {
+    return body.replaceAll("\"instance\":\"[^\"]*\",?", "");
+  }
+
+  private static List<String> sessionCookies(MvcResult result) {
+    return result.getResponse().getHeaders(SET_COOKIE).stream()
+        .filter(cookie -> cookie.startsWith("SESSION="))
+        .toList();
+  }
+
+  private void storeLogs(String runId, int from, int to) {
+    List<GenerationRunLog> lines = new ArrayList<>();
+    for (int seq = from; seq <= to; seq++) {
+      lines.add(
+          new GenerationRunLog(runId, seq, BASE.plusSeconds(seq), "INFO", null, "line " + seq));
+    }
+    logs.saveAll(lines);
+  }
+
+  private static RequestPostProcessor signedInAs(User user) {
+    return authentication(
+        new OAuth2AuthenticationToken(
+            new EmitKitUser(user.getId(), user.getLogin()), List.of(), "github"));
+  }
+
+  private static String body(MvcResult result) {
+    return new String(result.getResponse().getContentAsByteArray(), UTF_8);
+  }
+
+  /** The stream has ended: the emitter completed, so the async request has a result. */
+  private static void assertCompleted(MvcResult stream) throws Exception {
+    assertThat(stream.getAsyncResult(5_000)).isNull();
+  }
+
+  /** Waits up to ten seconds for the condition, and fails if it never holds. */
+  private static void await(BooleanSupplier condition) throws InterruptedException {
+    long deadline = System.nanoTime() + 10_000_000_000L;
+    while (!condition.getAsBoolean() && System.nanoTime() < deadline) {
+      Thread.sleep(20);
+    }
+    assertThat(condition.getAsBoolean()).isTrue();
   }
 
   private static void signIn(TokenAuthentication authentication) {

@@ -15,6 +15,7 @@ import dev.emitkit.api.analytics.AnalyticsService;
 import dev.emitkit.api.audit.AuditQueryService;
 import dev.emitkit.api.auth.GitHubUserService;
 import dev.emitkit.api.auth.LoginSuccessHandler;
+import dev.emitkit.api.auth.TokenAuthenticator;
 import dev.emitkit.api.config.SecurityConfig;
 import dev.emitkit.api.error.ProblemDetailsAdvice;
 import dev.emitkit.api.invites.InviteService;
@@ -95,6 +96,7 @@ class CON02ContractTest {
   @MockitoBean private GitHubUserService gitHubUserService;
   @MockitoBean private LoginSuccessHandler loginSuccessHandler;
   @MockitoBean private FeatureFlags flags;
+  @MockitoBean private TokenAuthenticator tokenAuthenticator;
   @MockitoBean private UserRepository users;
   @MockitoBean private OrgMemberRepository orgMembers;
   @MockitoBean private OrganizationRepository organizations;
