@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { components } from "@/lib/api/generated/schema";
+import { resetLoginRedirectForTests } from "@/lib/api/client";
 import type { FeatureFlag } from "@/lib/features";
 import { defaultMe } from "@/test/msw/handlers/me";
 import { orgHandlers } from "@/test/msw/handlers/org";
@@ -420,11 +421,10 @@ const ACCEPT_BUTTON = { name: "Accept invite" };
 const ORG1_MEMBERSHIP = { orgId: "org1", name: "Acme", slug: "acme", isPersonal: false, role: "EDITOR" as const };
 
 /** A signed-in visitor who is not yet in org1. `failAfterJoin` makes /me fail once the accept has gone through. */
-function signedInVisitor({ failAfterJoin = false, log = [] as string[] } = {}) {
+function signedInVisitor({ failAfterJoin = false } = {}) {
   const store = { member: false };
   server.use(
     http.get(ME_PATH, () => {
-      log.push("me");
       if (store.member && failAfterJoin) return problem(500, "INTERNAL", "Could not load your account.");
       return HttpResponse.json({ ...defaultMe, orgs: store.member ? [ORG1_MEMBERSHIP] : [] });
     }),
@@ -451,8 +451,28 @@ function landOnOrg() {
   server.use(...orgHandlers);
 }
 
+/** Points the page at `path` and replaces window.location with a settable stand-in, so a redirect shows up in href. */
+function stubLocationAt(path: string) {
+  window.history.pushState({}, "", path);
+  const location = { pathname: window.location.pathname, search: window.location.search, href: window.location.href };
+  vi.stubGlobal("location", location);
+  return location;
+}
+
 describe("accept invite page", () => {
+  beforeEach(() => {
+    resetLoginRedirectForTests();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetLoginRedirectForTests();
+    window.history.pushState({}, "", "/");
+  });
+
   test("signed out: explains the invite and links to GitHub sign-in with next=/invite/{token}", async () => {
+    const location = stubLocationAt(INVITE_PAGE);
+    const before = location.href;
     server.use(http.get(ME_PATH, () => problem(401, "UNAUTHENTICATED", "Your session ended.")));
     const router = renderRoute(INVITE_PAGE);
 
@@ -460,6 +480,41 @@ describe("accept invite page", () => {
     expect(screen.getByRole("link", { name: "Sign in with GitHub" })).toHaveAttribute("href", SIGN_IN);
     expect(screen.queryByRole("button", ACCEPT_BUTTON)).not.toBeInTheDocument();
     expect(router.state.location.pathname).toBe(INVITE_PAGE);
+    expect(location.href).toBe(before);
+  });
+
+  test("signed out: the /me 401 does not redirect to /login", async () => {
+    const location = stubLocationAt(INVITE_PAGE);
+    const before = location.href;
+    server.use(http.get(ME_PATH, () => problem(401, "UNAUTHENTICATED", "Your session ended.")));
+    renderRoute(INVITE_PAGE);
+
+    expect(await screen.findByRole("link", { name: "Sign in with GitHub" })).toBeInTheDocument();
+    expect(location.href).toBe(before);
+  });
+
+  test("signed out: returning to the tab does not refetch /me, so the card does not flash to a skeleton", async () => {
+    const location = stubLocationAt(INVITE_PAGE);
+    const before = location.href;
+    const reads = { count: 0 };
+    server.use(
+      http.get(ME_PATH, () => {
+        reads.count += 1;
+        return problem(401, "UNAUTHENTICATED", "Your session ended.");
+      }),
+    );
+    renderRoute(INVITE_PAGE);
+    expect(await screen.findByRole("link", { name: "Sign in with GitHub" })).toBeInTheDocument();
+
+    // TanStack refetches stale queries when the document becomes visible again.
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+    window.dispatchEvent(new Event("visibilitychange"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    delete (document as { visibilityState?: string }).visibilityState;
+
+    expect(reads.count).toBe(1);
+    expect(screen.getByRole("link", { name: "Sign in with GitHub" })).toBeInTheDocument();
+    expect(location.href).toBe(before);
   });
 
   test("signed in: Accept posts once and redirects to the org on success", async () => {
@@ -475,7 +530,7 @@ describe("accept invite page", () => {
     expect(calls.count).toBe(1);
   });
 
-  test("accept button is disabled while the request is in flight, and a double click posts once", async () => {
+  test("accept button is aria-disabled while the request is in flight, and a double click posts once", async () => {
     const user = userEvent.setup();
     signedInVisitor();
     landOnOrg();
@@ -491,21 +546,38 @@ describe("accept invite page", () => {
 
     await user.dblClick(await screen.findByRole("button", ACCEPT_BUTTON));
 
-    await waitFor(() => expect(screen.getByRole("button", ACCEPT_BUTTON)).toBeDisabled());
+    await waitFor(() => expect(screen.getByRole("button", ACCEPT_BUTTON)).toHaveAttribute("aria-disabled", "true"));
     expect(calls.count).toBe(1);
     release();
     await waitFor(() => expect(router.state.location.pathname).toBe("/orgs/org1"), { timeout: 4000 });
     expect(calls.count).toBe(1);
   });
 
-  test("success refetches /me before navigating to the org", async () => {
+  test("success waits for the /me refetch before navigating to the org", async () => {
     const user = userEvent.setup();
     const log: string[] = [];
-    const visitor = signedInVisitor({ log });
+    const store = { member: false };
+    // Reads made after the accept. Page-load reads are not counted: their number varies with timing.
+    const afterJoin = { count: 0 };
+    let releaseMe: () => void = () => {};
+    const meHeld = new Promise<void>((resolve) => {
+      releaseMe = resolve;
+    });
     landOnOrg();
+    server.use(
+      http.get(ME_PATH, async () => {
+        log.push("me");
+        if (store.member) {
+          afterJoin.count += 1;
+          // The read after the accept is held until the test releases it.
+          await meHeld;
+        }
+        return HttpResponse.json({ ...defaultMe, orgs: store.member ? [ORG1_MEMBERSHIP] : [] });
+      }),
+    );
     serveAccept(() => {
       log.push("accept");
-      visitor.member = true;
+      store.member = true;
       return joinedOrg1();
     });
     const router = renderRoute(INVITE_PAGE);
@@ -515,9 +587,14 @@ describe("accept invite page", () => {
 
     await user.click(await screen.findByRole("button", ACCEPT_BUTTON));
 
+    await waitFor(() => expect(afterJoin.count).toBe(1));
+    expect(router.state.location.pathname).toBe(INVITE_PAGE);
+    expect(screen.getByRole("button", ACCEPT_BUTTON)).toHaveAttribute("aria-disabled", "true");
+    expect(log).not.toContain("navigate");
+
+    releaseMe();
     await waitFor(() => expect(router.state.location.pathname).toBe("/orgs/org1"), { timeout: 4000 });
     const afterAccept = log.slice(log.indexOf("accept"));
-    expect(afterAccept).toContain("me");
     expect(afterAccept.indexOf("me")).toBeLessThan(afterAccept.indexOf("navigate"));
   });
 
@@ -534,7 +611,7 @@ describe("accept invite page", () => {
     expect(calls.count).toBe(1);
   });
 
-  test("410 shows the expired or used state with a link to sign in", async () => {
+  test("410 shows the expired or used state with a link to sign in, and moves focus to its heading", async () => {
     const user = userEvent.setup();
     signedInVisitor();
     serveAccept(() => problem(410, "GONE", "this invite has expired"));
@@ -545,19 +622,18 @@ describe("accept invite page", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("This invite has expired or was already used.");
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login");
     expect(screen.queryByRole("button", ACCEPT_BUTTON)).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Invite unavailable" })).toHaveFocus();
   });
 
-  test("409 shows already-a-member with a link to the org", async () => {
+  test("409 shows already-a-member as a neutral status with a link to the org", async () => {
     const user = userEvent.setup();
     signedInVisitor();
-    serveAccept(() =>
-      problem(409, "CONFLICT", "you are already a member of this organization", { orgId: "org1" }),
-    );
+    serveAccept(() => problem(409, "CONFLICT", "you are already a member of this organization", { orgId: "org1" }));
     renderRoute(INVITE_PAGE);
 
     await user.click(await screen.findByRole("button", ACCEPT_BUTTON));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("You are already a member of this organization.");
+    expect(await screen.findByText("You are already a member of this organization.")).toHaveAttribute("role", "status");
     expect(screen.getByRole("link", { name: "Go to the organization" })).toHaveAttribute("href", "/orgs/org1");
     expect(screen.queryByRole("button", ACCEPT_BUTTON)).not.toBeInTheDocument();
   });
@@ -587,6 +663,8 @@ describe("accept invite page", () => {
 
   test("a 401 from accept (session ended on the page) shows the signed-out state, not a dead end", async () => {
     const user = userEvent.setup();
+    const location = stubLocationAt(INVITE_PAGE);
+    const before = location.href;
     signedInVisitor();
     serveAccept(() => problem(401, "UNAUTHENTICATED", "Your session ended."));
     const router = renderRoute(INVITE_PAGE);
@@ -595,6 +673,7 @@ describe("accept invite page", () => {
 
     expect(await screen.findByRole("link", { name: "Sign in with GitHub" })).toHaveAttribute("href", SIGN_IN);
     expect(router.state.location.pathname).toBe(INVITE_PAGE);
+    expect(location.href).toBe(before);
   });
 
   test("another accept failure shows its message and Accept still retries", async () => {
