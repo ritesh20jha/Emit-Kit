@@ -9,6 +9,7 @@ import dev.emitkit.domain.ApiTokenRepository;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.EnumSet;
 import java.util.Optional;
@@ -27,6 +28,9 @@ import org.springframework.stereotype.Component;
 public class TokenAuthenticator {
 
   private static final Logger LOG = LoggerFactory.getLogger(TokenAuthenticator.class);
+
+  /** last_used_at is rewritten only when the stored value is older than this. */
+  private static final Duration USE_WRITE_WINDOW = Duration.ofMinutes(1);
 
   /** {@code ek_} and the 8-character prefix, then {@code _} and the 32-character secret. */
   private static final Pattern FORMAT = Pattern.compile("ek_([0-9A-Za-z]{8})_([0-9A-Za-z]{32})");
@@ -59,6 +63,17 @@ public class TokenAuthenticator {
       }
     }
     return Optional.empty();
+  }
+
+  /**
+   * Records a use of the token for {@code last_used_at}. The row is written at most once a minute,
+   * so a busy token does not write on every request.
+   *
+   * @param tokenId the id of the token that just authenticated
+   */
+  public void recordUse(String tokenId) {
+    Instant now = clock.instant();
+    tokens.touchLastUsed(tokenId, now, now.minus(USE_WRITE_WINDOW));
   }
 
   private static Optional<TokenPrincipal> active(ApiToken token, Instant now) {

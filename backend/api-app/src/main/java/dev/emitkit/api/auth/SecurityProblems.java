@@ -16,6 +16,9 @@ public final class SecurityProblems {
   public static final String FORBIDDEN_BODY =
       "{\"type\":\"https://emitkit.dev/errors/FORBIDDEN\",\"title\":\"Forbidden\","
           + "\"status\":403,\"detail\":\"Access denied.\",\"code\":\"FORBIDDEN\"}";
+  public static final String RATE_LIMITED_BODY =
+      "{\"type\":\"https://emitkit.dev/errors/RATE_LIMITED\",\"title\":\"Too Many Requests\","
+          + "\"status\":429,\"detail\":\"Rate limit exceeded.\",\"code\":\"RATE_LIMITED\"}";
   public static final String NOT_FOUND_BODY =
       "{\"type\":\"https://emitkit.dev/errors/NOT_FOUND\",\"title\":\"Not Found\","
           + "\"status\":404,\"detail\":\"Not found.\",\"code\":\"NOT_FOUND\"}";

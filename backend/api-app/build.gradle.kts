@@ -26,6 +26,11 @@ dependencies {
     implementation(libs.java.diff.utils)
     implementation(libs.shedlock.spring)
     implementation(libs.shedlock.provider.jdbc.template)
+    // Per-token rate limit (TOK-02): bucket4j over the Lettuce client it builds itself.
+    implementation(libs.bucket4j.core)
+    implementation(libs.bucket4j.lettuce)
+    implementation(libs.lettuce.core)
+    implementation(libs.spring.boot.data.redis)
 
     testImplementation(libs.spring.boot.starter.webmvc.test)
     testImplementation(libs.spring.security.test)

@@ -5,6 +5,7 @@ import dev.emitkit.api.auth.GitHubUserService;
 import dev.emitkit.api.auth.LoginSuccessHandler;
 import dev.emitkit.api.auth.SecurityProblems;
 import dev.emitkit.api.auth.TokenAuthenticator;
+import dev.emitkit.api.auth.TokenRateLimiter;
 import dev.emitkit.domain.FeatureFlags;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.Filter;
@@ -94,13 +95,15 @@ public class SecurityConfig {
       OAuth2AuthorizedClientRepository authorizedClientRepository,
       LoginSuccessHandler loginSuccessHandler,
       TokenAuthenticator tokenAuthenticator,
+      TokenRateLimiter tokenRateLimiter,
       FeatureFlags featureFlags)
       throws Exception {
     return http.cors(c -> c.configurationSource(cors))
         .csrf(csrfCustomizer())
         .addFilterAfter(csrfCookieFilter(), CsrfFilter.class)
         .addFilterBefore(
-            new BearerTokenFilter(tokenAuthenticator, featureFlags), LogoutFilter.class)
+            new BearerTokenFilter(tokenAuthenticator, featureFlags, tokenRateLimiter),
+            LogoutFilter.class)
         .addFilterBefore(rememberNext(), OAuth2AuthorizationRequestRedirectFilter.class)
         // No saved request: an anonymous 401 must not create a session for a retry.
         .requestCache(cache -> cache.requestCache(new NullRequestCache()))

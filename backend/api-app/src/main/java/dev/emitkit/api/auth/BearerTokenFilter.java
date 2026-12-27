@@ -9,11 +9,13 @@ import dev.emitkit.api.auth.TokenAuthentication.TokenPrincipal;
 import dev.emitkit.common.flags.FeatureFlag;
 import dev.emitkit.domain.AuditActorType;
 import dev.emitkit.domain.FeatureFlags;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.http.HttpHeaders;
@@ -38,12 +40,17 @@ public final class BearerTokenFilter extends OncePerRequestFilter {
   private static final List<String> ALLOWED_PREFIXES =
       List.of("/api/v1/projects/", "/api/v1/runs/", "/api/v1/versions/", "/api/v1/publish-jobs/");
 
+  private static final long NANOS_PER_SECOND = 1_000_000_000L;
+
   private final TokenAuthenticator authenticator;
   private final FeatureFlags featureFlags;
+  private final TokenRateLimiter rateLimiter;
 
-  public BearerTokenFilter(TokenAuthenticator authenticator, FeatureFlags featureFlags) {
+  public BearerTokenFilter(
+      TokenAuthenticator authenticator, FeatureFlags featureFlags, TokenRateLimiter rateLimiter) {
     this.authenticator = authenticator;
     this.featureFlags = featureFlags;
+    this.rateLimiter = rateLimiter;
   }
 
   /**
@@ -85,12 +92,24 @@ public final class BearerTokenFilter extends OncePerRequestFilter {
       reject(response, 404, NOT_FOUND_BODY);
       return;
     }
-    // The rate limit is checked here, between the flag and the path check.
+    // The async dispatch of an SSE stream is the same request, so it takes no token from the bucket
+    // and does not write last_used_at again.
+    boolean initialDispatch = request.getDispatcherType() != DispatcherType.ASYNC;
+    if (initialDispatch) {
+      Optional<Duration> wait = rateLimiter.tryConsume(token.tokenId());
+      if (wait.isPresent()) {
+        response.setHeader(HttpHeaders.RETRY_AFTER, String.valueOf(retryAfterSeconds(wait.get())));
+        reject(response, 429, SecurityProblems.RATE_LIMITED_BODY);
+        return;
+      }
+    }
     if (!isAllowedPath(request)) {
       reject(response, 403, FORBIDDEN_BODY);
       return;
     }
-    // last_used_at is written here, on the first dispatch only.
+    if (initialDispatch) {
+      authenticator.recordUse(token.tokenId());
+    }
     SecurityContext context = SecurityContextHolder.createEmptyContext();
     context.setAuthentication(new TokenAuthentication(token));
     SecurityContextHolder.setContext(context);
@@ -114,6 +133,12 @@ public final class BearerTokenFilter extends OncePerRequestFilter {
     }
     String path = uri.substring(contextPath.length());
     return ALLOWED_PREFIXES.stream().anyMatch(path::startsWith);
+  }
+
+  /** The Retry-After value: whole seconds, rounded up, and never less than one. */
+  static long retryAfterSeconds(Duration wait) {
+    long seconds = (wait.toNanos() + NANOS_PER_SECOND - 1) / NANOS_PER_SECOND;
+    return Math.max(1L, seconds);
   }
 
   /**

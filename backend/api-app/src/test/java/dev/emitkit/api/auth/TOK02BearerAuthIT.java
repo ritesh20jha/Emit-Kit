@@ -8,9 +8,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
@@ -60,6 +62,7 @@ import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
 import dev.emitkit.domain.VersionStrategy;
 import jakarta.servlet.FilterChain;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -77,15 +80,20 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.MockMvcBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.security.test.context.TestSecurityContextHolder;
+import org.springframework.session.Session;
+import org.springframework.session.SessionRepository;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.web.filter.ForwardedHeaderFilter;
 
@@ -141,6 +149,14 @@ class TOK02BearerAuthIT {
   @Autowired private GenerationRunLogRepository logs;
   @Autowired private OAuthAccountRepository oauth;
   @MockitoSpyBean private ApiTokenRepository tokens;
+  @MockitoSpyBean private TokenRateLimiter rateLimiter;
+  @Autowired private StringRedisTemplate redis;
+
+  @SuppressWarnings({"rawtypes", "unchecked"})
+  @Autowired
+  private SessionRepository sessions;
+
+  @Autowired private JdbcClient jdbc;
 
   @BeforeEach
   void resetData() {
@@ -306,17 +322,30 @@ class TOK02BearerAuthIT {
   void tokenRequest_createsNoSession() throws Exception {
     Tenant acme = tenant("acme", 1);
     Seeded token = seedToken(acme, "runs:read");
+    Set<String> sessionKeysBefore = sessionKeys();
 
     MvcResult result =
         mvc.perform(get(PROJECT_RUNS, acme.project().getId()).header(AUTHORIZATION, token.header()))
             .andExpect(status().isOk())
             .andReturn();
 
-    List<String> sessionCookies =
-        result.getResponse().getHeaders(SET_COOKIE).stream()
-            .filter(cookie -> cookie.startsWith("SESSION="))
-            .toList();
-    assertThat(sessionCookies).isEmpty();
+    assertThat(sessionCookies(result)).isEmpty();
+    assertThat(sessionKeys()).isEqualTo(sessionKeysBefore);
+  }
+
+  /**
+   * The control for the test above: a session written through Spring Session shows up in the key
+   * check, so an unchanged key set after a token request means no session was stored. MockMvc does
+   * not commit the OAuth start's session, so the control writes one directly.
+   */
+  @Test
+  void sessionKeyCheck_seesASessionWrittenThroughSpringSession() {
+    Set<String> sessionKeysBefore = sessionKeys();
+
+    Session session = sessions.createSession();
+    sessions.save(session);
+
+    assertThat(sessionKeys()).isNotEqualTo(sessionKeysBefore);
   }
 
   @Test
@@ -500,13 +529,127 @@ class TOK02BearerAuthIT {
     Seeded expired = saveToken(acme, Instant.parse("2020-01-01T00:00:00Z"), "runs:read");
     String projectId = acme.project().getId();
 
+    // A valid session is attached to every request, so a 401 can only be the filter's answer.
     List<String> bodies = new ArrayList<>();
-    bodies.add(bodyOfRejected(projectId, flipLastChar(valid.header())));
-    bodies.add(bodyOfRejected(projectId, "Bearer ek_ZZZZZZZZ_" + "A".repeat(32)));
-    bodies.add(bodyOfRejected(projectId, revoked.header()));
-    bodies.add(bodyOfRejected(projectId, expired.header()));
+    bodies.add(bodyOfRejected(acme, projectId, flipLastChar(valid.header())));
+    bodies.add(bodyOfRejected(acme, projectId, "Bearer ek_ZZZZZZZZ_" + "A".repeat(32)));
+    bodies.add(bodyOfRejected(acme, projectId, revoked.header()));
+    bodies.add(bodyOfRejected(acme, projectId, expired.header()));
 
     assertThat(bodies).containsOnly(UNAUTHENTICATED_BODY);
+  }
+
+  // ---- last_used_at and the per-token rate limit ---------------------------------------------
+
+  @Test
+  void lastUsedAt_updatedAtMostOncePerMinute() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, "runs:read");
+    String projectId = acme.project().getId();
+
+    runsRequest(projectId, token).andExpect(status().isOk());
+    Instant first = lastUsed(token.id());
+    assertThat(first).isNotNull();
+
+    runsRequest(projectId, token).andExpect(status().isOk());
+    assertThat(lastUsed(token.id())).isEqualTo(first);
+
+    // Age the stored value past the one-minute window; the next request writes again.
+    setLastUsed(token.id(), Instant.now().minusSeconds(61));
+    runsRequest(projectId, token).andExpect(status().isOk());
+    assertThat(lastUsed(token.id())).isAfter(Instant.now().minusSeconds(30));
+  }
+
+  @Test
+  void sixtyRequestsInAMinute_areAllServed() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, "runs:read");
+
+    for (int i = 0; i < 60; i++) {
+      runsRequest(acme.project().getId(), token).andExpect(status().isOk());
+    }
+  }
+
+  /**
+   * The bucket is drained through the limiter, not by sixty slow requests, because the bucket
+   * refills a token a second and slow requests could refill one before the 61st.
+   */
+  @Test
+  void sixtyFirstRequestInAMinute_returns429WithRetryAfter() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, "runs:read");
+    drain(token.id());
+
+    MvcResult limited =
+        runsRequest(acme.project().getId(), token)
+            .andExpect(status().isTooManyRequests())
+            .andExpect(jsonPath("$.code").value("RATE_LIMITED"))
+            .andReturn();
+
+    long retryAfter = Long.parseLong(limited.getResponse().getHeader(HttpHeaders.RETRY_AFTER));
+    assertThat(retryAfter).isBetween(1L, 60L);
+  }
+
+  @Test
+  void rateLimit_isPerToken() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded exhausted = seedToken(acme, "runs:read");
+    Seeded other = seedToken(acme, "runs:read");
+    drain(exhausted.id());
+
+    runsRequest(acme.project().getId(), exhausted).andExpect(status().isTooManyRequests());
+    runsRequest(acme.project().getId(), other).andExpect(status().isOk());
+  }
+
+  @Test
+  void rateLimitedRequest_doesNotWriteLastUsedAt() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, "runs:read");
+    drain(token.id());
+
+    runsRequest(acme.project().getId(), token).andExpect(status().isTooManyRequests());
+
+    assertThat(lastUsed(token.id())).isNull();
+  }
+
+  /**
+   * A plain request takes exactly one token: the limiter is consulted once for it. The SSE stream
+   * is a second dispatch of the same request, so its async dispatch consults the limiter again only
+   * if it is wrong. The token is looked up on both dispatches (R10), and last_used_at is written
+   * once, on the first.
+   */
+  @Test
+  void filterRunsOncePerRequest_plainRequest_takesOneToken() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, "runs:read");
+    clearInvocations(rateLimiter);
+
+    runsRequest(acme.project().getId(), token).andExpect(status().isOk());
+
+    verify(rateLimiter, times(1)).tryConsume(token.id());
+  }
+
+  @Test
+  void filterRunsOncePerRequest_sseStream_takesOneTokenAcrossItsAsyncDispatch() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    storeLogs(acme.run().getId(), 1, 3);
+    Seeded token = seedToken(acme, "runs:read");
+    clearInvocations(rateLimiter, tokens);
+
+    MvcResult stream =
+        mvc.perform(
+                get(STREAM, acme.run().getId())
+                    .header(AUTHORIZATION, token.header())
+                    .accept(MediaType.TEXT_EVENT_STREAM))
+            .andExpect(request().asyncStarted())
+            .andReturn();
+    await(() -> body(stream).contains("event:done"));
+    assertCompleted(stream);
+    mvc.perform(asyncDispatch(stream)).andExpect(status().isOk());
+
+    verify(rateLimiter, times(1)).tryConsume(token.id());
+    verify(tokens, times(2)).findByPrefix(anyString());
+    verify(tokens, times(1)).touchLastUsed(eq(token.id()), any(), any());
   }
 
   @Test
@@ -640,7 +783,8 @@ class TOK02BearerAuthIT {
         .thenReturn(Optional.of(new TokenPrincipal(TOKEN_ID, orgId, Set.of(TokenScope.RUNS_READ))));
     FeatureFlags featureFlags = mock(FeatureFlags.class);
     when(featureFlags.isEnabled(FeatureFlag.API_TOKENS, orgId)).thenReturn(true);
-    BearerTokenFilter bearer = new BearerTokenFilter(authenticator, featureFlags);
+    TokenRateLimiter rateLimiter = mock(TokenRateLimiter.class);
+    BearerTokenFilter bearer = new BearerTokenFilter(authenticator, featureFlags, rateLimiter);
 
     MockHttpServletRequest request = new MockHttpServletRequest(method, uri);
     request.addHeader(AUTHORIZATION, "Bearer ek_forwarded");
@@ -658,6 +802,34 @@ class TOK02BearerAuthIT {
 
   /** An org with one admin owner, one project and one finished run. */
   private record Tenant(Organization org, User owner, Project project, GenerationRun run) {}
+
+  /** A GET of the project's runs with the token's header, whatever the response. */
+  private ResultActions runsRequest(String projectId, Seeded token) throws Exception {
+    return mvc.perform(get(PROJECT_RUNS, projectId).header(AUTHORIZATION, token.header()));
+  }
+
+  /** Takes the bucket's whole capacity directly through the limiter. Every take must be allowed. */
+  private void drain(String tokenId) {
+    for (long i = 0; i < TokenRateLimiter.CAPACITY; i++) {
+      assertThat(rateLimiter.tryConsume(tokenId)).isEmpty();
+    }
+  }
+
+  private Instant lastUsed(String tokenId) {
+    return tokens.findById(tokenId).orElseThrow().getLastUsedAt();
+  }
+
+  private void setLastUsed(String tokenId, Instant at) {
+    jdbc.sql("update api_tokens set last_used_at = :at where id = :id")
+        .param("at", Timestamp.from(at))
+        .param("id", tokenId)
+        .update();
+  }
+
+  /** The session keys in Redis; Spring Session stores them under the {@code emitkit} namespace. */
+  private Set<String> sessionKeys() {
+    return redis.keys("emitkit:*");
+  }
 
   private Tenant tenant(String slug, long githubId) {
     Organization org =
@@ -726,8 +898,11 @@ class TOK02BearerAuthIT {
   }
 
   /** The body of a request that must be rejected with 401 for the given bearer header. */
-  private String bodyOfRejected(String projectId, String header) throws Exception {
-    return mvc.perform(get(PROJECT_RUNS, projectId).header(AUTHORIZATION, header))
+  private String bodyOfRejected(Tenant tenant, String projectId, String header) throws Exception {
+    return mvc.perform(
+            get(PROJECT_RUNS, projectId)
+                .with(signedInAs(tenant.owner()))
+                .header(AUTHORIZATION, header))
         .andExpect(status().isUnauthorized())
         .andReturn()
         .getResponse()
