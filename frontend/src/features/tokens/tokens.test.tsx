@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -14,6 +14,8 @@ type Role = components["schemas"]["Role"];
 type MeResponse = components["schemas"]["MeResponse"];
 type MemberResponse = components["schemas"]["MemberResponse"];
 type TokenResponse = components["schemas"]["TokenResponse"];
+type CreateTokenRequest = components["schemas"]["CreateTokenRequest"];
+type CreateTokenResponse = components["schemas"]["CreateTokenResponse"];
 
 const ME_PATH = "/api/v1/me";
 const TOKENS_PATH = "/api/v1/orgs/:orgId/tokens";
@@ -53,6 +55,12 @@ let requests: string[] = [];
 Element.prototype.hasPointerCapture = () => false;
 Element.prototype.releasePointerCapture = () => {};
 Element.prototype.scrollIntoView = () => {};
+// Radix Checkbox measures itself with ResizeObserver, which jsdom does not implement.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
 
 /** jsdom has no matchMedia. Responsive tables read min-width, so the stub answers both kinds. */
 function stubViewport(width: number) {
@@ -324,5 +332,353 @@ describe("API tokens page", () => {
     expect(await screen.findByRole("table", { name: "API tokens" })).toBeInTheDocument();
     expect(flagCalls).toBe(2);
     expect(tokenRequests()).toHaveLength(1);
+  });
+});
+
+const NEW_TOKEN = "ek_Qq11Ww22_newsecretvalue0123456789";
+const CREATED: CreateTokenResponse = {
+  id: "t3",
+  name: "Deploy",
+  prefix: "Qq11Ww22",
+  scopes: ["runs:trigger"],
+  createdAt: "2026-12-27T10:00:00Z",
+  expiresAt: null,
+  token: NEW_TOKEN,
+};
+
+/** A local calendar date as YYYY-MM-DD, `days` from today. */
+function localDate(days: number): string {
+  const day = new Date();
+  const date = new Date(day.getFullYear(), day.getMonth(), day.getDate() + days);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** What the API should receive for a date: the instant the local day ends. */
+function endOfLocalDay(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number) as [number, number, number];
+  return new Date(y, m - 1, d, 23, 59, 59, 999).toISOString();
+}
+
+/** Answers the create request with the token and records each request body. */
+function acceptCreate(): CreateTokenRequest[] {
+  const bodies: CreateTokenRequest[] = [];
+  server.use(
+    http.post(TOKENS_PATH, async ({ request }) => {
+      bodies.push((await request.json()) as CreateTokenRequest);
+      return HttpResponse.json(CREATED, { status: 201 });
+    }),
+  );
+  return bodies;
+}
+
+type User = ReturnType<typeof userEvent.setup>;
+
+async function openCreateDialog(user: User) {
+  await user.click(await screen.findByRole("button", { name: "Create token" }));
+  return screen.findByRole("dialog", { name: "Create API token" });
+}
+
+async function fillName(user: User, dialog: HTMLElement, name: string) {
+  await user.type(within(dialog).getByRole("textbox", { name: "Name" }), name);
+}
+
+async function pickScope(user: User, dialog: HTMLElement, label: string) {
+  await user.click(within(dialog).getByRole("checkbox", { name: label }));
+}
+
+async function submitCreate(user: User, dialog: HTMLElement) {
+  await user.click(within(dialog).getByRole("button", { name: "Create token" }));
+}
+
+describe("create token dialog", () => {
+  it("name is required and at most 80 characters", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const bodies = acceptCreate();
+    renderRoute(ROUTE);
+    const dialog = await openCreateDialog(user);
+    const name = within(dialog).getByRole("textbox", { name: "Name" });
+    await pickScope(user, dialog, "Trigger runs");
+
+    await submitCreate(user, dialog);
+    expect(await within(dialog).findByText("Enter a name.")).toBeInTheDocument();
+    expect(name).toHaveAttribute("aria-invalid", "true");
+
+    await user.type(name, "a".repeat(81));
+    await submitCreate(user, dialog);
+    expect(await within(dialog).findByText("Use at most 80 characters.")).toBeInTheDocument();
+    expect(bodies).toHaveLength(0);
+
+    // The name is trimmed before the length is counted, so spaces around 80 letters are fine.
+    await user.clear(name);
+    await user.type(name, `  ${"a".repeat(80)}  `);
+    await submitCreate(user, dialog);
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]?.name).toBe("a".repeat(80));
+  });
+
+  it("at least one scope is required", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const bodies = acceptCreate();
+    renderRoute(ROUTE);
+    const dialog = await openCreateDialog(user);
+    await fillName(user, dialog, "Deploy");
+
+    await submitCreate(user, dialog);
+    await within(dialog).findByText("Choose at least one scope.");
+    expect(within(dialog).getByRole("group", { name: "Scopes" })).toHaveAccessibleDescription("Choose at least one scope.");
+    expect(bodies).toHaveLength(0);
+
+    await pickScope(user, dialog, "Read runs");
+    await waitFor(() => expect(within(dialog).queryByText("Choose at least one scope.")).not.toBeInTheDocument());
+    await submitCreate(user, dialog);
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]?.scopes).toEqual(["runs:read"]);
+  });
+
+  it("expiry, when set, must be in the future", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const bodies = acceptCreate();
+    renderRoute(ROUTE);
+    const dialog = await openCreateDialog(user);
+    await fillName(user, dialog, "Deploy");
+    await pickScope(user, dialog, "Trigger runs");
+    const expiry = within(dialog).getByLabelText("Expires on");
+
+    // Yesterday's end of day has already passed.
+    fireEvent.change(expiry, { target: { value: localDate(-1) } });
+    await submitCreate(user, dialog);
+    expect(await within(dialog).findByText("Pick today or a later date.")).toBeInTheDocument();
+    expect(bodies).toHaveLength(0);
+
+    // A typed date the browser could not read leaves the input empty, and its validity says so. Jsdom has no
+    // badInput, so the test sets it, as a browser does for a partly typed or impossible date.
+    fireEvent.change(expiry, { target: { value: "" } });
+    Object.defineProperty(expiry, "validity", { configurable: true, value: { badInput: true } });
+    await submitCreate(user, dialog);
+    expect(await within(dialog).findByText("Enter a valid date.")).toBeInTheDocument();
+    expect(bodies).toHaveLength(0);
+  });
+
+  it("submit sends name, scopes and expiresAt; expiry empty sends no expiresAt", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const bodies = acceptCreate();
+    renderRoute(ROUTE);
+
+    const first = await openCreateDialog(user);
+    await fillName(user, first, "  CI deploy  ");
+    // Clicked out of order: the request still lists the scopes in the form's order.
+    await pickScope(user, first, "Write specs");
+    await pickScope(user, first, "Trigger runs");
+    const date = localDate(30);
+    fireEvent.change(within(first).getByLabelText("Expires on"), { target: { value: date } });
+    await submitCreate(user, first);
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toStrictEqual({ name: "CI deploy", scopes: ["runs:trigger", "specs:write"], expiresAt: endOfLocalDay(date) });
+
+    await user.click(await screen.findByRole("button", { name: "I've copied it" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Token created" })).not.toBeInTheDocument());
+
+    const second = await openCreateDialog(user);
+    await fillName(user, second, "Docs bot");
+    await pickScope(user, second, "Read specs");
+    await submitCreate(user, second);
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies[1]).toStrictEqual({ name: "Docs bot", scopes: ["specs:read"] });
+    expect(bodies[1]).not.toHaveProperty("expiresAt");
+  });
+
+  it("today is accepted as expiry and sends the end of the local day", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const bodies = acceptCreate();
+    renderRoute(ROUTE);
+    const dialog = await openCreateDialog(user);
+    await fillName(user, dialog, "Deploy");
+    await pickScope(user, dialog, "Trigger runs");
+    fireEvent.change(within(dialog).getByLabelText("Expires on"), { target: { value: localDate(0) } });
+
+    await submitCreate(user, dialog);
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]?.expiresAt).toBe(endOfLocalDay(localDate(0)));
+  });
+
+  it("server 400 errors are shown inline on the field, and the first one is focused", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    server.use(
+      http.post(TOKENS_PATH, () =>
+        HttpResponse.json(
+          {
+            type: "about:blank",
+            title: "Invalid",
+            status: 400,
+            code: "VALIDATION_FAILED",
+            errors: [
+              { field: "name", message: "Name is already used." },
+              { field: "scopes[0]", message: "Pick a scope this org allows." },
+              { field: "expiresAt", message: "Expiry must be in the future." },
+            ],
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderRoute(ROUTE);
+    const dialog = await openCreateDialog(user);
+    await fillName(user, dialog, "CI deploy");
+    await pickScope(user, dialog, "Trigger runs");
+    fireEvent.change(within(dialog).getByLabelText("Expires on"), { target: { value: localDate(30) } });
+    await submitCreate(user, dialog);
+
+    const name = within(dialog).getByRole("textbox", { name: "Name" });
+    await waitFor(() => expect(name).toHaveFocus());
+    expect(name).toHaveAccessibleDescription("Name is already used.");
+    expect(name).toHaveValue("CI deploy");
+    expect(within(dialog).getByRole("group", { name: "Scopes" })).toHaveAccessibleDescription("Pick a scope this org allows.");
+    expect(within(dialog).getByLabelText("Expires on")).toHaveAccessibleDescription(/Expiry must be in the future\./);
+    expect(screen.getByRole("dialog", { name: "Create API token" })).toBeInTheDocument();
+  });
+
+  it("a detail-only 400 shows an alert in the dialog and keeps the input", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    server.use(
+      http.post(TOKENS_PATH, () =>
+        HttpResponse.json(
+          { type: "about:blank", title: "Invalid", status: 400, code: "VALIDATION_FAILED", detail: "unknown scope: x" },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderRoute(ROUTE);
+    const dialog = await openCreateDialog(user);
+    await fillName(user, dialog, "CI deploy");
+    await pickScope(user, dialog, "Trigger runs");
+    await submitCreate(user, dialog);
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("unknown scope: x");
+    expect(screen.getByRole("dialog", { name: "Create API token" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("textbox", { name: "Name" })).toHaveValue("CI deploy");
+  });
+
+  it("submitting twice quickly sends one request", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let posts = 0;
+    server.use(
+      http.post(TOKENS_PATH, async () => {
+        posts += 1;
+        await gate;
+        return HttpResponse.json(CREATED, { status: 201 });
+      }),
+    );
+    renderRoute(ROUTE);
+    const dialog = await openCreateDialog(user);
+    await fillName(user, dialog, "Deploy");
+    await pickScope(user, dialog, "Trigger runs");
+    const form = dialog.querySelector("form");
+    if (form === null) throw new Error("the create form is missing");
+
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    await waitFor(() => expect(posts).toBe(1));
+    release();
+
+    await screen.findByRole("dialog", { name: "Token created" });
+    expect(posts).toBe(1);
+  });
+
+  it("cancelling returns focus to the button that opened the dialog", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    renderRoute(ROUTE);
+    const opener = await screen.findByRole("button", { name: "Create token" });
+    const dialog = await openCreateDialog(user);
+
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
+  it("the copy dialog takes focus on create, and focus goes to the page heading after I've copied it", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    acceptCreate();
+    renderRoute(ROUTE);
+    const dialog = await openCreateDialog(user);
+    await fillName(user, dialog, "Deploy");
+    await pickScope(user, dialog, "Trigger runs");
+    await submitCreate(user, dialog);
+
+    const copy = await screen.findByRole("dialog", { name: "Token created" });
+    // Radix returns focus to the opener in a timeout after the create dialog unmounts, so the check waits past it.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(copy.contains(document.activeElement)).toBe(true);
+    await user.click(within(copy).getByRole("button", { name: "I've copied it" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "API tokens", level: 2 })).toHaveFocus());
+  });
+
+  it("create flow shows the token once, and reopening the list does not show it", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    // A stateful list: the create request adds the row, and the list reads it back.
+    let rows: TokenResponse[] = [];
+    server.use(
+      http.get(TOKENS_PATH, () => HttpResponse.json(rows)),
+      http.post(TOKENS_PATH, async ({ request }) => {
+        const body = (await request.json()) as CreateTokenRequest;
+        rows = [
+          ...rows,
+          {
+            id: "t3",
+            name: body.name,
+            prefix: CREATED.prefix,
+            scopes: body.scopes,
+            createdBy: "octocat",
+            createdAt: CREATED.createdAt,
+            lastUsedAt: null,
+            expiresAt: body.expiresAt ?? null,
+          },
+        ];
+        return HttpResponse.json(CREATED, { status: 201 });
+      }),
+    );
+    const router = renderRoute(ROUTE);
+    const client = router.options.context.queryClient;
+
+    expect(await screen.findByRole("heading", { name: "No API tokens yet" })).toBeInTheDocument();
+    const dialog = await openCreateDialog(user);
+    await fillName(user, dialog, "Deploy");
+    await pickScope(user, dialog, "Trigger runs");
+    await submitCreate(user, dialog);
+
+    const copy = await screen.findByRole("dialog", { name: "Token created" });
+    expect(within(copy).getByRole("textbox", { name: "Value" })).toHaveValue(NEW_TOKEN);
+    await user.click(within(copy).getByRole("button", { name: "I've copied it" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Token created" })).not.toBeInTheDocument());
+
+    // The list reads the new row back, without the token.
+    const table = await screen.findByRole("table", { name: "API tokens" });
+    expect(within(table).getByText("Deploy")).toBeInTheDocument();
+    expect(within(table).getByText("ek_Qq11Ww22_…")).toBeInTheDocument();
+
+    // The plaintext lives in no DOM, storage or cache once the copy dialog has closed (R4).
+    await waitFor(() => expect(client.getMutationCache().getAll()).toHaveLength(0));
+    const stored = [...Object.values(localStorage), ...Object.values(sessionStorage)].join("\n");
+    const cached = JSON.stringify([
+      client.getQueryCache().getAll().map((query) => query.state),
+      client.getMutationCache().getAll().map((mutation) => mutation.state),
+    ]);
+    expect(document.body.innerHTML).not.toContain(NEW_TOKEN);
+    expect(stored).not.toContain(NEW_TOKEN);
+    expect(cached).not.toContain(NEW_TOKEN);
   });
 });

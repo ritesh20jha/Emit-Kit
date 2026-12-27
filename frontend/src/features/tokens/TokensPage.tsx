@@ -1,12 +1,13 @@
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import { KeyRound } from "lucide-react";
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, type RefObject, useRef, useState } from "react";
 import { membersQuery } from "@/features/members";
 import { AppError, failureFeedback } from "@/lib/api/appError";
 import { usePermission } from "@/lib/auth/permissions";
 import { type FeatureFlag, featuresQueryOptions, useFeatureStatus } from "@/lib/features";
-import { Button, EmptyState, ErrorState, NoAccessState, Skeleton } from "@/ui";
+import { Button, CopyOnceDialog, EmptyState, ErrorState, NoAccessState, Skeleton } from "@/ui";
 import { tokensQuery } from "./api";
+import { CreateTokenDialog } from "./CreateTokenDialog";
 import { TokensTable } from "./TokensTable";
 
 export interface TokensPageProps {
@@ -19,21 +20,43 @@ export function TokensPage({ orgId }: TokensPageProps) {
   // Read here rather than in a child: a child that mounts after a failure would refetch the failed flag request again.
   const flags = useQuery(featuresQueryOptions(orgId));
   const canManage = usePermission("MEMBER_ROLE_EDIT", orgId);
-  if (flag === "pending") return <LoadingRows />;
-  if (flag === "off") return <FlagOff flags={flags} />;
-  return <TokensSection orgId={orgId} canManage={canManage} />;
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  // The new token lives in this state only while its copy dialog is open. It is never cached or stored.
+  const [created, setCreated] = useState<string | null>(null);
+  let content: ReactNode;
+  if (flag === "pending") content = <LoadingRows />;
+  else if (flag === "off") content = <FlagOff flags={flags} />;
+  else content = <TokensSection orgId={orgId} canManage={canManage} headingRef={headingRef} onCreated={setCreated} />;
+  return (
+    <>
+      {content}
+      <CopyOnceDialog
+        open={created !== null}
+        value={created ?? ""}
+        title="Token created"
+        description="Copy it now and store it somewhere safe. It is shown only once."
+        onClose={() => setCreated(null)}
+        returnFocusRef={headingRef}
+      />
+    </>
+  );
 }
 
 interface TokensSectionProps {
   orgId: string;
   canManage: boolean;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+  onCreated: (token: string) => void;
 }
 
-function TokensSection({ orgId, canManage }: TokensSectionProps) {
+function TokensSection({ orgId, canManage, headingRef, onCreated }: TokensSectionProps) {
   // Only one of these runs. Admins list the tokens; everyone else gets the admins line from the members list.
   const tokens = useQuery({ ...tokensQuery(orgId), enabled: canManage });
   const members = useQuery({ ...membersQuery(orgId), enabled: !canManage });
-  const headingRef = useRef<HTMLHeadingElement>(null);
+  const [creating, setCreating] = useState(false);
+  // One ref for both create buttons. Only one of them is mounted at a time.
+  const openerRef = useRef<HTMLButtonElement>(null);
+  const createButton = <Button ref={openerRef} onClick={() => setCreating(true)}>Create token</Button>;
 
   const rows = tokens.data;
   // A 403 means the user may not manage this org's tokens, which is a permission state. It wins over cached rows.
@@ -56,7 +79,7 @@ function TokensSection({ orgId, canManage }: TokensSectionProps) {
         icon={KeyRound}
         title="No API tokens yet"
         description="Create a token so scripts and CI can trigger runs and read specs."
-        action={<Button>Create token</Button>}
+        action={createButton}
       />
     );
   } else {
@@ -72,9 +95,18 @@ function TokensSection({ orgId, canManage }: TokensSectionProps) {
           </h2>
           <p className="max-w-prose text-sm text-fg-muted">Tokens let scripts and CI call the API for this organization.</p>
         </div>
-        {canManage && !forbidden && rows !== undefined && rows.length > 0 && <Button>Create token</Button>}
+        {canManage && !forbidden && rows !== undefined && rows.length > 0 && createButton}
       </header>
       {body}
+      {canManage && (
+        <CreateTokenDialog
+          open={creating}
+          onOpenChange={setCreating}
+          orgId={orgId}
+          returnFocusRef={openerRef}
+          onCreated={onCreated}
+        />
+      )}
     </section>
   );
 }
