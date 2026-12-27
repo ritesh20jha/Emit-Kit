@@ -47,8 +47,10 @@ class RabbitTopologyConfig {
     declarables.add(QueueBuilder.durable(Queues.DLQ).build());
     declarables.add(controlExchange);
     // Must match the api-app declaration (EventsRabbitConfig); the worker only declares it.
-    declarables.add(new TopicExchange(Queues.EVENTS_EXCHANGE));
+    TopicExchange eventsExchange = new TopicExchange(Queues.EVENTS_EXCHANGE);
+    declarables.add(eventsExchange);
     declarables.add(BindingBuilder.bind(workerControlQueue).to(controlExchange));
+    addNotificationTopology(declarables, eventsExchange);
 
     DirectExchange publishExchange = new DirectExchange(Queues.PUBLISH_EXCHANGE);
     Queue publishJobsQueue = QueueBuilder.durable(Queues.PUBLISH_QUEUE).build();
@@ -74,6 +76,29 @@ class RabbitTopologyConfig {
               .build());
     }
     return new Declarables(declarables);
+  }
+
+  /**
+   * Notification dispatch, deliver and retry queues. The dispatch queue takes every domain event; a
+   * parked delivery waits in its retry queue, then dead-letters back to the deliver queue.
+   */
+  private static void addNotificationTopology(
+      List<Declarable> declarables, TopicExchange eventsExchange) {
+    Queue dispatchQueue = QueueBuilder.durable(Queues.NOTIFICATIONS_DISPATCH_QUEUE).build();
+    declarables.add(dispatchQueue);
+    declarables.add(BindingBuilder.bind(dispatchQueue).to(eventsExchange).with("#"));
+    declarables.add(QueueBuilder.durable(Queues.NOTIFICATIONS_DELIVER_QUEUE).build());
+
+    // TTLs in attempt order: 2 s, 10 s, 60 s. Fixed, not configuration.
+    int[] retryTtlMillis = {2_000, 10_000, 60_000};
+    for (int i = 0; i < Queues.NOTIFICATIONS_RETRY_QUEUES.size(); i++) {
+      declarables.add(
+          QueueBuilder.durable(Queues.NOTIFICATIONS_RETRY_QUEUES.get(i))
+              .ttl(retryTtlMillis[i])
+              .deadLetterExchange("")
+              .deadLetterRoutingKey(Queues.NOTIFICATIONS_DELIVER_QUEUE)
+              .build());
+    }
   }
 
   /**
