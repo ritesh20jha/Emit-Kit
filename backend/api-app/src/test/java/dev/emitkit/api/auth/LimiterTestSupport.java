@@ -37,14 +37,27 @@ final class LimiterTestSupport {
     };
   }
 
+  /** Something that may throw a checked exception, for {@link #capture(Class, Action)}. */
+  @FunctionalInterface
+  interface Action {
+    void run() throws Exception;
+  }
+
   /** Captures what the limiter logs while {@code action} runs. */
   static List<ILoggingEvent> capture(Runnable action) {
-    Logger logger = (Logger) LoggerFactory.getLogger(TokenRateLimiter.class);
+    return capture(TokenRateLimiter.class, action::run);
+  }
+
+  /** Captures what the logger of {@code source} logs while {@code action} runs. */
+  static List<ILoggingEvent> capture(Class<?> source, Action action) {
+    Logger logger = (Logger) LoggerFactory.getLogger(source);
     ListAppender<ILoggingEvent> appender = new ListAppender<>();
     appender.start();
     logger.addAppender(appender);
     try {
       action.run();
+    } catch (Exception e) {
+      throw new IllegalStateException(e);
     } finally {
       logger.detachAppender(appender);
     }

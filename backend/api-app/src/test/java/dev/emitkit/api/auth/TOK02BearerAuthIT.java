@@ -11,6 +11,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -29,6 +30,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.spi.ILoggingEvent;
 import com.jayway.jsonpath.JsonPath;
 import dev.emitkit.api.GitHubTestCredentials;
 import dev.emitkit.api.PostgresTestConfig;
@@ -98,6 +101,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.MockMvcBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -153,6 +157,9 @@ class TOK02BearerAuthIT {
           + "\"status\":403,\"detail\":\"Access denied.\",\"code\":\"FORBIDDEN\"}";
   private static final String MISSING_ID = "01MISSINGRUN0000000000000A";
   private static final String TRIGGER_BODY = "{\"dryRun\":false}";
+  private static final String INTERNAL_BODY =
+      "{\"type\":\"https://emitkit.dev/errors/INTERNAL\",\"title\":\"Internal Server Error\","
+          + "\"status\":500,\"detail\":\"An unexpected error occurred.\",\"code\":\"INTERNAL\"}";
   private static final String UNAUTHENTICATED_BODY =
       "{\"type\":\"https://emitkit.dev/errors/UNAUTHENTICATED\",\"title\":\"Unauthorized\","
           + "\"status\":401,\"detail\":\"Authentication is required.\",\"code\":\"UNAUTHENTICATED\"}";
@@ -911,6 +918,65 @@ class TOK02BearerAuthIT {
     verify(tokens, times(1)).touchLastUsed(eq(token.id()), any(), any());
   }
 
+  // ---- failures on the token path -----------------------------------------------------------
+
+  /** A failed last_used_at write is logged and the request still succeeds. */
+  @Test
+  void lastUsedWriteFails_requestStillSucceeds() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, "runs:read");
+    doThrow(new DataAccessResourceFailureException("database unavailable"))
+        .when(tokens)
+        .touchLastUsed(anyString(), any(), any());
+
+    List<ILoggingEvent> logs =
+        LimiterTestSupport.capture(
+            BearerTokenFilter.class,
+            () -> runsRequest(acme.project().getId(), token).andExpect(status().isOk()));
+
+    assertThat(logs)
+        .singleElement()
+        .satisfies(event -> {
+          assertThat(event.getLevel()).isEqualTo(Level.WARN);
+          assertThat(event.getFormattedMessage())
+              .contains(token.id())
+              .doesNotContain(plaintext(token));
+        });
+  }
+
+  /**
+   * A failure while authenticating answers 500 with the INTERNAL body, which carries no detail, and
+   * logs an ERROR with no token material. The chain does not run.
+   */
+  @Test
+  void authenticationFails_answers500WithoutDetail_andLogsAnError() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, "runs:read");
+    doThrow(new IllegalStateException("connection pool exhausted"))
+        .when(tokens)
+        .findByPrefix(anyString());
+
+    List<ILoggingEvent> logs =
+        LimiterTestSupport.capture(
+            BearerTokenFilter.class,
+            () ->
+                runsRequest(acme.project().getId(), token)
+                    .andExpect(status().isInternalServerError())
+                    .andExpect(content().string(INTERNAL_BODY)));
+
+    assertThat(logs)
+        .singleElement()
+        .satisfies(event -> {
+          assertThat(event.getLevel()).isEqualTo(Level.ERROR);
+          assertThat(event.getFormattedMessage())
+              .doesNotContain(plaintext(token))
+              .doesNotContain(prefixOf(token));
+          assertThat(event.getThrowableProxy().getMessage())
+              .doesNotContain(plaintext(token))
+              .doesNotContain(prefixOf(token));
+        });
+  }
+
   @Test
   void sseLogStream_withToken_completes() throws Exception {
     Tenant acme = tenant("acme", 1);
@@ -1250,6 +1316,16 @@ class TOK02BearerAuthIT {
         .andReturn()
         .getResponse()
         .getContentAsString();
+  }
+
+  /** The plaintext token a request sent, without the scheme. */
+  private static String plaintext(Seeded token) {
+    return token.header().substring("Bearer ".length());
+  }
+
+  /** The 8-character lookup prefix inside the plaintext token. */
+  private static String prefixOf(Seeded token) {
+    return plaintext(token).substring("ek_".length(), "ek_".length() + 8);
   }
 
   /** The body without its {@code instance} member, which echoes the request path. */

@@ -18,9 +18,13 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.transaction.TransactionException;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
@@ -33,6 +37,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
  */
 public final class BearerTokenFilter extends OncePerRequestFilter {
 
+  private static final Logger LOG = LoggerFactory.getLogger(BearerTokenFilter.class);
   private static final String BEARER = "Bearer ";
   private static final String TOKEN_START = "ek_";
 
@@ -65,8 +70,10 @@ public final class BearerTokenFilter extends OncePerRequestFilter {
   }
 
   /**
-   * An SSE stream completes through an async dispatch, which carries no session. The token is
-   * checked again there, so a token revoked mid-stream is noticed.
+   * An SSE stream completes through an async dispatch, which carries no session, so the token is
+   * authenticated again there. That re-check runs only when the stream completes: a token revoked
+   * while the stream is open does not stop it, which keeps sending until the run ends or the stream
+   * times out.
    */
   @Override
   protected boolean shouldNotFilterAsyncDispatch() {
@@ -82,13 +89,25 @@ public final class BearerTokenFilter extends OncePerRequestFilter {
       return;
     }
     String plaintext = request.getHeader(HttpHeaders.AUTHORIZATION).substring(BEARER.length());
-    Optional<TokenPrincipal> authenticated = authenticator.authenticate(plaintext);
+    Optional<TokenPrincipal> authenticated;
+    boolean apiTokensOn;
+    try {
+      authenticated = authenticator.authenticate(plaintext);
+      apiTokensOn =
+          authenticated.isPresent()
+              && featureFlags.isEnabled(FeatureFlag.API_TOKENS, authenticated.get().orgId());
+    } catch (RuntimeException e) {
+      // The chain does not run: the request is not authenticated, and it is not a 401 either.
+      LOG.error("Token request failed while authenticating; answered 500", e);
+      reject(response, 500, SecurityProblems.INTERNAL_BODY);
+      return;
+    }
     if (authenticated.isEmpty()) {
       reject(response, 401, UNAUTHENTICATED_BODY);
       return;
     }
     TokenPrincipal token = authenticated.get();
-    if (!featureFlags.isEnabled(FeatureFlag.API_TOKENS, token.orgId())) {
+    if (!apiTokensOn) {
       reject(response, 404, NOT_FOUND_BODY);
       return;
     }
@@ -108,7 +127,7 @@ public final class BearerTokenFilter extends OncePerRequestFilter {
       return;
     }
     if (initialDispatch) {
-      authenticator.recordUse(token.tokenId());
+      recordUse(token.tokenId());
     }
     SecurityContext context = SecurityContextHolder.createEmptyContext();
     context.setAuthentication(new TokenAuthentication(token));
@@ -133,6 +152,22 @@ public final class BearerTokenFilter extends OncePerRequestFilter {
     }
     String path = uri.substring(contextPath.length());
     return ALLOWED_PREFIXES.stream().anyMatch(path::startsWith);
+  }
+
+  /**
+   * Writes last_used_at. A failed write is logged, with the token id, and does not fail the
+   * request.
+   */
+  private void recordUse(String tokenId) {
+    try {
+      authenticator.recordUse(tokenId);
+    } catch (DataAccessException | TransactionException e) {
+      LOG.warn(
+          "last_used_at not written for token {}; request allowed ({}: {})",
+          tokenId,
+          e.getClass().getName(),
+          e.getMessage());
+    }
   }
 
   /** The Retry-After value: whole seconds, rounded up, and never less than one. */

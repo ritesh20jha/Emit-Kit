@@ -19,6 +19,9 @@ public final class SecurityProblems {
   public static final String RATE_LIMITED_BODY =
       "{\"type\":\"https://emitkit.dev/errors/RATE_LIMITED\",\"title\":\"Too Many Requests\","
           + "\"status\":429,\"detail\":\"Rate limit exceeded.\",\"code\":\"RATE_LIMITED\"}";
+  public static final String INTERNAL_BODY =
+      "{\"type\":\"https://emitkit.dev/errors/INTERNAL\",\"title\":\"Internal Server Error\","
+          + "\"status\":500,\"detail\":\"An unexpected error occurred.\",\"code\":\"INTERNAL\"}";
   public static final String NOT_FOUND_BODY =
       "{\"type\":\"https://emitkit.dev/errors/NOT_FOUND\",\"title\":\"Not Found\","
           + "\"status\":404,\"detail\":\"Not found.\",\"code\":\"NOT_FOUND\"}";
