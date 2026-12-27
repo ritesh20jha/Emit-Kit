@@ -6,6 +6,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -16,15 +17,19 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.jayway.jsonpath.JsonPath;
 import dev.emitkit.api.GitHubTestCredentials;
 import dev.emitkit.api.PostgresTestConfig;
 import dev.emitkit.api.RedisTestConfig;
@@ -34,11 +39,15 @@ import dev.emitkit.api.access.Permission;
 import dev.emitkit.api.auth.TokenAuthentication.TokenPrincipal;
 import dev.emitkit.api.flags.FlagTestSupport;
 import dev.emitkit.api.flags.FlagTestSupport.FlagSwitch;
+import dev.emitkit.api.projects.SaveSpecRequest;
+import dev.emitkit.api.runs.RunService;
 import dev.emitkit.api.tokens.TokenGenerator;
 import dev.emitkit.api.tokens.TokenScope;
 import dev.emitkit.common.error.AppException;
 import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.common.flags.FeatureFlag;
+import dev.emitkit.common.messaging.GenerationJob;
+import dev.emitkit.common.messaging.Queues;
 import dev.emitkit.domain.ApiToken;
 import dev.emitkit.domain.ApiTokenRepository;
 import dev.emitkit.domain.FeatureFlags;
@@ -58,15 +67,22 @@ import dev.emitkit.domain.ProjectConfigRepository;
 import dev.emitkit.domain.ProjectRepository;
 import dev.emitkit.domain.RoleSource;
 import dev.emitkit.domain.RunStatus;
+import dev.emitkit.domain.SpecSource;
+import dev.emitkit.domain.SpecSourceRepository;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
 import dev.emitkit.domain.VersionStrategy;
+import dev.emitkit.vcs.GitBlob;
+import dev.emitkit.vcs.VcsProvider;
+import dev.emitkit.vcs.fake.InMemoryVcsClient;
 import jakarta.servlet.FilterChain;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
@@ -74,6 +90,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -91,12 +108,15 @@ import org.springframework.security.oauth2.client.authentication.OAuth2Authentic
 import org.springframework.security.test.context.TestSecurityContextHolder;
 import org.springframework.session.Session;
 import org.springframework.session.SessionRepository;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.web.filter.ForwardedHeaderFilter;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * TOK-02 bearer token auth. The service-level tests check {@link OrgAccessService} against a token
@@ -137,6 +157,24 @@ class TOK02BearerAuthIT {
       "{\"type\":\"https://emitkit.dev/errors/UNAUTHENTICATED\",\"title\":\"Unauthorized\","
           + "\"status\":401,\"detail\":\"Authentication is required.\",\"code\":\"UNAUTHENTICATED\"}";
   private static final Instant BASE = Instant.parse("2026-03-01T10:00:00Z");
+  private static final JsonMapper JSON = JsonMapper.builder().build();
+  private static final String SPEC_PATH = "openapi.yaml";
+  private static final String SPEC =
+      """
+      openapi: 3.1.0
+      info:
+        title: Pets
+        version: 1.2.3
+      paths: {}
+      """;
+  private static final String EDITED =
+      """
+      openapi: 3.1.0
+      info:
+        title: Pets
+        version: 1.3.0
+      paths: {}
+      """;
 
   @Autowired private MockMvc mvc;
   @Autowired private OrgAccessService orgAccess;
@@ -151,6 +189,11 @@ class TOK02BearerAuthIT {
   @Autowired private OAuthAccountRepository oauth;
   @MockitoSpyBean private ApiTokenRepository tokens;
   @MockitoSpyBean private TokenRateLimiter rateLimiter;
+  @MockitoBean private VcsProvider vcsProvider;
+  @MockitoBean private RabbitTemplate rabbit;
+  @Autowired private RunService runs;
+  @Autowired private SpecSourceRepository specSources;
+  private InMemoryVcsClient vcs;
   @Autowired private StringRedisTemplate redis;
 
   @SuppressWarnings({"rawtypes", "unchecked"})
@@ -172,6 +215,8 @@ class TOK02BearerAuthIT {
     organizations.deleteAll();
     oauth.deleteAll();
     users.deleteAll();
+    vcs = new InMemoryVcsClient();
+    when(vcsProvider.forProject(anyString())).thenReturn(vcs);
   }
 
   @AfterEach
@@ -257,6 +302,213 @@ class TOK02BearerAuthIT {
 
     assertThatThrownBy(() -> OrgAccessService.currentUserIdOrNull())
         .isInstanceOf(IllegalStateException.class);
+  }
+
+  // ---- run start, spec save and the audit actor ----------------------------------------------
+
+  @Test
+  void tokenWithRunsTrigger_startsRunWithNullTriggeredBy() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, "runs:trigger");
+
+    String runId = startRunId(startRunAs(acme, token.header()));
+
+    assertThat(generationRuns.findById(runId).orElseThrow().getTriggeredByUserId()).isNull();
+    assertJobQueued(runId);
+  }
+
+  @Test
+  void tokenWithoutRunsTrigger_startingRun_returns403() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, "runs:read", "specs:read");
+
+    startRunAs(acme, token.header())
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.detail").value("token scope does not allow RUN_TRIGGER"));
+
+    assertThat(runIds()).containsOnly(acme.run().getId());
+  }
+
+  @Test
+  void sessionUser_startingRun_recordsTheirUserIdAndAuditsAsUser() throws Exception {
+    Tenant acme = tenant("acme", 1);
+
+    String runId = startRunId(startRunAs(acme, signedInAs(acme.owner())));
+
+    assertThat(generationRuns.findById(runId).orElseThrow().getTriggeredByUserId())
+        .isEqualTo(acme.owner().getId());
+    assertThat(auditRow("run.trigger", runId))
+        .containsEntry("actor_type", "USER")
+        .containsEntry("actor_id", acme.owner().getId());
+  }
+
+  @Test
+  void auditActorIsToken_forRunStartedWithToken() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, "runs:trigger");
+
+    String runId = startRunId(startRunAs(acme, token.header()));
+
+    assertThat(auditRow("run.trigger", runId))
+        .containsEntry("actor_type", "TOKEN")
+        .containsEntry("actor_id", token.id());
+  }
+
+  @Test
+  void auditActorContext_isClosedAfterTokenRequest() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, "runs:trigger");
+    startRunAs(acme, token.header()).andExpect(status().isCreated());
+
+    // MockMvc ran the token request on this thread. A direct call with no request and no security
+    // context must not inherit the token actor.
+    TestSecurityContextHolder.clearContext();
+    SpecSource source = specSources.findDefault(acme.project().getId()).orElseThrow();
+    GenerationRun direct = runs.create(source, MANUAL, false, null, null);
+
+    assertThat(auditRow("run.trigger", direct.getId()))
+        .containsEntry("actor_type", "SYSTEM")
+        .containsEntry("actor_id", null);
+  }
+
+  @Test
+  void tokenCannotReachUserOnlyEndpoints() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, everyScope());
+
+    mvc.perform(get("/api/v1/me").header(AUTHORIZATION, token.header()))
+        .andExpect(status().isForbidden())
+        .andExpect(content().string(FORBIDDEN_BODY));
+  }
+
+  @Test
+  void tokenCannotManageTokens() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, everyScope());
+
+    mvc.perform(
+            post("/api/v1/orgs/{orgId}/tokens", acme.org().getId())
+                .header(AUTHORIZATION, token.header())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{}"))
+        .andExpect(status().isForbidden())
+        .andExpect(content().string(FORBIDDEN_BODY));
+    mvc.perform(delete("/api/v1/tokens/{tid}", token.id()).header(AUTHORIZATION, token.header()))
+        .andExpect(status().isForbidden())
+        .andExpect(content().string(FORBIDDEN_BODY));
+
+    assertThat(tokens.findById(token.id()).orElseThrow().getRevokedAt()).isNull();
+  }
+
+  @Test
+  void tokenWithEveryScope_runActionsNeedTheirPermission_notA500() throws Exception {
+    // Each action reads the user only after its permission check, so a token gets a 403 and no
+    // NullPointerException from user.userId().
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, everyScope());
+    String runId = acme.run().getId();
+
+    mvc.perform(post("/api/v1/runs/{runId}/cancel", runId).header(AUTHORIZATION, token.header()))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.detail").value("token scope does not allow RUN_CANCEL"));
+    mvc.perform(post("/api/v1/runs/{runId}/rerun", runId).header(AUTHORIZATION, token.header()))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.detail").value("token scope does not allow RUN_RERUN"));
+    mvc.perform(
+            post("/api/v1/runs/{runId}/approval", runId)
+                .header(AUTHORIZATION, token.header())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"decision\":\"APPROVED\"}"))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.detail").value("token scope does not allow RUN_APPROVE"));
+  }
+
+  @Test
+  void tokenWithEveryScope_configSave_notA500() throws Exception {
+    // ConfigService reads the signed-in user only after CONFIG_EDIT is checked.
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, everyScope());
+
+    mvc.perform(
+            put("/api/v1/projects/{id}/config", acme.project().getId())
+                .header(AUTHORIZATION, token.header())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                    "{\"outputs\":[\"SDK\"],\"outputDir\":\".emitkit/\","
+                        + "\"versionStrategy\":\"EMITKIT_MANAGED\",\"breakingGate\":\"ALLOW\","
+                        + "\"lintFailOn\":\"NEVER\"}"))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.detail").value("token scope does not allow CONFIG_EDIT"));
+  }
+
+  @Test
+  void specWriteWithSpecsWriteToken_doesNotNpe() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, "specs:write");
+    seedSpecFile(acme);
+
+    String body =
+        saveSpec(acme, token.header(), EDITED, false)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.runId").value(nullValue()))
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+
+    assertThat(vcs.file(repo(acme), SPEC_PATH).content()).isEqualTo(EDITED);
+    assertThat(JsonPath.<String>read(body, "$.newSha")).isEqualTo(GitBlob.sha(EDITED));
+    assertThat(auditRow("spec.update", acme.project().getId()))
+        .containsEntry("actor_type", "TOKEN")
+        .containsEntry("actor_id", token.id());
+  }
+
+  @Test
+  void specWriteWithGenerate_needsRunsTrigger() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded specsOnly = seedToken(acme, "specs:write");
+    seedSpecFile(acme);
+
+    saveSpec(acme, specsOnly.header(), EDITED, true)
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.detail").value("token scope does not allow RUN_TRIGGER"));
+    assertThat(vcs.file(repo(acme), SPEC_PATH).content()).isEqualTo(SPEC);
+    assertThat(runIds()).containsOnly(acme.run().getId());
+
+    Seeded withTrigger = seedToken(acme, "specs:write", "runs:trigger");
+    String body =
+        saveSpec(acme, withTrigger.header(), EDITED, true)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.runError").value(nullValue()))
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+
+    String runId = JsonPath.read(body, "$.runId");
+    assertThat(generationRuns.findById(runId).orElseThrow().getTriggeredByUserId()).isNull();
+    assertThat(vcs.file(repo(acme), SPEC_PATH).content()).isEqualTo(EDITED);
+    assertThat(auditRow("spec.update", acme.project().getId()))
+        .containsEntry("actor_type", "TOKEN")
+        .containsEntry("actor_id", withTrigger.id());
+  }
+
+  @Test
+  void sessionUser_savingSpecWithGenerate_recordsTheirUserId() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    seedSpecFile(acme);
+
+    String body =
+        saveSpec(acme, signedInAs(acme.owner()), EDITED, true)
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+
+    String runId = JsonPath.read(body, "$.runId");
+    assertThat(generationRuns.findById(runId).orElseThrow().getTriggeredByUserId())
+        .isEqualTo(acme.owner().getId());
+    assertThat(auditRow("run.trigger", runId))
+        .containsEntry("actor_type", "USER")
+        .containsEntry("actor_id", acme.owner().getId());
   }
 
   // ---- the bearer filter, through MockMvc ----------------------------------------------------
@@ -803,6 +1055,92 @@ class TOK02BearerAuthIT {
   }
 
   // ---- helpers -------------------------------------------------------------------------------
+
+  /** Every scope's wire name, so a token can reach any route the scopes could grant. */
+  private static String[] everyScope() {
+    return Arrays.stream(TokenScope.values()).map(TokenScope::wireName).toArray(String[]::new);
+  }
+
+  private static String repo(Tenant tenant) {
+    return tenant.project().getRepoFullName();
+  }
+
+  /** Creates the tenant's repository with the spec file the project points at. */
+  private void seedSpecFile(Tenant tenant) {
+    String repo = repo(tenant);
+    String owner = repo.substring(0, repo.indexOf('/'));
+    vcs.createRepo(owner, repo.substring(owner.length() + 1), false);
+    vcs.putFile(repo, SPEC_PATH, SPEC, null, "add spec", "main");
+  }
+
+  /** A POST that starts a run of the tenant's project, with the given authentication. */
+  private ResultActions startRunAs(Tenant tenant, String authorization) throws Exception {
+    return mvc.perform(
+        post(PROJECT_RUNS, tenant.project().getId())
+            .header(AUTHORIZATION, authorization)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(TRIGGER_BODY));
+  }
+
+  private ResultActions startRunAs(Tenant tenant, RequestPostProcessor signedIn) throws Exception {
+    return mvc.perform(
+        post(PROJECT_RUNS, tenant.project().getId())
+            .with(csrf())
+            .with(signedIn)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(TRIGGER_BODY));
+  }
+
+  private static String startRunId(ResultActions started) throws Exception {
+    String body =
+        started.andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+    return JsonPath.read(body, "$.id");
+  }
+
+  /** A PUT of the spec with the base sha, which is the sha of the seeded file. */
+  private ResultActions saveSpec(Tenant tenant, String authorization, String content, boolean gen)
+      throws Exception {
+    return mvc.perform(specPut(tenant, content, gen).header(AUTHORIZATION, authorization));
+  }
+
+  private ResultActions saveSpec(
+      Tenant tenant, RequestPostProcessor signedIn, String content, boolean gen) throws Exception {
+    return mvc.perform(specPut(tenant, content, gen).with(csrf()).with(signedIn));
+  }
+
+  private MockHttpServletRequestBuilder specPut(Tenant tenant, String content, boolean generate) {
+    String body =
+        JSON.writeValueAsString(new SaveSpecRequest(content, GitBlob.sha(SPEC), null, generate));
+    return put("/api/v1/projects/{id}/spec", tenant.project().getId())
+        .contentType(MediaType.APPLICATION_JSON)
+        .content(body);
+  }
+
+  /** The audit row of an action on one target; each test's ids are fresh, so there is one. */
+  private Map<String, Object> auditRow(String action, String targetId) {
+    return jdbc.sql(
+            "select actor_type, actor_id from audit_events where action = :action"
+                + " and target_id = :target")
+        .param("action", action)
+        .param("target", targetId)
+        .query()
+        .singleRow();
+  }
+
+  /** The ids of every run row; a tenant starts with its one seeded run. */
+  private List<String> runIds() {
+    return generationRuns.findAll().stream().map(GenerationRun::getId).toList();
+  }
+
+  /** The run's job was handed to the broker once, for the run's spec source. */
+  private void assertJobQueued(String runId) {
+    String specSourceId = generationRuns.findById(runId).orElseThrow().getSpecSourceId();
+    verify(rabbit)
+        .convertAndSend(
+            eq(Queues.JOBS_EXCHANGE),
+            eq(Queues.JOBS_ROUTING_KEY),
+            eq(new GenerationJob(runId, 0, specSourceId)));
+  }
 
   /** A token row and the header that carries its plaintext. */
   private record Seeded(String id, String header) {}

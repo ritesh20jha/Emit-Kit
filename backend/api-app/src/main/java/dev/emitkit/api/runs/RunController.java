@@ -1,5 +1,6 @@
 package dev.emitkit.api.runs;
 
+import dev.emitkit.api.access.OrgAccessService;
 import dev.emitkit.api.access.Permission;
 import dev.emitkit.api.auth.CurrentUser;
 import dev.emitkit.api.auth.EmitKitUser;
@@ -63,12 +64,15 @@ public class RunController {
   @ResponseStatus(HttpStatus.CREATED)
   @Operation(summary = "Start a generation run for a project")
   public RunDetail startRun(
-      @PathVariable("id") String id,
-      @Valid @RequestBody TriggerRunRequest request,
-      @CurrentUser EmitKitUser user) {
+      @PathVariable("id") String id, @Valid @RequestBody TriggerRunRequest request) {
     SpecSource source = resolver.resolve(id, request.specSourceId(), Permission.RUN_TRIGGER);
     GenerationRun run =
-        runs.create(source, RunTrigger.MANUAL, request.dryRun(), user.userId(), null);
+        runs.create(
+            source,
+            RunTrigger.MANUAL,
+            request.dryRun(),
+            OrgAccessService.currentUserIdOrNull(),
+            null);
     return runs.detail(run);
   }
 
