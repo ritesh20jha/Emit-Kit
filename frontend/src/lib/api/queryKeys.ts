@@ -12,6 +12,8 @@ export const qk = {
   vcsQuota: ["me", "vcs-quota"],
   /** The flags on for one org. Under qk.me, so invalidating qk.me refreshes it too. */
   features: (orgId: string) => ["me", "features", orgId],
+  /** The caller's notification feed: the first page and the unread count. Under qk.me, so a sign-out clears it too. */
+  feed: ["me", "notifications"],
   orgs: {
     all: ["orgs"],
     one: (id: string) => ["orgs", id],
