@@ -1,13 +1,20 @@
 import { onlineManager, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useLocation } from "@tanstack/react-router";
 import { http, HttpResponse } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { components } from "@/lib/api/generated/schema";
+import { qk } from "@/lib/api/queryKeys";
+import { relativeTime } from "@/lib/utils/dates";
 import { server } from "@/test/msw/server";
-import { Toaster, ThemeProvider, toast } from "@/ui";
+import { renderWithProviders } from "@/test/render";
+import { DropdownMenu, Toaster, ThemeProvider, toast } from "@/ui";
 import { notificationsQuery, useMarkRead } from "./api";
+import { NotificationDropdown } from "./NotificationDropdown";
 
+type NotificationItem = components["schemas"]["NotificationItem"];
 type NotificationPage = components["schemas"]["NotificationPage"];
 
 const FEED_PATH = "/api/v1/me/notifications";
@@ -278,5 +285,307 @@ describe("notifications feed api", () => {
       release();
     }
     expect(await screen.findByText("Could not mark notifications as read")).toBeInTheDocument();
+  });
+});
+
+/** Shows the current pathname, so a test can see whether a row click navigated. */
+function Where() {
+  return <output data-testid="where">{useLocation().pathname}</output>;
+}
+
+/** A row with a link the tests can check, and a createdAt two hours back. */
+const row = (id: string, overrides: Partial<NotificationItem> = {}): NotificationItem => ({
+  ...item,
+  id,
+  link: `/runs/${id}`,
+  createdAt: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+  ...overrides,
+});
+
+/** Subscribes to the feed while the menu is closed, as the bell does, so the first page is loaded before the menu opens. */
+function FeedSubscriber() {
+  useQuery(notificationsQuery());
+  return null;
+}
+
+/** Renders the dropdown in a menu opened from a plain trigger, with a router so row clicks can navigate. */
+function renderMenu(unreadCount = 1) {
+  return renderWithProviders(
+    <ThemeProvider>
+      <Toaster />
+      <FeedSubscriber />
+      <DropdownMenu trigger={<button type="button">Open notifications</button>}>
+        <NotificationDropdown unreadCount={unreadCount} />
+      </DropdownMenu>
+      <Where />
+    </ThemeProvider>,
+    { route: "/" },
+  );
+}
+
+const OPENER = { name: "Open notifications" };
+
+async function openWithMouse(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", OPENER));
+}
+
+/**
+ * Opens the menu from the keyboard once the feed has settled. Radix focuses the first item at open, so the rows must
+ * already be there, as they are in the app where the bell has loaded the feed.
+ */
+async function openWithKeyboard(user: ReturnType<typeof userEvent.setup>, queryClient: QueryClient) {
+  await waitFor(() => expect(queryClient.getQueryState(qk.feed)?.status).not.toBe("pending"));
+  (await screen.findByRole("button", OPENER)).focus();
+  await user.keyboard("{Enter}");
+}
+
+function whereAmI() {
+  return screen.getByTestId("where").textContent;
+}
+
+describe("NotificationDropdown", () => {
+  test("loading_showsSkeletonRows", async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get(FEED_PATH, async () => {
+        await gate;
+        return HttpResponse.json(page);
+      }),
+    );
+    renderMenu();
+    await openWithMouse(user);
+
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent("Loading notifications");
+    expect(status.querySelectorAll('[class*="animate-pulse"]')).toHaveLength(3);
+
+    release();
+    expect(await screen.findByRole("menuitem", { name: /Run failed/ })).toBeInTheDocument();
+  });
+
+  test("empty_showsNoNotificationsYet", async () => {
+    const user = userEvent.setup();
+    server.use(http.get(FEED_PATH, () => HttpResponse.json({ items: [], nextCursor: null, unreadCount: 0 })));
+    renderMenu(0);
+    await openWithMouse(user);
+
+    expect(await screen.findByText("No notifications yet")).toBeInTheDocument();
+  });
+
+  test("error_showsErrorStateWithRetry", async () => {
+    const user = userEvent.setup();
+    let failing = true;
+    server.use(
+      http.get(FEED_PATH, () =>
+        failing ? problem(500, "INTERNAL", "Notifications are unavailable") : HttpResponse.json(page),
+      ),
+    );
+    renderMenu();
+    await openWithMouse(user);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Notifications are unavailable");
+    // ErrorState has no button inside the menu: the retry is a menu item, reachable from the keyboard.
+    expect(within(alert).queryByRole("button")).toBeNull();
+
+    failing = false;
+    await user.click(screen.getByRole("menuitem", { name: "Retry" }));
+
+    expect(await screen.findByRole("menuitem", { name: /Run failed/ })).toBeInTheDocument();
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+  });
+
+  test("rows_showTitleBodyRelativeTimeAndUnreadDot", async () => {
+    const user = userEvent.setup();
+    const unread = row("n1");
+    const read = row("n2", { title: "Invite accepted", body: "", readAt: "2026-12-26T10:00:00Z" });
+    server.use(http.get(FEED_PATH, () => HttpResponse.json({ items: [unread, read], nextCursor: null, unreadCount: 1 })));
+    renderMenu();
+    await openWithMouse(user);
+
+    const unreadRow = await screen.findByRole("menuitem", { name: /Run failed/ });
+    expect(within(unreadRow).getByText("billing-api 1.4.0")).toBeInTheDocument();
+    expect(unreadRow).toHaveTextContent(relativeTime(unread.createdAt));
+    expect(within(unreadRow).getByText("Unread")).toBeInTheDocument();
+
+    const readRow = screen.getByRole("menuitem", { name: /Invite accepted/ });
+    expect(readRow).toHaveTextContent(relativeTime(read.createdAt));
+    expect(within(readRow).queryByText("Unread")).toBeNull();
+  });
+
+  test("clickItem_marksReadThenNavigatesToLink", async () => {
+    const user = userEvent.setup();
+    let body: unknown;
+    server.use(
+      http.get(FEED_PATH, () => HttpResponse.json({ items: [row("n1", { link: "/runs/r1" })], nextCursor: null, unreadCount: 1 })),
+      http.post(READ_PATH, async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ unreadCount: 0 });
+      }),
+    );
+    renderMenu();
+    await openWithMouse(user);
+
+    await user.click(await screen.findByRole("menuitem", { name: /Run failed/ }));
+
+    await waitFor(() => expect(whereAmI()).toBe("/runs/r1"));
+    expect(body).toEqual({ ids: ["n1"] });
+  });
+
+  test("clickItem_doesNotNavigateWhilePostIsPending", async () => {
+    const user = userEvent.setup();
+    let posted = false;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get(FEED_PATH, () => HttpResponse.json({ items: [row("n1", { link: "/runs/r1" })], nextCursor: null, unreadCount: 1 })),
+      http.post(READ_PATH, async () => {
+        posted = true;
+        await gate;
+        return HttpResponse.json({ unreadCount: 0 });
+      }),
+    );
+    renderMenu();
+    await openWithMouse(user);
+    await user.click(await screen.findByRole("menuitem", { name: /Run failed/ }));
+
+    await waitFor(() => expect(posted).toBe(true));
+    expect(whereAmI()).toBe("/");
+
+    release();
+    await waitFor(() => expect(whereAmI()).toBe("/runs/r1"));
+  });
+
+  test("clickItem_navigatesEvenWhenThePostFails", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get(FEED_PATH, () => HttpResponse.json({ items: [row("n1", { link: "/runs/r1" })], nextCursor: null, unreadCount: 1 })),
+      http.post(READ_PATH, () => problem(500, "INTERNAL", "Could not mark notifications as read")),
+    );
+    renderMenu();
+    await openWithMouse(user);
+
+    await user.click(await screen.findByRole("menuitem", { name: /Run failed/ }));
+
+    expect(await screen.findByText("Could not mark notifications as read")).toBeInTheDocument();
+    await waitFor(() => expect(whereAmI()).toBe("/runs/r1"));
+  });
+
+  test("markAllRead_disabledWhenZeroUnread", async () => {
+    const user = userEvent.setup();
+    renderMenu(0);
+    await openWithMouse(user);
+
+    expect(await screen.findByRole("menuitem", { name: "Mark all read" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  test("markAllRead_postsAllAndKeepsTheMenuOpen", async () => {
+    const user = userEvent.setup();
+    let body: unknown;
+    let reads = 0;
+    server.use(
+      http.get(FEED_PATH, () => {
+        reads += 1;
+        return HttpResponse.json(page);
+      }),
+      http.post(READ_PATH, async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ unreadCount: 0 });
+      }),
+    );
+    renderMenu();
+    await openWithMouse(user);
+    await screen.findByRole("menuitem", { name: /Run failed/ });
+
+    await user.click(screen.getByRole("menuitem", { name: "Mark all read" }));
+
+    await waitFor(() => expect(body).toEqual({ all: true }));
+    await waitFor(() => expect(reads).toBe(2));
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+  });
+
+  test("keyboard_arrowsAndEnterReachARow", async () => {
+    const user = userEvent.setup();
+    let body: unknown;
+    server.use(
+      http.get(FEED_PATH, () =>
+        HttpResponse.json({
+          items: [row("n1", { link: "/runs/r1" }), row("n2", { title: "Second run", link: "/runs/r2" })],
+          nextCursor: null,
+          unreadCount: 2,
+        }),
+      ),
+      http.post(READ_PATH, async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ unreadCount: 1 });
+      }),
+    );
+    const { queryClient } = renderMenu();
+    await openWithKeyboard(user, queryClient);
+
+    const first = await screen.findByRole("menuitem", { name: /Run failed/ });
+    const second = screen.getByRole("menuitem", { name: /Second run/ });
+    await waitFor(() => expect(first).toHaveFocus());
+    await user.keyboard("{ArrowDown}");
+    expect(second).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(first).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+
+    await waitFor(() => expect(whereAmI()).toBe("/runs/r1"));
+    expect(body).toEqual({ ids: ["n1"] });
+  });
+
+  test("keyboard_markAllReadIsReachableAndKeepsTheMenuOpen", async () => {
+    const user = userEvent.setup();
+    let body: unknown;
+    server.use(
+      http.get(FEED_PATH, () => HttpResponse.json(page)),
+      http.post(READ_PATH, async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ unreadCount: 0 });
+      }),
+    );
+    const { queryClient } = renderMenu();
+    await openWithKeyboard(user, queryClient);
+    const markAll = await screen.findByRole("menuitem", { name: "Mark all read" });
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: /Run failed/ })).toHaveFocus());
+
+    await user.keyboard("{End}");
+    await waitFor(() => expect(markAll).toHaveFocus());
+    await user.keyboard("{Enter}");
+
+    await waitFor(() => expect(body).toEqual({ all: true }));
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+  });
+
+  test("keyboard_retryIsReachableAndReloadsTheFeed", async () => {
+    const user = userEvent.setup();
+    let failing = true;
+    server.use(
+      http.get(FEED_PATH, () =>
+        failing ? problem(500, "INTERNAL", "Notifications are unavailable") : HttpResponse.json(page),
+      ),
+    );
+    const { queryClient } = renderMenu();
+    await openWithKeyboard(user, queryClient);
+
+    // Opening the menu refetches the failed query, so the menu shows its skeleton first and focus lands on
+    // "Mark all read". The Retry item arrives after it, and one ArrowUp reaches it.
+    const retry = await screen.findByRole("menuitem", { name: "Retry" });
+    await user.keyboard("{ArrowUp}");
+    await waitFor(() => expect(retry).toHaveFocus());
+    failing = false;
+    await user.keyboard("{Enter}");
+
+    expect(await screen.findByRole("menuitem", { name: /Run failed/ })).toBeInTheDocument();
+    expect(screen.getByRole("menu")).toBeInTheDocument();
   });
 });
