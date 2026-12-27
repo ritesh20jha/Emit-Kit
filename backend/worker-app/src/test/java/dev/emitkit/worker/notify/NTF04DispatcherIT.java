@@ -43,6 +43,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.amqp.AmqpException;
 import org.springframework.amqp.core.AcknowledgeMode;
 import org.springframework.amqp.core.Message;
@@ -338,25 +339,59 @@ class NTF04DispatcherIT {
   }
 
   @Test
-  void malformedEnvelope_ackedAndLoggedAtError() {
-    // The body holds a value that must never reach a log line.
-    Message malformed =
-        MessageBuilder.withBody("{\"secret\":\"hunter2\"".getBytes(UTF_8))
-            .setContentType(MessageProperties.CONTENT_TYPE_JSON)
-            .setMessageId("msg-malformed")
-            .build();
+  void malformedEnvelope_ackedAndLoggedAtError() throws Exception {
+    // The body holds a value that must never reach a log line. The root logger is watched, not
+    // only the dispatcher's, so a framework log that quotes the body is caught too.
+    ListAppender<ILoggingEvent> rootLog = new ListAppender<>();
+    Logger root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
+    rootLog.start();
+    root.addAppender(rootLog);
+    try {
+      Message malformed =
+          MessageBuilder.withBody("{\"secret\":\"hunter2\"".getBytes(UTF_8))
+              .setContentType(MessageProperties.CONTENT_TYPE_JSON)
+              .setMessageId("msg-malformed")
+              .build();
 
-    rabbitTemplate.send(Queues.EVENTS_EXCHANGE, "RunFinished", malformed);
+      rabbitTemplate.send(Queues.EVENTS_EXCHANGE, "RunFinished", malformed);
 
-    await().atMost(RECEIVE).until(() -> errorLogs().size() >= 1);
-    // Acked, not requeued: the error count stays at one, and the queue is empty.
-    await()
-        .during(Duration.ofSeconds(1))
-        .atMost(Duration.ofSeconds(5))
-        .until(() -> errorLogs().size() == 1);
-    assertThat(errorLogs().get(0).getFormattedMessage()).contains("msg-malformed");
-    assertThat(logMessages()).noneMatch(message -> message.contains("hunter2"));
-    assertThat(queueDepth(Queues.NOTIFICATIONS_DISPATCH_QUEUE)).isZero();
+      await().atMost(RECEIVE).until(() -> errorLogs().size() >= 1);
+      // Acked, not requeued: the error count stays at one, and the queue is empty.
+      await()
+          .during(Duration.ofSeconds(1))
+          .atMost(Duration.ofSeconds(5))
+          .until(() -> errorLogs().size() == 1);
+      assertThat(errorLogs().get(0).getFormattedMessage()).contains("msg-malformed");
+      assertThat(rootLog.list)
+          .allSatisfy(entry -> assertThat(renderedText(entry)).doesNotContain("hunter2"));
+      assertThat(queueDepth(Queues.NOTIFICATIONS_DISPATCH_QUEUE)).isZero();
+    } finally {
+      root.detachAppender(rootLog);
+      rootLog.stop();
+    }
+  }
+
+  @Test
+  void decodeFailure_anyRuntimeException_loggedAndAcked() {
+    // A body that cannot be read throws IllegalStateException, which is not an
+    // IllegalArgumentException. It must not escape the AUTO listener, or the message would be
+    // requeued forever.
+    MessageProperties properties = new MessageProperties();
+    properties.setMessageId("msg-unreadable-body");
+    Message message =
+        new Message(new byte[0], properties) {
+          @Override
+          public byte[] getBody() {
+            throw new IllegalStateException("body unreadable");
+          }
+        };
+
+    dispatcher.onEvent(message);
+
+    assertThat(errorLogs())
+        .anySatisfy(entry ->
+            assertThat(entry.getFormattedMessage())
+                .contains("msg-unreadable-body", IllegalStateException.class.getName()));
   }
 
   // ---- negative cases, dispatched directly -----------------------------------------------
@@ -442,6 +477,16 @@ class NTF04DispatcherIT {
   }
 
   @Test
+  void testNotification_flagOff_noDelivery() {
+    String orgId = newOrg();
+    String channel = newChannel(orgId, true);
+
+    // Only the sentinel org has NOTIFICATIONS on, so the test notification must be dropped by the
+    // flag check, which runs before the TestNotification branch.
+    assertThat(dispatchDirect(testNotification(orgId, channel))).isEmpty();
+  }
+
+  @Test
   void nullProjectId_doesNotMatchProjectRule() {
     String orgId = newOrg();
     String projectId = newProject(orgId);
@@ -490,8 +535,12 @@ class NTF04DispatcherIT {
         dispatchDirect(runFinished(orgId, projectId, "FAILED"), orgId);
 
     assertThat(jobs).extracting(NotificationDeliveryJob::channelId).containsExactly(working);
+    // The per-channel log names the failing channel. Without the per-channel catch, the outer
+    // catch logs "dispatch failed" with no channel, so this line is what catches that regression.
     assertThat(errorLogs())
-        .anySatisfy(entry -> assertThat(entry.getFormattedMessage()).contains("AmqpException"));
+        .anySatisfy(entry ->
+            assertThat(entry.getFormattedMessage())
+                .contains("notification publish failed", failing, "AmqpException"));
   }
 
   // ---- helpers -------------------------------------------------------------------------------
@@ -504,8 +553,18 @@ class NTF04DispatcherIT {
     return log.list.stream().filter(entry -> entry.getLevel() == Level.ERROR).toList();
   }
 
-  private List<String> logMessages() {
-    return log.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+  /**
+   * The message and the throwable's class and message, the parts of a log line a secret can sit in.
+   */
+  private static String renderedText(ILoggingEvent entry) {
+    StringBuilder text = new StringBuilder(entry.getFormattedMessage());
+    if (entry.getThrowableProxy() != null) {
+      text.append(' ')
+          .append(entry.getThrowableProxy().getClassName())
+          .append(' ')
+          .append(entry.getThrowableProxy().getMessage());
+    }
+    return text.toString();
   }
 
   private String newOrg() {
@@ -614,8 +673,10 @@ class NTF04DispatcherIT {
 
   /**
    * Dispatches {@code event} straight to the dispatcher, then a sentinel that always yields one
-   * job. Both calls run on this thread, so the broker keeps their order: the jobs before the
-   * sentinel's are what the event produced. {@code allowedOrgs} are the orgs with NOTIFICATIONS on,
+   * job, and returns the jobs that came before the sentinel's. Both publishes are sequential, from
+   * this thread. RabbitMQ guarantees order only within one channel, and RabbitTemplate may send
+   * each publish on a different cached channel, so the order here is what the broker delivers in
+   * practice, not a formal guarantee. {@code allowedOrgs} are the orgs with NOTIFICATIONS on,
    * besides the sentinel's.
    */
   private List<NotificationDeliveryJob> dispatchDirect(DomainEvent event, String... allowedOrgs) {

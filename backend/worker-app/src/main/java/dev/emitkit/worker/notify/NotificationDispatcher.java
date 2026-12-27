@@ -66,13 +66,21 @@ class NotificationDispatcher {
       concurrency = "2")
   void onEvent(Message message) {
     String messageId = message.getMessageProperties().getMessageId();
-    String json = new String(message.getBody(), UTF_8);
+    String json;
     DomainEvent event;
     try {
+      json = new String(message.getBody(), UTF_8);
       event = DomainEventCodec.fromJson(json);
     } catch (IllegalArgumentException e) {
       // Neither the body nor the parser's message is logged: both can quote the payload.
       LOG.error("notification event rejected, malformed envelope, messageId={}", messageId);
+      return;
+    } catch (RuntimeException e) {
+      // Anything else would escape the AUTO listener and be requeued forever.
+      LOG.error(
+          "notification event rejected, decode failed, messageId={}, exception={}",
+          messageId,
+          e.getClass().getName());
       return;
     }
     try {
