@@ -140,6 +140,15 @@ services:
       EMITKIT_STORAGE_BUCKET: ${S3_BUCKET:-emitkit-artifacts}
       EMITKIT_STORAGE_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?set in .env.prod}
       EMITKIT_STORAGE_SECRET_KEY: ${RUSTFS_SECRET_KEY:?set in .env.prod}
+      # Links in notifications point at the web app, as on the api service.
+      EMITKIT_WEB_BASE_URL: https://${EMITKIT_SITE_ADDRESS}
+      # Notification email. The ${VAR:-default} form also covers a variable set to an empty string, so
+      # the port is never empty when Spring reads it.
+      SPRING_MAIL_HOST: ${SPRING_MAIL_HOST:-localhost}
+      SPRING_MAIL_PORT: ${SPRING_MAIL_PORT:-25}
+      SPRING_MAIL_USERNAME: ${SPRING_MAIL_USERNAME:-}
+      SPRING_MAIL_PASSWORD: ${SPRING_MAIL_PASSWORD:-}
+      EMITKIT_MAIL_FROM: "${EMITKIT_MAIL_FROM:-EmitKit <no-reply@emitkit.local>}"
     secrets: [worker_vault_secret_id]
     # Only the SBX-01 sandbox daemon socket. Never /var/run/docker.sock of the host.
     # create_host_path stops Docker from creating a directory here if the daemon is not running.
