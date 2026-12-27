@@ -101,8 +101,18 @@ public final class BearerTokenFilter extends OncePerRequestFilter {
     }
   }
 
+  /**
+   * Matches the path inside the application: the request URI minus the context path. A client's
+   * X-Forwarded-Prefix becomes part of the raw URI and the context path, but routing ignores it, so
+   * it must not open a route.
+   */
   private static boolean isAllowedPath(HttpServletRequest request) {
-    String path = request.getRequestURI();
+    String uri = request.getRequestURI();
+    String contextPath = request.getContextPath();
+    if (!uri.startsWith(contextPath)) {
+      return false;
+    }
+    String path = uri.substring(contextPath.length());
     return ALLOWED_PREFIXES.stream().anyMatch(path::startsWith);
   }
 

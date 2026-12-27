@@ -6,10 +6,13 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
@@ -36,6 +39,7 @@ import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.common.flags.FeatureFlag;
 import dev.emitkit.domain.ApiToken;
 import dev.emitkit.domain.ApiTokenRepository;
+import dev.emitkit.domain.FeatureFlags;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunLog;
 import dev.emitkit.domain.GenerationRunLogRepository;
@@ -55,9 +59,11 @@ import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
 import dev.emitkit.domain.VersionStrategy;
+import jakarta.servlet.FilterChain;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import org.jspecify.annotations.Nullable;
@@ -73,12 +79,15 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.security.test.context.TestSecurityContextHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.web.filter.ForwardedHeaderFilter;
 
 /**
  * TOK-02 bearer token auth. The service-level tests check {@link OrgAccessService} against a token
@@ -571,6 +580,75 @@ class TOK02BearerAuthIT {
             .andExpect(content().string(UNAUTHENTICATED_BODY))
             .andReturn();
     assertThat(sessionCookies(junk)).isEmpty();
+  }
+
+  /**
+   * R17: the allowlist matches the path inside the application. A client-sent X-Forwarded-Prefix
+   * (ForwardedHeaderFilter, in production) is part of the raw request URI but not of the path that
+   * routing uses, so it must not open a route.
+   */
+  @Test
+  void tokenRequest_forwardedPrefixCannotReachOutsideTheAllowlist() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, "runs:read");
+
+    mvc.perform(
+            get("/api/v1/projects/api/v1/me")
+                .contextPath("/api/v1/projects")
+                .header(AUTHORIZATION, token.header()))
+        .andExpect(status().isForbidden())
+        .andExpect(content().string(FORBIDDEN_BODY));
+  }
+
+  @Test
+  void forwardedPrefix_throughForwardedHeaderFilter_cannotReachOutsideTheAllowlist()
+      throws Exception {
+    for (String[] route :
+        List.of(
+            new String[] {"GET", "/api/v1/me"},
+            new String[] {"POST", "/api/v1/logout"},
+            new String[] {"GET", "/api/v1/orgs/01ORG/projects"})) {
+      MockHttpServletResponse response =
+          throughForwardingAndBearer(
+              route[0], route[1], "/api/v1/projects", mock(FilterChain.class));
+
+      assertThat(response.getStatus()).as(route[1]).isEqualTo(403);
+      assertThat(response.getContentAsString()).as(route[1]).isEqualTo(FORBIDDEN_BODY);
+    }
+  }
+
+  @Test
+  void allowedRoute_withHarmlessForwardedPrefix_passesTheAllowlist() throws Exception {
+    FilterChain downstream = mock(FilterChain.class);
+
+    MockHttpServletResponse response =
+        throughForwardingAndBearer("GET", "/api/v1/runs/01RUN", "/gateway", downstream);
+
+    verify(downstream).doFilter(any(), any());
+    assertThat(response.getStatus()).isEqualTo(200);
+  }
+
+  /**
+   * Runs one request through ForwardedHeaderFilter and then BearerTokenFilter, as production does.
+   * The authenticator accepts any token and the org has the flag on; no Spring context is needed.
+   */
+  private static MockHttpServletResponse throughForwardingAndBearer(
+      String method, String uri, String forwardedPrefix, FilterChain downstream) throws Exception {
+    String orgId = "01FORWARDEDORG000000000000";
+    TokenAuthenticator authenticator = mock(TokenAuthenticator.class);
+    when(authenticator.authenticate(anyString()))
+        .thenReturn(Optional.of(new TokenPrincipal(TOKEN_ID, orgId, Set.of(TokenScope.RUNS_READ))));
+    FeatureFlags featureFlags = mock(FeatureFlags.class);
+    when(featureFlags.isEnabled(FeatureFlag.API_TOKENS, orgId)).thenReturn(true);
+    BearerTokenFilter bearer = new BearerTokenFilter(authenticator, featureFlags);
+
+    MockHttpServletRequest request = new MockHttpServletRequest(method, uri);
+    request.addHeader(AUTHORIZATION, "Bearer ek_forwarded");
+    request.addHeader("X-Forwarded-Prefix", forwardedPrefix);
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    new ForwardedHeaderFilter()
+        .doFilter(request, response, (req, res) -> bearer.doFilter(req, res, downstream));
+    return response;
   }
 
   // ---- helpers -------------------------------------------------------------------------------
