@@ -6,6 +6,7 @@ import type { components } from "@/lib/api/generated/schema";
 import { formatDate } from "@/lib/utils/dates";
 import type { FeatureFlag } from "@/lib/features";
 import { qk } from "@/lib/api/queryKeys";
+import { toast } from "@/ui";
 import { defaultMe } from "@/test/msw/handlers/me";
 import { server } from "@/test/msw/server";
 import { renderRoute } from "@/test/renderRoute";
@@ -124,6 +125,8 @@ beforeEach(() => {
 
 afterEach(() => {
   server.events.removeAllListeners();
+  // Toasts live in a module-level store, so one test's toast would show in the next test without this.
+  toast.dismiss();
 });
 
 describe("API tokens page", () => {
@@ -824,5 +827,196 @@ describe("create token dialog", () => {
     expect(document.body.innerHTML).not.toContain(NEW_TOKEN);
     expect(stored).not.toContain(NEW_TOKEN);
     expect(cached).not.toContain(NEW_TOKEN);
+  });
+});
+
+const TOKEN_PATH = "/api/v1/tokens/:tid";
+const REVOKE_FAILED = "Could not revoke this token. Try again later.";
+
+type Answer = "ok" | "fail";
+
+/**
+ * A stateful list for the revoke tests. The list reads back the rows the server still holds, and a DELETE removes its
+ * row. `answer` decides each DELETE and may hold it open. `deletes` records every token id that was asked for.
+ */
+function serveTokens(answer: (tid: string) => Promise<Answer> | Answer = () => "ok") {
+  let rows = [...tokens];
+  const deletes: string[] = [];
+  server.use(
+    http.get(TOKENS_PATH, () => HttpResponse.json(rows)),
+    http.delete(TOKEN_PATH, async ({ params }) => {
+      const tid = String(params.tid);
+      deletes.push(tid);
+      if ((await answer(tid)) === "fail") {
+        return HttpResponse.json(
+          { type: "about:blank", title: "Server error", status: 500, code: "INTERNAL", detail: REVOKE_FAILED },
+          { status: 500 },
+        );
+      }
+      rows = rows.filter((row) => row.id !== tid);
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  return { deletes };
+}
+
+/** A DELETE answer the test releases by hand. */
+function holdAnswer(): { answer: Promise<Answer>; release: (outcome: Answer) => void } {
+  let release: (outcome: Answer) => void = () => {};
+  const answer = new Promise<Answer>((resolve) => {
+    release = resolve;
+  });
+  return { answer, release: (outcome) => release(outcome) };
+}
+
+/** Clicks the row's Revoke button, then confirms in the dialog. */
+async function revokeFrom(user: User, container: HTMLElement, name: string) {
+  await user.click(within(container).getByRole("button", { name: `Revoke ${name}` }));
+  const dialog = await screen.findByRole("dialog", { name: `Revoke ${name}?` });
+  await user.click(within(dialog).getByRole("button", { name: "Revoke token" }));
+}
+
+describe("revoke API token", () => {
+  it("revoke asks for confirmation before calling DELETE", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const store = serveTokens();
+    renderRoute(ROUTE);
+    const table = await screen.findByRole("table", { name: "API tokens" });
+
+    await user.click(within(rowWith(table, "CI deploy")).getByRole("button", { name: "Revoke CI deploy" }));
+    const dialog = await screen.findByRole("dialog", { name: "Revoke CI deploy?" });
+    expect(dialog).toHaveTextContent("Anything that uses this token stops working immediately.");
+    expect(dialog).toHaveTextContent("This cannot be undone.");
+    expect(within(dialog).getByRole("button", { name: "Revoke token" })).toBeInTheDocument();
+
+    expect(store.deletes).toHaveLength(0);
+    expect(within(table).getByText("CI deploy")).toBeInTheDocument();
+  });
+
+  it("cancel leaves the token in place, and focus returns to its Revoke button", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const store = serveTokens();
+    renderRoute(ROUTE);
+    const table = await screen.findByRole("table", { name: "API tokens" });
+    await user.click(within(table).getByRole("button", { name: "Revoke CI deploy" }));
+    const dialog = await screen.findByRole("dialog", { name: "Revoke CI deploy?" });
+
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Revoke CI deploy?" })).not.toBeInTheDocument());
+    await waitFor(() => expect(within(table).getByRole("button", { name: "Revoke CI deploy" })).toHaveFocus());
+    expect(store.deletes).toHaveLength(0);
+    expect(within(table).getByText("CI deploy")).toBeInTheDocument();
+  });
+
+  it("confirming removes the row before the server answers, then shows a toast", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const held = holdAnswer();
+    const store = serveTokens(() => held.answer);
+    renderRoute(ROUTE);
+    const table = await screen.findByRole("table", { name: "API tokens" });
+
+    await revokeFrom(user, table, "CI deploy");
+    await waitFor(() => expect(within(table).queryByText("CI deploy")).not.toBeInTheDocument());
+    // The DELETE is still open here: the row is gone on the page's word, not the server's.
+    expect(store.deletes).toEqual(["t1"]);
+    expect(within(table).getByText("Docs bot")).toBeInTheDocument();
+
+    held.release("ok");
+    expect(await screen.findByText("Token revoked")).toBeInTheDocument();
+    await waitFor(() => expect(within(table).queryByText("CI deploy")).not.toBeInTheDocument());
+    expect(within(table).getByText("Docs bot")).toBeInTheDocument();
+  });
+
+  it("after a confirmed revoke, focus goes to the page heading, because the row has gone", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    serveTokens();
+    renderRoute(ROUTE);
+    const table = await screen.findByRole("table", { name: "API tokens" });
+
+    await revokeFrom(user, table, "CI deploy");
+    await waitFor(() => expect(screen.getByRole("heading", { name: "API tokens", level: 2 })).toHaveFocus());
+  });
+
+  it("a failed revoke restores the row and toasts the server's message", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const store = serveTokens(() => "fail");
+    renderRoute(ROUTE);
+    const table = await screen.findByRole("table", { name: "API tokens" });
+
+    await revokeFrom(user, table, "CI deploy");
+    expect(await screen.findByText(REVOKE_FAILED)).toBeInTheDocument();
+    await waitFor(() => expect(within(table).getByText("CI deploy")).toBeInTheDocument());
+    expect(within(table).getByText("Docs bot")).toBeInTheDocument();
+    expect(store.deletes).toEqual(["t1"]);
+    expect(screen.queryByText("Token revoked")).not.toBeInTheDocument();
+  });
+
+  it("the toast still shows when the page is left before the server answers", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const held = holdAnswer();
+    serveTokens(() => held.answer);
+    const router = renderRoute(ROUTE);
+    const table = await screen.findByRole("table", { name: "API tokens" });
+    await revokeFrom(user, table, "CI deploy");
+
+    await act(() => router.navigate({ to: "/orgs/$orgId/members", params: { orgId: "org1" } }));
+    await screen.findByRole("heading", { name: "Members", level: 1 });
+    held.release("ok");
+    expect(await screen.findByText("Token revoked")).toBeInTheDocument();
+  });
+
+  it("the phone card has its own Revoke button, which asks first and then removes the card", async () => {
+    stubViewport(375);
+    const user = userEvent.setup();
+    signedIn();
+    const store = serveTokens();
+    renderRoute(ROUTE);
+    const list = await screen.findByRole("list", { name: "API tokens" });
+
+    await user.click(within(cardWith(list, "Docs bot")).getByRole("button", { name: "Revoke Docs bot" }));
+    const dialog = await screen.findByRole("dialog", { name: "Revoke Docs bot?" });
+    expect(store.deletes).toHaveLength(0);
+
+    await user.click(within(dialog).getByRole("button", { name: "Revoke token" }));
+    await waitFor(() => expect(within(list).queryByText("Docs bot")).not.toBeInTheDocument());
+    expect(store.deletes).toEqual(["t2"]);
+    expect(await screen.findByText("Token revoked")).toBeInTheDocument();
+    expect(within(list).getByText("CI deploy")).toBeInTheDocument();
+  });
+
+  it("two revokes close together, one of which fails: the revoked token stays gone and only the failed one comes back", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    // Docs bot is revoked first and its DELETE is held. CI deploy is revoked second, and its DELETE is held too.
+    const docs = holdAnswer();
+    const ci = holdAnswer();
+    const store = serveTokens((tid) => (tid === "t2" ? docs.answer : ci.answer));
+    renderRoute(ROUTE);
+    const table = await screen.findByRole("table", { name: "API tokens" });
+
+    // Both rows are gone, so the page shows its empty state. The checks read the page, not the table node from above.
+    await revokeFrom(user, table, "Docs bot");
+    await revokeFrom(user, table, "CI deploy");
+    await waitFor(() => expect(screen.queryByText("Docs bot")).not.toBeInTheDocument());
+    expect(screen.queryByText("CI deploy")).not.toBeInTheDocument();
+
+    // The first revoke fails. Only its own row comes back. CI deploy is still gone: its revoke has not finished.
+    docs.release("fail");
+    expect(await screen.findByText(REVOKE_FAILED)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("Docs bot")).toBeInTheDocument());
+    expect(screen.queryByText("CI deploy")).not.toBeInTheDocument();
+
+    // The second revoke succeeds. The list is read again and shows the server's state: Docs bot is still there.
+    ci.release("ok");
+    expect(await screen.findByText("Token revoked")).toBeInTheDocument();
+    await waitFor(() => expect(store.deletes).toEqual(["t2", "t1"]));
+    await waitFor(() => expect(screen.queryByText("CI deploy")).not.toBeInTheDocument());
+    expect(screen.getByText("Docs bot")).toBeInTheDocument();
   });
 });

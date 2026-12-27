@@ -5,8 +5,8 @@ import { membersQuery } from "@/features/members";
 import { AppError, failureFeedback } from "@/lib/api/appError";
 import { usePermission } from "@/lib/auth/permissions";
 import { type FeatureFlag, featuresQueryOptions, useFeatureStatus } from "@/lib/features";
-import { Button, CopyOnceDialog, EmptyState, ErrorState, NoAccessState, Skeleton } from "@/ui";
-import { tokensQuery } from "./api";
+import { Button, ConfirmDialog, CopyOnceDialog, EmptyState, ErrorState, NoAccessState, Skeleton } from "@/ui";
+import { type Token, tokensQuery, useRevokeToken } from "./api";
 import { CreateTokenDialog } from "./CreateTokenDialog";
 import { TokensTable } from "./TokensTable";
 
@@ -57,6 +57,26 @@ function TokensSection({ orgId, canManage, headingRef, onCreated }: TokensSectio
   // One ref for both create buttons. Only one of them is mounted at a time.
   const openerRef = useRef<HTMLButtonElement>(null);
   const createButton = <Button ref={openerRef} onClick={() => setCreating(true)}>Create token</Button>;
+  const revoke = useRevokeToken(orgId);
+  /** The token whose revoke is being confirmed, or null. */
+  const [revoking, setRevoking] = useState<Token | null>(null);
+  // Where focus goes when the revoke dialog closes: the opener on cancel, the heading after a confirm.
+  const returnFocus = useRef<HTMLElement | null>(null);
+
+  function openRevoke(token: Token, opener: HTMLButtonElement) {
+    returnFocus.current = opener;
+    setRevoking(token);
+  }
+
+  /**
+   * Closes the dialog at once and starts the revoke; the row goes before the server answers. The row may be gone when
+   * the dialog closes, so focus goes to the heading, which is always there.
+   */
+  async function confirmRevoke(token: Token) {
+    returnFocus.current = headingRef.current;
+    setRevoking(null);
+    revoke.mutate(token);
+  }
 
   const rows = tokens.data;
   // A 403 means the user may not manage this org's tokens, which is a permission state. It wins over cached rows.
@@ -83,7 +103,7 @@ function TokensSection({ orgId, canManage, headingRef, onCreated }: TokensSectio
       />
     );
   } else {
-    body = <TokensTable tokens={rows} />;
+    body = <TokensTable tokens={rows} onRevoke={openRevoke} />;
   }
 
   return (
@@ -105,6 +125,20 @@ function TokensSection({ orgId, canManage, headingRef, onCreated }: TokensSectio
           orgId={orgId}
           returnFocusRef={openerRef}
           onCreated={onCreated}
+        />
+      )}
+      {canManage && revoking && (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setRevoking(null);
+          }}
+          title={`Revoke ${revoking.name}?`}
+          description="Anything that uses this token stops working immediately. This cannot be undone."
+          confirmLabel="Revoke token"
+          tone="danger"
+          onConfirm={() => confirmRevoke(revoking)}
+          returnFocusRef={returnFocus}
         />
       )}
     </section>

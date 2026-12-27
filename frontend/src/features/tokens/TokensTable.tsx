@@ -1,22 +1,31 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils/cn";
 import { formatDate } from "@/lib/utils/dates";
-import { Badge, type ResponsiveColumn, ResponsiveTable } from "@/ui";
+import { Badge, Button, type ResponsiveColumn, ResponsiveTable } from "@/ui";
 import type { Token } from "./api";
 import { scopeLabel } from "./scopes";
 
 export interface TokensTableProps {
   tokens: Token[];
+  /** Asks for a revoke. The opener is the Revoke button clicked, so focus can return to it on cancel. */
+  onRevoke: (token: Token, opener: HTMLButtonElement) => void;
 }
 
 /** The org's tokens: a table from 768 px, cards below. Only the facts are shown, never a token's value. */
-export function TokensTable({ tokens }: TokensTableProps) {
+export function TokensTable({ tokens, onRevoke }: TokensTableProps) {
+  // The label starts with the visible word and names the token, so each button says which token it revokes.
+  const revoke = (token: Token) => (
+    <Button variant="ghost" size="sm" aria-label={`Revoke ${token.name}`} onClick={(event) => onRevoke(token, event.currentTarget)}>
+      Revoke
+    </Button>
+  );
   const columns: ResponsiveColumn<Token>[] = [
     { key: "name", header: "Name", cell: (token) => <span className="font-medium">{token.name}</span> },
     { key: "prefix", header: "Prefix", cell: (token) => <PrefixLabel prefix={token.prefix} /> },
     { key: "scopes", header: "Scopes", cell: (token) => <ScopeBadges scopes={token.scopes} /> },
     { key: "lastUsed", header: "Last used", cell: (token) => <DateOrEmpty iso={token.lastUsedAt} empty="Never" /> },
     { key: "expires", header: "Expires", cell: (token) => <DateOrEmpty iso={token.expiresAt} empty="No expiry" /> },
+    { key: "actions", header: <span className="sr-only">Actions</span>, cell: revoke },
   ];
 
   return (
@@ -40,6 +49,7 @@ export function TokensTable({ tokens }: TokensTableProps) {
           <CardLine label="Expires">
             <DateOrEmpty iso={token.expiresAt} empty="No expiry" />
           </CardLine>
+          <div className="flex justify-end">{revoke(token)}</div>
         </div>
       )}
     />
