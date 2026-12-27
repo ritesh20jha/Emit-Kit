@@ -41,6 +41,10 @@ export function useMarkRead() {
     },
     networkMode: "always",
     onError: (error) => toast.error(failureFeedback(error)),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: qk.feed }),
+    // Not returned: query-core awaits a returned promise before mutateAsync settles, and the caller navigates after
+    // that. The refetch runs in the background, so the caller does not wait for it or its retries.
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: qk.feed });
+    },
   });
 }

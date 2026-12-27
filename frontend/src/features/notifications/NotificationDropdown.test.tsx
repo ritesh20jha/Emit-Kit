@@ -1,5 +1,5 @@
 import { onlineManager, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -39,14 +39,35 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  // A test must not leave React or library warnings behind.
-  for (const spy of consoleSpies) {
-    expect(spy).not.toHaveBeenCalled();
-    spy.mockRestore();
-  }
+  // Unmount first: a mounted query would refetch when the network comes back online below, and that request would
+  // land in the next test. Then read the logged calls and restore the spies. Then reset the shared state, so a failing
+  // assertion cannot leak into later tests. A test must not leave React or library warnings behind.
+  cleanup();
+  const logged = consoleSpies.flatMap((spy) => spy.mock.calls);
+  for (const spy of consoleSpies) spy.mockRestore();
   onlineManager.setOnline(true);
   toast.dismiss();
+  expect(logged).toEqual([]);
 });
+
+type Settled = "resolved" | "rejected" | "pending";
+
+/**
+ * Starts the call and reports how its promise settled, or "pending" if it has not settled within a short wait. The
+ * wait runs inside act, so the hook's state updates are not reported as warnings.
+ */
+async function settleInAct(start: () => Promise<unknown>, ms = 500): Promise<Settled> {
+  let outcome: Settled = "pending";
+  await act(async () => {
+    const settled = start().then(
+      () => "resolved" as const,
+      () => "rejected" as const,
+    );
+    const timeout = new Promise<Settled>((resolve) => setTimeout(() => resolve("pending"), ms));
+    outcome = await Promise.race([settled, timeout]);
+  });
+  return outcome;
+}
 
 /**
  * Renders the feed query and the mark-read mutation. The toaster has its own root, so a test that unmounts the hook
@@ -204,5 +225,58 @@ describe("notifications feed api", () => {
     // networkMode "always": the request goes out and fails, rather than pausing until the browser is back online.
     expect(await screen.findByText("Something went wrong. Try again.")).toBeInTheDocument();
     expect(posts).toBe(1);
+  });
+
+  test("markRead_mutateAsyncResolvesWhileTheFeedRefetchIsStillOpen", async () => {
+    let reads = 0;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get(FEED_PATH, async () => {
+        reads += 1;
+        // The first read is the page; the refetch after the POST is held open until the test releases it.
+        if (reads > 1) await gate;
+        return HttpResponse.json(page);
+      }),
+      http.post(READ_PATH, () => HttpResponse.json({ unreadCount: 0 })),
+    );
+    const { result } = renderFeed();
+    await waitFor(() => expect(result.current.feed.isSuccess).toBe(true));
+
+    try {
+      // The caller navigates after mutateAsync, so it must not wait for the refetch to finish.
+      expect(await settleInAct(() => result.current.markRead.mutateAsync({ ids: ["n1"] }))).toBe("resolved");
+      await waitFor(() => expect(reads).toBe(2));
+    } finally {
+      release();
+    }
+  });
+
+  test("markRead_mutateAsyncRejectsWhileTheFeedRefetchIsStillOpen", async () => {
+    let reads = 0;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get(FEED_PATH, async () => {
+        reads += 1;
+        if (reads > 1) await gate;
+        return HttpResponse.json(page);
+      }),
+      http.post(READ_PATH, () => problem(500, "INTERNAL", "Could not mark notifications as read")),
+    );
+    const { result } = renderFeed();
+    await waitFor(() => expect(result.current.feed.isSuccess).toBe(true));
+
+    try {
+      expect(await settleInAct(() => result.current.markRead.mutateAsync({ ids: ["n1"] }))).toBe("rejected");
+      await waitFor(() => expect(reads).toBe(2));
+    } finally {
+      release();
+    }
+    expect(await screen.findByText("Could not mark notifications as read")).toBeInTheDocument();
   });
 });
