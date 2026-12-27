@@ -46,7 +46,7 @@ export function TopBar({ user, menu, onSearch, actions }: TopBarProps) {
       </div>
       <div className="flex shrink-0 items-center gap-3">
         <QuotaIndicator />
-        {actions && <div data-slot="top-bar-actions" className="flex items-center gap-3">{actions}</div>}
+        {actions && <div data-slot="top-bar-actions" className="flex items-center gap-3 empty:hidden">{actions}</div>}
         <ThemeMenu />
         <UserMenu user={user} />
       </div>
