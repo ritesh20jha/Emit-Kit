@@ -25,6 +25,10 @@ dependencies {
     implementation(project(":generators:postman"))
 
     implementation(libs.spring.boot.starter.amqp)
+    // Email for notification channels: Spring Mail (JavaMailSender) and Thymeleaf (the event template).
+    implementation(libs.spring.boot.starter.mail)
+    implementation(libs.spring.boot.starter.thymeleaf)
+    implementation(libs.angus.mail)
     // spring-amqp marks Jackson optional, so the JSON converter needs it at runtime; its constructor
     // overloads reference JsonMapper, so it is also needed at compile time.
     implementation(libs.jackson.databind)
@@ -49,6 +53,8 @@ dependencies {
     testImplementation(libs.testcontainers.rabbitmq)
     testImplementation(libs.testcontainers.postgresql)
     testImplementation(libs.awaitility)
+    // In-process SMTP server for the email delivery tests.
+    testImplementation(libs.greenmail.junit5)
     // InMemoryVcsClient, the VCS fake the step tests run against.
     testImplementation(testFixtures(project(":vcs")))
     // GitHubMock: the GitHub REST endpoints the pipeline calls, served in-process.

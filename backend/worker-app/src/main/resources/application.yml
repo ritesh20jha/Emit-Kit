@@ -30,6 +30,18 @@ spring:
     hibernate:
       ddl-auto: validate
     open-in-view: false
+  # Notification email. The timeouts stop a dead SMTP server from holding a listener thread (JavaMail
+  # waits forever by default). STARTTLS is opportunistic: credentials go over TLS when the server offers it.
+  mail:
+    host: ${SPRING_MAIL_HOST:localhost}
+    port: ${SPRING_MAIL_PORT:25}
+    username: ${SPRING_MAIL_USERNAME:}
+    password: ${SPRING_MAIL_PASSWORD:}
+    properties:
+      mail.smtp.connectiontimeout: 10000
+      mail.smtp.timeout: 10000
+      mail.smtp.writetimeout: 10000
+      mail.smtp.starttls.enable: true
   rabbitmq:
     username: ${SPRING_RABBITMQ_USERNAME:emitkit}
     password: ${SPRING_RABBITMQ_PASSWORD:emitkit}
@@ -54,6 +66,9 @@ emitkit:
     work-dir: ${java.io.tmpdir}/emitkit
     work-dir-retention: 1h
     work-dir-sweep-interval: 10m
+    notifications:
+      # The From header of notification email. Quoted: the value holds spaces and angle brackets.
+      mail-from: "${EMITKIT_MAIL_FROM:EmitKit <no-reply@emitkit.local>}"
   # Run links in pull requests point at the web app. The api-app reads the same key.
   web:
     base-url: http://localhost:5173

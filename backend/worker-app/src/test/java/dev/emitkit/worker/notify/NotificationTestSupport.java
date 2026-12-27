@@ -4,6 +4,7 @@ import dev.emitkit.common.events.DomainEvent;
 import dev.emitkit.common.events.InviteCreated;
 import dev.emitkit.common.flags.FeatureFlag;
 import dev.emitkit.domain.FeatureFlags;
+import dev.emitkit.domain.NotificationChannelKind;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -11,6 +12,10 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
@@ -21,10 +26,10 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 
 /**
  * Shared support for the NTF-04 worker tests. Import {@link Config} into a {@code @SpringBootTest},
- * then autowire {@link FlagSwitch} and {@link FakeInviteHandler}. The static helpers stop, start
- * and purge listeners and queues by name, so a later test can stop the deliverer before it reads
- * {@code notifications.deliver} directly. A listener id that is not registered is skipped, so the
- * same helper works before the deliverer exists.
+ * then autowire {@link FlagSwitch}, {@link FakeInviteHandler} and {@link ScriptedSender}. The
+ * static helpers stop, start and purge listeners and queues by name, so a later test can stop the
+ * deliverer before it reads {@code notifications.deliver} directly. A listener id that is not
+ * registered is skipped, so the same helper works before the deliverer exists.
  */
 public final class NotificationTestSupport {
 
@@ -55,6 +60,12 @@ public final class NotificationTestSupport {
     @Bean
     FakeInviteHandler fakeInviteHandler() {
       return new FakeInviteHandler();
+    }
+
+    /** Kind SLACK has no production sender yet (NTF-05), so tests script its results here. */
+    @Bean
+    ScriptedSender scriptedSender() {
+      return new ScriptedSender();
     }
   }
 
@@ -102,13 +113,16 @@ public final class NotificationTestSupport {
 
   /**
    * Stands in for a {@code DirectNotificationHandler} (INV-02 adds the real one). It supports
-   * {@link InviteCreated} only while {@link #enabled} is true, and it can be made to throw from
-   * {@code supports}. Reset both in each test.
+   * {@link InviteCreated} only while {@link #enable} is on, counts its sends, and fails them on
+   * request: {@link #failOnce} for the next send, {@link #failAlways} for every send until reset.
    */
   public static final class FakeInviteHandler implements DirectNotificationHandler {
 
+    private final AtomicInteger sends = new AtomicInteger();
+    private final Queue<RuntimeException> once = new ConcurrentLinkedQueue<>();
     private volatile boolean enabled;
     private volatile boolean throwOnSupports;
+    private volatile RuntimeException always;
 
     public void enable(boolean enabled) {
       this.enabled = enabled;
@@ -118,9 +132,25 @@ public final class NotificationTestSupport {
       this.throwOnSupports = throwOnSupports;
     }
 
+    public void failOnce(RuntimeException failure) {
+      once.add(failure);
+    }
+
+    public void failAlways(RuntimeException failure) {
+      always = failure;
+    }
+
+    /** The number of calls to {@link #send}, failed or not. */
+    public int sendCount() {
+      return sends.get();
+    }
+
     public void reset() {
       enabled = false;
       throwOnSupports = false;
+      once.clear();
+      always = null;
+      sends.set(0);
     }
 
     @Override
@@ -133,7 +163,63 @@ public final class NotificationTestSupport {
 
     @Override
     public void send(DomainEvent event) {
-      // Not reached by the dispatcher tests: they read the job off notifications.deliver.
+      sends.incrementAndGet();
+      RuntimeException failure = once.poll();
+      if (failure == null) {
+        failure = always;
+      }
+      if (failure != null) {
+        throw failure;
+      }
+    }
+  }
+
+  /**
+   * A SLACK sender whose results the test scripts. Every call is recorded with the message, the
+   * target and the recipients it was given. With nothing scripted it returns normally.
+   */
+  public static final class ScriptedSender implements NotificationSender {
+
+    /** One call to {@link #send}. */
+    public record Call(NotificationMessage message, String target, List<String> recipients) {}
+
+    private final List<Call> calls = new CopyOnWriteArrayList<>();
+    private final Queue<RuntimeException> once = new ConcurrentLinkedQueue<>();
+    private volatile RuntimeException always;
+
+    public void failOnce(RuntimeException failure) {
+      once.add(failure);
+    }
+
+    public void failAlways(RuntimeException failure) {
+      always = failure;
+    }
+
+    public List<Call> calls() {
+      return List.copyOf(calls);
+    }
+
+    public void reset() {
+      calls.clear();
+      once.clear();
+      always = null;
+    }
+
+    @Override
+    public NotificationChannelKind kind() {
+      return NotificationChannelKind.SLACK;
+    }
+
+    @Override
+    public void send(NotificationMessage message, String target, List<String> recipients) {
+      calls.add(new Call(message, target, recipients));
+      RuntimeException failure = once.poll();
+      if (failure == null) {
+        failure = always;
+      }
+      if (failure != null) {
+        throw failure;
+      }
     }
   }
 

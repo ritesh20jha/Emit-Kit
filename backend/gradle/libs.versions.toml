@@ -28,6 +28,8 @@ awaitility = "4.3.0"
 # scan fails (checked 2026-11-22). Move to 13.x only after a keyless run is verified on it.
 owasp-dependency-check = "12.2.2"
 commonmark = "0.24.0"
+# Test-only SMTP server for the notification email tests. Pinned: 2.1.17 is at least two weeks old.
+greenmail = "2.1.17"
 
 [libraries]
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
@@ -70,6 +72,11 @@ lettuce-core = { module = "io.lettuce:lettuce-core" }
 spring-boot-data-redis = { module = "org.springframework.boot:spring-boot-data-redis" }
 awaitility = { module = "org.awaitility:awaitility", version.ref = "awaitility" }
 spring-boot-starter-amqp = { module = "org.springframework.boot:spring-boot-starter-amqp" }
+spring-boot-starter-mail = { module = "org.springframework.boot:spring-boot-starter-mail" }
+spring-boot-starter-thymeleaf = { module = "org.springframework.boot:spring-boot-starter-thymeleaf" }
+# SMTP exception types for the email sender. Boot declares it runtime-only, so it is listed for compiling.
+angus-mail = { module = "org.eclipse.angus:angus-mail" }
+greenmail-junit5 = { module = "com.icegreen:greenmail-junit5", version.ref = "greenmail" }
 # AOP for @Audited. Boot 4 names the AOP starter "aspectj" (Boot 3 called it "aop"); AspectJ is BOM-managed.
 spring-boot-starter-aspectj = { module = "org.springframework.boot:spring-boot-starter-aspectj" }
 spring-boot-testcontainers = { module = "org.springframework.boot:spring-boot-testcontainers" }

@@ -10,6 +10,7 @@ import static org.mockito.Mockito.doThrow;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.IThrowableProxy;
 import ch.qos.logback.core.read.ListAppender;
 import dev.emitkit.common.events.DomainEvent;
 import dev.emitkit.common.events.DomainEventCodec;
@@ -132,6 +133,8 @@ class NTF04DispatcherIT {
 
   @BeforeEach
   void isolate() {
+    // The deliverer runs in this context too; it would take the jobs these tests read.
+    NotificationTestSupport.stopListenerIfPresent(registry, NotificationDeliverer.LISTENER_ID);
     NotificationTestSupport.stopListenerIfPresent(registry, NotificationDispatcher.LISTENER_ID);
     NotificationTestSupport.purgeQueues(rabbitTemplate, NOTIFICATION_QUEUES);
     NotificationTestSupport.startListenerIfPresent(registry, NotificationDispatcher.LISTENER_ID);
@@ -362,7 +365,8 @@ class NTF04DispatcherIT {
           .atMost(Duration.ofSeconds(5))
           .until(() -> errorLogs().size() == 1);
       assertThat(errorLogs().get(0).getFormattedMessage()).contains("msg-malformed");
-      assertThat(rootLog.list)
+      // Copied first: the root appender may still receive lines from other threads.
+      assertThat(List.copyOf(rootLog.list))
           .allSatisfy(entry -> assertThat(renderedText(entry)).doesNotContain("hunter2"));
       assertThat(queueDepth(Queues.NOTIFICATIONS_DISPATCH_QUEUE)).isZero();
     } finally {
@@ -550,19 +554,19 @@ class NTF04DispatcherIT {
   }
 
   private List<ILoggingEvent> errorLogs() {
-    return log.list.stream().filter(entry -> entry.getLevel() == Level.ERROR).toList();
+    return List.copyOf(log.list).stream().filter(entry -> entry.getLevel() == Level.ERROR).toList();
   }
 
   /**
-   * The message and the throwable's class and message, the parts of a log line a secret can sit in.
+   * The message and every throwable's class and message down the cause chain: the parts of a log
+   * line a secret can sit in.
    */
   private static String renderedText(ILoggingEvent entry) {
     StringBuilder text = new StringBuilder(entry.getFormattedMessage());
-    if (entry.getThrowableProxy() != null) {
-      text.append(' ')
-          .append(entry.getThrowableProxy().getClassName())
-          .append(' ')
-          .append(entry.getThrowableProxy().getMessage());
+    for (IThrowableProxy proxy = entry.getThrowableProxy();
+        proxy != null;
+        proxy = proxy.getCause()) {
+      text.append(' ').append(proxy.getClassName()).append(' ').append(proxy.getMessage());
     }
     return text.toString();
   }
