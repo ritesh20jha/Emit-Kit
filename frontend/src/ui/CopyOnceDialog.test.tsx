@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { PointerEventsCheckLevel } from "@testing-library/user-event";
-import type { ComponentProps } from "react";
+import { createRef, type ComponentProps } from "react";
 import type { MockInstance } from "vitest";
 import { Button } from "./Button";
 import { CopyOnceDialog } from "./CopyOnceDialog";
@@ -49,6 +49,7 @@ test("shows the value once in a read-only field", async () => {
   expect(field).toHaveClass("font-mono");
   expect(screen.getAllByDisplayValue(VALUE)).toHaveLength(1);
   expect(screen.getByText("You won't be able to see it again.")).toBeInTheDocument();
+  expect(field).toHaveAccessibleDescription("You won't be able to see it again.");
 });
 
 test("focusing the field selects the value", async () => {
@@ -124,4 +125,26 @@ test("nothing is written to localStorage or sessionStorage", async () => {
   expect(localStorage.length).toBe(0);
   expect(sessionStorage.length).toBe(0);
   setItem.mockRestore();
+});
+
+test("returns focus to returnFocusRef when it closes", async () => {
+  const returnFocusRef = createRef<HTMLButtonElement>();
+  const onClose = vi.fn();
+  const opener = <button ref={returnFocusRef}>Opener</button>;
+  const view = render(
+    <>
+      {opener}
+      <CopyOnceDialog {...props} onClose={onClose} returnFocusRef={returnFocusRef} />
+    </>,
+  );
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "Value" })).toHaveFocus());
+
+  view.rerender(
+    <>
+      {opener}
+      <CopyOnceDialog {...props} open={false} onClose={onClose} returnFocusRef={returnFocusRef} />
+    </>,
+  );
+
+  await waitFor(() => expect(screen.getByText("Opener")).toHaveFocus());
 });

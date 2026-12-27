@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { cn } from "@/lib/utils/cn";
 import { formatDate } from "@/lib/utils/dates";
 import { Badge, type ResponsiveColumn, ResponsiveTable } from "@/ui";
 import type { Token } from "./api";
@@ -31,7 +32,7 @@ export function TokensTable({ tokens }: TokensTableProps) {
             <PrefixLabel prefix={token.prefix} />
           </CardLine>
           <CardLine label="Scopes">
-            <ScopeBadges scopes={token.scopes} />
+            <ScopeBadges scopes={token.scopes} className="justify-end" />
           </CardLine>
           <CardLine label="Last used">
             <DateOrEmpty iso={token.lastUsedAt} empty="Never" />
@@ -59,9 +60,9 @@ function PrefixLabel({ prefix }: { prefix: string }) {
   return <code className="font-mono text-xs text-fg-muted">{`ek_${prefix}_…`}</code>;
 }
 
-function ScopeBadges({ scopes }: { scopes: string[] }) {
+function ScopeBadges({ scopes, className }: { scopes: string[]; className?: string }) {
   return (
-    <span className="inline-flex flex-wrap justify-end gap-1">
+    <span className={cn("inline-flex flex-wrap gap-1", className)}>
       {scopes.map((scope) => (
         <Badge key={scope}>{scopeLabel(scope)}</Badge>
       ))}
@@ -71,5 +72,5 @@ function ScopeBadges({ scopes }: { scopes: string[] }) {
 
 function DateOrEmpty({ iso, empty }: { iso: string | null; empty: string }) {
   if (iso === null) return <span className="text-fg-muted">{empty}</span>;
-  return <time dateTime={iso} title={iso}>{formatDate(iso)}</time>;
+  return <time dateTime={iso}>{formatDate(iso)}</time>;
 }

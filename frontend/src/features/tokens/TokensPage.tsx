@@ -36,12 +36,13 @@ function TokensSection({ orgId, canManage }: TokensSectionProps) {
   const headingRef = useRef<HTMLHeadingElement>(null);
 
   const rows = tokens.data;
+  // A 403 means the user may not manage this org's tokens, which is a permission state. It wins over cached rows.
+  const forbidden = isForbidden(tokens.error);
   let body: ReactNode;
   if (!canManage) {
     const admins = members.data?.filter((member) => member.role === "ADMIN").map((member) => member.login);
     body = <NoAccessState action="manage API tokens" admins={admins} />;
-  } else if (isForbidden(tokens.error)) {
-    // A 403 means the user may not manage this org's tokens, which is a permission state. It wins over cached rows.
+  } else if (forbidden) {
     body = <NoAccessState action="manage API tokens" />;
   } else if (rows === undefined) {
     body = tokens.isError ? (
@@ -71,7 +72,7 @@ function TokensSection({ orgId, canManage }: TokensSectionProps) {
           </h2>
           <p className="max-w-prose text-sm text-fg-muted">Tokens let scripts and CI call the API for this organization.</p>
         </div>
-        {canManage && rows !== undefined && rows.length > 0 && <Button>Create token</Button>}
+        {canManage && !forbidden && rows !== undefined && rows.length > 0 && <Button>Create token</Button>}
       </header>
       {body}
     </section>

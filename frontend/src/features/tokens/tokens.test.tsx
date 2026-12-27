@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { components } from "@/lib/api/generated/schema";
 import { formatDate } from "@/lib/utils/dates";
 import type { FeatureFlag } from "@/lib/features";
+import { qk } from "@/lib/api/queryKeys";
 import { defaultMe } from "@/test/msw/handlers/me";
 import { server } from "@/test/msw/server";
 import { renderRoute } from "@/test/renderRoute";
@@ -131,6 +132,9 @@ describe("API tokens page", () => {
     expect(within(first).getByText("Read runs")).toBeInTheDocument();
     expect(within(first).getByText(formatDate("2026-12-20T09:15:00Z"))).toBeInTheDocument();
     expect(within(first).getByText(formatDate("2027-03-01T00:00:00Z"))).toBeInTheDocument();
+    // The desktop column keeps its badges at the start; only the phone card right-aligns them.
+    expect(within(first).getByText("Trigger runs").parentElement).not.toHaveClass("justify-end");
+    expect(within(first).getByText(formatDate("2026-12-20T09:15:00Z")).closest("time")).not.toHaveAttribute("title");
 
     const second = rowWith(table, "Docs bot");
     expect(within(second).getByText("ek_Zz99Yy00_…")).toBeInTheDocument();
@@ -159,6 +163,8 @@ describe("API tokens page", () => {
     expect(within(first).getByText("Read runs")).toBeInTheDocument();
     expect(within(first).getByText(formatDate("2026-12-20T09:15:00Z"))).toBeInTheDocument();
     expect(within(first).getByText(formatDate("2027-03-01T00:00:00Z"))).toBeInTheDocument();
+
+    expect(within(first).getByText("Trigger runs").parentElement).toHaveClass("justify-end");
 
     const second = cardWith(list, "Docs bot");
     expect(within(second).getByText("ek_Zz99Yy00_…")).toBeInTheDocument();
@@ -237,6 +243,33 @@ describe("API tokens page", () => {
 
     expect(await screen.findByText(NO_ACCESS)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("a failed background refetch keeps the rows, and a 403 after them shows NoAccessState with no create button", async () => {
+    signedIn();
+    const router = renderRoute(ROUTE);
+    const client = router.options.context.queryClient;
+    const table = await screen.findByRole("table", { name: "API tokens" });
+
+    server.use(
+      http.get(TOKENS_PATH, () =>
+        HttpResponse.json({ type: "about:blank", title: "Storage", status: 500, code: "STORAGE_ERROR" }, { status: 500 }),
+      ),
+    );
+    await act(() => client.refetchQueries({ queryKey: qk.orgs.tokens("org1") }));
+    expect(screen.getByRole("table", { name: "API tokens" })).toBeInTheDocument();
+    expect(within(table).getByText("CI deploy")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create token" })).toBeInTheDocument();
+
+    server.use(
+      http.get(TOKENS_PATH, () =>
+        HttpResponse.json({ type: "about:blank", title: "Forbidden", status: 403, code: "FORBIDDEN" }, { status: 403 }),
+      ),
+    );
+    await act(() => client.refetchQueries({ queryKey: qk.orgs.tokens("org1") }));
+    expect(await screen.findByText(NO_ACCESS)).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "API tokens" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create token" })).not.toBeInTheDocument();
   });
 
   it("loading shows the skeleton with aria-busy", async () => {

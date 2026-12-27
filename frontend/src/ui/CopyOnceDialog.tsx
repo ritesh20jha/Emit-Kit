@@ -20,6 +20,7 @@ export interface CopyOnceDialogProps {
 /** Shows a secret once. It cannot be dismissed except by "I've copied it", so the value is not lost by accident. */
 export function CopyOnceDialog({ open, value, title, description, onClose, returnFocusRef }: CopyOnceDialogProps) {
   const fieldId = useId();
+  const noteId = useId();
   return (
     <Dialog
       open={open}
@@ -37,11 +38,14 @@ export function CopyOnceDialog({ open, value, title, description, onClose, retur
             readOnly
             value={value}
             className="font-mono"
+            aria-describedby={noteId}
             onFocus={(event) => event.currentTarget.select()}
           />
           <CopyButton value={value} />
         </div>
-        <p className="text-xs text-fg-muted">You won't be able to see it again.</p>
+        <p id={noteId} className="text-xs text-fg-muted">
+          You won't be able to see it again.
+        </p>
       </div>
     </Dialog>
   );
