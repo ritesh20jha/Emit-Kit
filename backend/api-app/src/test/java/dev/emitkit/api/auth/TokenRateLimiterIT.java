@@ -113,6 +113,72 @@ class TokenRateLimiterIT {
     }
   }
 
+  /**
+   * Redis is stopped, not paused, after one good check. Once the client has noticed the dropped
+   * connection, each check must fail open at once, not wait out the request timeout. When Redis
+   * listens on the same port again, limiting resumes on the same limiter.
+   */
+  @Test
+  void droppedConnection_checksFailOpenAtOnce_andLimitingResumesWhenRedisIsBack() throws Exception {
+    int port = freePort();
+    GenericContainer<?> redis = new GenericContainer<>(REDIS_IMAGE).withExposedPorts(REDIS_PORT);
+    redis.setPortBindings(List.of(port + ":" + REDIS_PORT));
+    redis.start();
+    DockerClient docker = DockerClientFactory.instance().client();
+    String containerId = redis.getContainerId();
+    RedisClient client = Bucket4jConfig.redisClient(LimiterTestSupport.details("127.0.0.1", port));
+    try {
+      TokenRateLimiter limiter =
+          new TokenRateLimiter(() -> Bucket4jConfig.proxyManager(client), System::nanoTime);
+      assertThat(limiter.tryConsume("01TOKENIT000DROPPEDCONN1")).isEmpty();
+
+      docker.stopContainerCmd(containerId).exec();
+      // Let the client notice the drop: wait until a check returns quickly, or five seconds pass.
+      long noticedBy = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+      while (System.nanoTime() < noticedBy && elapsed(limiter, "01TOKENIT000NOTICED0000") >= 200) {
+        Thread.sleep(50);
+      }
+      for (int i = 0; i < 5; i++) {
+        long started = System.nanoTime();
+        List<ILoggingEvent> logs =
+            LimiterTestSupport.capture(
+                () -> assertThat(limiter.tryConsume("01TOKENIT000DROPPEDCONN1")).isEmpty());
+        assertThat(Duration.ofNanos(System.nanoTime() - started))
+            .as("check %d after the drop", i)
+            .isLessThan(Duration.ofMillis(500));
+        assertThat(logs).hasSize(1);
+      }
+
+      docker.startContainerCmd(containerId).exec();
+      String token = "01TOKENIT000BACKAGAIN0000";
+      awaitRedisAnswering(limiter, token);
+      LimiterTestSupport.drainBucket(limiter, "01TOKENIT000BACKAGAIN0001");
+    } finally {
+      client.shutdown();
+      redis.stop();
+    }
+  }
+
+  /** How long one check takes, in milliseconds, for the token. */
+  private static long elapsed(TokenRateLimiter limiter, String token) {
+    long started = System.nanoTime();
+    limiter.tryConsume(token);
+    return Duration.ofNanos(System.nanoTime() - started).toMillis();
+  }
+
+  /** Waits up to thirty seconds until a check is answered by Redis, which logs nothing. */
+  private static void awaitRedisAnswering(TokenRateLimiter limiter, String token)
+      throws InterruptedException {
+    long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+    while (System.nanoTime() < deadline) {
+      if (LimiterTestSupport.capture(() -> limiter.tryConsume(token)).isEmpty()) {
+        return;
+      }
+      Thread.sleep(100);
+    }
+    throw new AssertionError("Redis did not answer within thirty seconds");
+  }
+
   /** A port that was free a moment ago, so nothing listens on it. */
   private static int freePort() throws IOException {
     try (ServerSocket socket = new ServerSocket(0)) {

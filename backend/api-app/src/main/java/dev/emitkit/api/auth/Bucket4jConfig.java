@@ -3,6 +3,7 @@ package dev.emitkit.api.auth;
 import io.github.bucket4j.distributed.ExpirationAfterWriteStrategy;
 import io.github.bucket4j.distributed.proxy.ProxyManager;
 import io.github.bucket4j.redis.lettuce.Bucket4jLettuce;
+import io.lettuce.core.ClientOptions;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.RedisURI;
 import java.time.Duration;
@@ -62,7 +63,14 @@ public class Bucket4jConfig {
     if (details.getSslBundle() != null) {
       uri.withSsl(true);
     }
-    return RedisClient.create(uri.build());
+    RedisClient client = RedisClient.create(uri.build());
+    // Once the connection drops, a command is refused at once, so a check fails open without
+    // waiting out the request timeout. Reconnecting is unchanged.
+    client.setOptions(
+        ClientOptions.builder()
+            .disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS)
+            .build());
+    return client;
   }
 
   /** Connects and builds the proxy manager. Throws when Redis cannot be reached in time. */

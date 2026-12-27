@@ -56,7 +56,11 @@ class TokenRateLimiterTest {
         .singleElement()
         .satisfies(event -> {
           assertThat(event.getLevel()).isEqualTo(Level.WARN);
-          assertThat(event.getFormattedMessage()).contains(TOKEN).doesNotContain("ek_");
+          assertThat(event.getFormattedMessage())
+              .contains(TOKEN)
+              .contains("IllegalStateException: backend down")
+              .doesNotContain("ek_");
+          assertThat(event.getThrowableProxy()).isNull();
         });
   }
 

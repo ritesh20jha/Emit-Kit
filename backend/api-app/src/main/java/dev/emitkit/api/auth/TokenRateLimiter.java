@@ -94,7 +94,9 @@ public class TokenRateLimiter {
       return Optional.of(Duration.ofNanos(probe.getNanosToWaitForRefill()));
     } catch (RuntimeException e) {
       LOG.warn(
-          "Token rate limit not checked for token {}; Redis failed, request allowed", tokenId, e);
+          "Token rate limit not checked for token {}; Redis failed ({}), request allowed",
+          tokenId,
+          describe(e));
       return Optional.empty();
     }
   }
@@ -121,11 +123,21 @@ public class TokenRateLimiter {
     } catch (RuntimeException e) {
       waitingToReconnect = true;
       reconnectAfterNanos = nanoTime.getAsLong() + RECONNECT_WAIT.toNanos();
-      LOG.warn("Token rate limit not checked; Redis connection failed, requests allowed", e);
+      LOG.warn(
+          "Token rate limit not checked; Redis connection failed ({}), requests allowed",
+          describe(e));
       return null;
     } finally {
       connecting.unlock();
     }
+  }
+
+  /**
+   * The exception's class and message. The stack trace is not logged: during an outage it would
+   * repeat on every request.
+   */
+  private static String describe(RuntimeException e) {
+    return e.getClass().getName() + ": " + e.getMessage();
   }
 
   private boolean inReconnectWait() {
