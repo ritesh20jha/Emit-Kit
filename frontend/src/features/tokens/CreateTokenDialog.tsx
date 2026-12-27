@@ -34,9 +34,13 @@ const tokenSchema = z.object({
 });
 
 type TokenFormValues = z.infer<typeof tokenSchema>;
+type TokenField = keyof TokenFormValues;
+
+/** The form's fields in the order they appear on screen. A server error focuses the first of these that failed. */
+const FORM_ORDER: TokenField[] = ["name", "scopes", "expiresOn"];
 
 /** The form field each server field name is shown on. A field the form does not have is not shown inline. */
-const SERVER_FIELDS = new Map<string, keyof TokenFormValues>([
+const SERVER_FIELDS = new Map<string, TokenField>([
   ["name", "name"],
   ["scopes", "scopes"],
   ["expiresAt", "expiresOn"],
@@ -134,17 +138,19 @@ function CreateTokenForm({ formId, onSave }: CreateTokenFormProps) {
 
   /**
    * A browser leaves a date input empty when the text is not a real date, and flags it as bad input. The form value
-   * then reads as "no expiry", so the flag is checked here as well.
+   * then reads as "no expiry", so the flag is checked here as well. Focus moves to the date only when nothing else
+   * failed; otherwise the form's own focus rule picks the first field.
    */
-  function checkExpiry(): boolean {
+  function flagBadExpiry(focus: boolean): boolean {
     if (expiryRef.current?.validity.badInput !== true) return false;
-    form.setError("expiresOn", { type: "manual", message: INVALID_DATE });
+    form.setError("expiresOn", { type: "manual", message: INVALID_DATE }, { shouldFocus: focus });
     return true;
   }
 
   function submit(values: TokenFormValues) {
-    if (checkExpiry()) return;
     setAlert(null);
+    // Client validation has passed, so the date is the only thing left to check.
+    if (flagBadExpiry(true)) return;
     const expiry = values.expiresOn === "" ? null : endOfLocalDay(values.expiresOn);
     const body: CreateTokenRequest = {
       name: values.name,
@@ -156,19 +162,29 @@ function CreateTokenForm({ formId, onSave }: CreateTokenFormProps) {
   }
 
   /**
-   * Puts each server error that names a form field on that field, and focuses the first. Any other failure, such as a
-   * detail-only 400, shows in the alert and keeps the input.
+   * Client validation failed on some field. The old server message no longer applies. The date is still checked, but
+   * it does not take focus: the form focuses the first field that failed.
+   */
+  function onInvalid() {
+    setAlert(null);
+    flagBadExpiry(false);
+  }
+
+  /**
+   * Puts each server error that names a form field on that field, and focuses the first one in form order, whatever
+   * order the server listed them in. Any other failure, such as a detail-only 400, shows in the alert and keeps the input.
    */
   function showError(error: unknown) {
     const fieldErrors = error instanceof AppError ? (error.fieldErrors ?? {}) : {};
-    let first: keyof TokenFormValues | null = null;
+    const failed = new Set<TokenField>();
     for (const [key, message] of Object.entries(fieldErrors)) {
       // scopes[0] names the scopes field, so the index is dropped.
       const field = SERVER_FIELDS.get(key.split(/[.[]/)[0] ?? "");
       if (field === undefined) continue;
       form.setError(field, { type: "server", message });
-      first ??= field;
+      failed.add(field);
     }
+    const first = FORM_ORDER.find((field) => failed.has(field));
     if (first) {
       form.setFocus(first);
       return;
@@ -182,7 +198,7 @@ function CreateTokenForm({ formId, onSave }: CreateTokenFormProps) {
         id={formId}
         noValidate
         onSubmit={(event) => {
-          void form.handleSubmit(submit, checkExpiry)(event);
+          void form.handleSubmit(submit, onInvalid)(event);
         }}
         className="flex flex-col gap-4"
       >
@@ -203,6 +219,8 @@ function CreateTokenForm({ formId, onSave }: CreateTokenFormProps) {
                     label={scope.label}
                     help={scope.help}
                     checked={field.value.includes(scope.value)}
+                    invalid={invalid}
+                    errorId={scopeErrorId}
                     // The first box takes focus when a server error names the scopes.
                     fieldRef={index === 0 ? field.ref : undefined}
                     onChange={(checked) =>
@@ -235,11 +253,14 @@ interface ScopeCheckboxProps {
   label: string;
   help: string;
   checked: boolean;
+  /** The scopes field has an error. Each box is marked, and points at the error as well as its help text. */
+  invalid: boolean;
+  errorId: string;
   fieldRef?: (instance: HTMLButtonElement | null) => void;
   onChange: (checked: boolean) => void;
 }
 
-function ScopeCheckbox({ label, help, checked, fieldRef, onChange }: ScopeCheckboxProps) {
+function ScopeCheckbox({ label, help, checked, invalid, errorId, fieldRef, onChange }: ScopeCheckboxProps) {
   const id = useId();
   const helpId = useId();
   return (
@@ -249,7 +270,8 @@ function ScopeCheckbox({ label, help, checked, fieldRef, onChange }: ScopeCheckb
         ref={fieldRef}
         checked={checked}
         onCheckedChange={(next) => onChange(next === true)}
-        aria-describedby={helpId}
+        aria-invalid={invalid}
+        aria-describedby={invalid ? `${helpId} ${errorId}` : helpId}
         className="mt-0.5"
       />
       <div className="flex min-w-0 flex-col gap-0.5">

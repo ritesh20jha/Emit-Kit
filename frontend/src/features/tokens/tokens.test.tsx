@@ -429,10 +429,15 @@ describe("create token dialog", () => {
     await submitCreate(user, dialog);
     await within(dialog).findByText("Choose at least one scope.");
     expect(within(dialog).getByRole("group", { name: "Scopes" })).toHaveAccessibleDescription("Choose at least one scope.");
+    for (const box of within(dialog).getAllByRole("checkbox")) {
+      expect(box).toHaveAttribute("aria-invalid", "true");
+      expect(box).toHaveAccessibleDescription(/Choose at least one scope\./);
+    }
     expect(bodies).toHaveLength(0);
 
     await pickScope(user, dialog, "Read runs");
     await waitFor(() => expect(within(dialog).queryByText("Choose at least one scope.")).not.toBeInTheDocument());
+    expect(within(dialog).getByRole("checkbox", { name: "Trigger runs" })).toHaveAttribute("aria-invalid", "false");
     await submitCreate(user, dialog);
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]?.scopes).toEqual(["runs:read"]);
@@ -507,9 +512,10 @@ describe("create token dialog", () => {
     expect(bodies[0]?.expiresAt).toBe(endOfLocalDay(localDate(0)));
   });
 
-  it("server 400 errors are shown inline on the field, and the first one is focused", async () => {
+  it("server 400 errors are shown inline on the field, and the first one in form order is focused", async () => {
     const user = userEvent.setup();
     signedIn();
+    // The server lists the expiry first. Focus still goes to the name, the first field in the form.
     server.use(
       http.post(TOKENS_PATH, () =>
         HttpResponse.json(
@@ -519,9 +525,9 @@ describe("create token dialog", () => {
             status: 400,
             code: "VALIDATION_FAILED",
             errors: [
-              { field: "name", message: "Name is already used." },
-              { field: "scopes[0]", message: "Pick a scope this org allows." },
               { field: "expiresAt", message: "Expiry must be in the future." },
+              { field: "scopes[0]", message: "Pick a scope this org allows." },
+              { field: "name", message: "Name is already used." },
             ],
           },
           { status: 400 },
@@ -564,6 +570,138 @@ describe("create token dialog", () => {
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("unknown scope: x");
     expect(screen.getByRole("dialog", { name: "Create API token" })).toBeInTheDocument();
     expect(within(dialog).getByRole("textbox", { name: "Name" })).toHaveValue("CI deploy");
+  });
+
+  it("a resubmit that fails validation or the date check clears the old server alert", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    server.use(
+      http.post(TOKENS_PATH, () =>
+        HttpResponse.json(
+          { type: "about:blank", title: "Invalid", status: 400, code: "VALIDATION_FAILED", detail: "unknown scope: x" },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderRoute(ROUTE);
+    const dialog = await openCreateDialog(user);
+    const name = within(dialog).getByRole("textbox", { name: "Name" });
+    await fillName(user, dialog, "CI deploy");
+    await pickScope(user, dialog, "Trigger runs");
+    await submitCreate(user, dialog);
+    expect(await within(dialog).findByText("unknown scope: x")).toBeInTheDocument();
+
+    // Client validation fails on the resubmit: the server's message is no longer current, so it goes.
+    await user.clear(name);
+    await submitCreate(user, dialog);
+    expect(await within(dialog).findByText("Enter a name.")).toBeInTheDocument();
+    expect(within(dialog).queryByText("unknown scope: x")).not.toBeInTheDocument();
+
+    // The same for a date the browser could not read.
+    await fillName(user, dialog, "CI deploy");
+    await submitCreate(user, dialog);
+    expect(await within(dialog).findByText("unknown scope: x")).toBeInTheDocument();
+    Object.defineProperty(within(dialog).getByLabelText("Expires on"), "validity", {
+      configurable: true,
+      value: { badInput: true },
+    });
+    await submitCreate(user, dialog);
+    expect(await within(dialog).findByText("Enter a valid date.")).toBeInTheDocument();
+    expect(within(dialog).queryByText("unknown scope: x")).not.toBeInTheDocument();
+  });
+
+  it("a bad date with nothing else wrong moves focus to the date field", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const bodies = acceptCreate();
+    renderRoute(ROUTE);
+    const dialog = await openCreateDialog(user);
+    await fillName(user, dialog, "Deploy");
+    await pickScope(user, dialog, "Trigger runs");
+    const expiry = within(dialog).getByLabelText("Expires on");
+    Object.defineProperty(expiry, "validity", { configurable: true, value: { badInput: true } });
+
+    await submitCreate(user, dialog);
+    expect(await within(dialog).findByText("Enter a valid date.")).toBeInTheDocument();
+    await waitFor(() => expect(expiry).toHaveFocus());
+    expect(bodies).toHaveLength(0);
+  });
+
+  it("a server error on scopes[0] focuses the first checkbox, and every checkbox is marked invalid", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    server.use(
+      http.post(TOKENS_PATH, () =>
+        HttpResponse.json(
+          {
+            type: "about:blank",
+            title: "Invalid",
+            status: 400,
+            code: "VALIDATION_FAILED",
+            errors: [{ field: "scopes[0]", message: "Pick a scope this org allows." }],
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderRoute(ROUTE);
+    const dialog = await openCreateDialog(user);
+    await fillName(user, dialog, "Deploy");
+    await pickScope(user, dialog, "Read runs");
+    await submitCreate(user, dialog);
+
+    await waitFor(() => expect(within(dialog).getByRole("checkbox", { name: "Trigger runs" })).toHaveFocus());
+    const boxes = within(dialog).getAllByRole("checkbox");
+    expect(boxes).toHaveLength(5);
+    for (const box of boxes) {
+      expect(box).toHaveAttribute("aria-invalid", "true");
+      expect(box).toHaveAccessibleDescription(/Pick a scope this org allows\./);
+    }
+  });
+
+  it("the dialog cannot be dismissed while the request runs", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let posts = 0;
+    server.use(
+      http.post(TOKENS_PATH, async () => {
+        posts += 1;
+        await gate;
+        return HttpResponse.json(CREATED, { status: 201 });
+      }),
+    );
+    renderRoute(ROUTE);
+    const dialog = await openCreateDialog(user);
+    await fillName(user, dialog, "Deploy");
+    await pickScope(user, dialog, "Trigger runs");
+    await submitCreate(user, dialog);
+    await waitFor(() => expect(posts).toBe(1));
+
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "Create API token" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(within(dialog).queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
+
+    release();
+    await screen.findByRole("dialog", { name: "Token created" });
+    expect(posts).toBe(1);
+  });
+
+  it("cancelling from the empty-state button returns focus to that button", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    server.use(http.get(TOKENS_PATH, () => HttpResponse.json([])));
+    renderRoute(ROUTE);
+    await screen.findByRole("heading", { name: "No API tokens yet" });
+    const opener = screen.getByRole("button", { name: "Create token" });
+    const dialog = await openCreateDialog(user);
+
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(opener).toHaveFocus());
   });
 
   it("submitting twice quickly sends one request", async () => {
@@ -664,6 +802,12 @@ describe("create token dialog", () => {
     expect(within(copy).getByRole("textbox", { name: "Value" })).toHaveValue(NEW_TOKEN);
     await user.click(within(copy).getByRole("button", { name: "I've copied it" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Token created" })).not.toBeInTheDocument());
+
+    // Leave the page through the router, then come back: the list is read again, and it still has no token.
+    await act(() => router.navigate({ to: "/orgs/$orgId/members", params: { orgId: "org1" } }));
+    expect(await screen.findByRole("heading", { name: "Members", level: 1 })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "API tokens", level: 2 })).not.toBeInTheDocument();
+    await act(() => router.navigate({ to: "/orgs/$orgId/settings/tokens", params: { orgId: "org1" } }));
 
     // The list reads the new row back, without the token.
     const table = await screen.findByRole("table", { name: "API tokens" });
