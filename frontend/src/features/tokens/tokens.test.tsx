@@ -1043,6 +1043,7 @@ describe("revoke API token", () => {
     await waitFor(() => expect(screen.queryByText("Docs bot")).not.toBeInTheDocument());
     expect(screen.queryByText("CI deploy")).not.toBeInTheDocument();
 
+    const readsBeforeFirst = store.listReads();
     // The first revoke fails. Only its own row comes back. CI deploy is still gone: its revoke has not finished.
     docs.release("fail");
     expect(await screen.findByText(REVOKE_FAILED)).toBeInTheDocument();
@@ -1051,6 +1052,7 @@ describe("revoke API token", () => {
     // The first revoke has settled, but the second is still in flight, so the list is not read again.
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     const readsAfterFirst = store.listReads();
+    expect(readsAfterFirst).toBe(readsBeforeFirst);
 
     // The second revoke succeeds. The list is read again and shows the server's state: Docs bot is still there.
     ci.release("ok");
@@ -1102,27 +1104,40 @@ describe("revoke API token", () => {
     expect(await screen.findByRole("heading", { name: "No API tokens yet" })).toBeInTheDocument();
   });
 
-  it("a revoke that succeeds while another is still pending does not bring its row back from the cache", async () => {
+  it("a list read that started before a revoke finished cannot bring the revoked row back", async () => {
     const user = userEvent.setup();
     signedIn();
     const first = holdAnswer();
     const second = holdAnswer();
-    const store = serveTokens((tid) => (tid === "t1" ? first.answer : second.answer));
+    serveTokens((tid) => (tid === "t1" ? first.answer : second.answer));
     const router = renderRoute(ROUTE);
     const table = await screen.findByRole("table", { name: "API tokens" });
-
-    // CI deploy is revoked and held. Leaving and coming back reads the list, so the cache holds CI deploy again.
+    await revokeFrom(user, table, "Docs bot");
     await revokeFrom(user, table, "CI deploy");
+
+    // Coming back to the page starts a read that sees both tokens and is held on the way.
+    const staleRead = holdAnswer();
+    let staleReads = 0;
+    server.use(
+      http.get(
+        TOKENS_PATH,
+        async () => {
+          staleReads += 1;
+          await staleRead.answer;
+          return HttpResponse.json(tokens);
+        },
+        { once: true },
+      ),
+    );
     await act(() => router.navigate({ to: "/orgs/$orgId/members", params: { orgId: "org1" } }));
     await screen.findByRole("heading", { name: "Members", level: 1 });
     await act(() => router.navigate({ to: "/orgs/$orgId/settings/tokens", params: { orgId: "org1" } }));
-    await screen.findByRole("table", { name: "API tokens" });
-    await waitFor(() => expect(store.listReads()).toBeGreaterThanOrEqual(2));
+    await waitFor(() => expect(staleReads).toBe(1));
 
-    // Docs bot is revoked and held too. CI deploy succeeds first, while Docs bot is still in flight.
-    await revokeFrom(user, await screen.findByRole("table", { name: "API tokens" }), "Docs bot");
+    // CI deploy's revoke succeeds, and then the old read lands. Docs bot's revoke is still in flight.
     first.release("ok");
     expect(await screen.findByText("Token revoked")).toBeInTheDocument();
+    staleRead.release("ok");
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(screen.queryByText("CI deploy")).not.toBeInTheDocument();
     expect(screen.queryByText("Docs bot")).not.toBeInTheDocument();

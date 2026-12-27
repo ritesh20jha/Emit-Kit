@@ -25,7 +25,7 @@ export function TokensTable({ tokens, onRevoke }: TokensTableProps) {
     </Button>
   );
   const columns: ResponsiveColumn<Token>[] = [
-    { key: "name", header: "Name", cell: (token) => <span className="font-medium break-words">{token.name}</span> },
+    { key: "name", header: "Name", cell: (token) => <NameCell name={token.name} /> },
     { key: "prefix", header: "Prefix", cell: (token) => <PrefixLabel prefix={token.prefix} /> },
     { key: "scopes", header: "Scopes", cell: (token) => <ScopeBadges scopes={token.scopes} /> },
     { key: "lastUsed", header: "Last used", cell: (token) => <DateOrEmpty iso={token.lastUsedAt} empty="Never" /> },
@@ -68,6 +68,11 @@ function CardLine({ label, children }: { label: string; children: ReactNode }) {
       <span className="min-w-0 text-right">{children}</span>
     </div>
   );
+}
+
+/** An unbroken long name wraps. The minimum width keeps ordinary words whole when the table is narrow. */
+function NameCell({ name }: { name: string }) {
+  return <span className="block min-w-32 font-medium wrap-anywhere">{name}</span>;
 }
 
 /** The prefix is the only part of a token the list API returns. The secret part is never in the list. */
