@@ -33,7 +33,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Creates, lists, reads, cancels, reruns and decides approvals of runs. Callers check permissions;
- * webhooks start runs without a user.
+ * webhooks and API tokens start runs without a user.
  */
 @Service
 public class RunService {

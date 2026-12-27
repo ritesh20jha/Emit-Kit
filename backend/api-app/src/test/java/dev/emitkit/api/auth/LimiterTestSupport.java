@@ -5,13 +5,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.data.redis.autoconfigure.DataRedisConnectionDetails;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
 /** Wiring and helpers shared by the rate limiter tests. */
 final class LimiterTestSupport {
+
+  /** Far above the capacity, so a limiter that never refuses fails the drain. */
+  private static final int MAX_TAKES = 200;
 
   private LimiterTestSupport() {}
 
@@ -65,19 +71,29 @@ final class LimiterTestSupport {
   }
 
   /**
-   * Takes the bucket's sixty tokens straight through the limiter, then checks that the next take is
-   * refused. A take that failed open returns empty too, so the drain also requires that no WARNING
-   * was logged, and the refusal can only come from Redis answering. A drain that silently failed
-   * open therefore fails the test that called it.
+   * Takes from the bucket until the limiter refuses, and checks the count. A refill adds a token a
+   * second, so the count may run past sixty by the whole seconds the drain took, plus one. No
+   * WARNING may be logged, since a take that failed open would also return empty, and the drain
+   * stops at a refusal, which only Redis can give. A drain that fails open is therefore caught.
    */
   static void drainBucket(TokenRateLimiter limiter, String tokenId) {
+    AtomicInteger taken = new AtomicInteger();
+    AtomicBoolean refused = new AtomicBoolean();
+    long started = System.nanoTime();
     List<ILoggingEvent> logs =
         capture(() -> {
-          for (int i = 0; i < 60; i++) {
-            assertThat(limiter.tryConsume(tokenId)).isEmpty();
+          while (taken.get() < MAX_TAKES) {
+            if (limiter.tryConsume(tokenId).isPresent()) {
+              refused.set(true);
+              return;
+            }
+            taken.incrementAndGet();
           }
         });
+    long elapsedSeconds = Duration.ofNanos(System.nanoTime() - started).toSeconds();
+
     assertThat(logs).isEmpty();
-    assertThat(limiter.tryConsume(tokenId)).isPresent();
+    assertThat(refused).isTrue();
+    assertThat(taken.get()).isBetween(60, Math.toIntExact(60 + elapsedSeconds + 1));
   }
 }

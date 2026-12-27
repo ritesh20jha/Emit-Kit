@@ -67,6 +67,7 @@ import dev.emitkit.domain.OutputMode;
 import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
 import dev.emitkit.domain.ProjectConfigRepository;
+import dev.emitkit.domain.ProjectPublishTargetRepository;
 import dev.emitkit.domain.ProjectRepository;
 import dev.emitkit.domain.RoleSource;
 import dev.emitkit.domain.RunStatus;
@@ -194,6 +195,7 @@ class TOK02BearerAuthIT {
   @Autowired private GenerationRunRepository generationRuns;
   @Autowired private GenerationRunLogRepository logs;
   @Autowired private OAuthAccountRepository oauth;
+  @Autowired private ProjectPublishTargetRepository publishTargets;
   @MockitoSpyBean private ApiTokenRepository tokens;
   @MockitoSpyBean private TokenRateLimiter rateLimiter;
   @MockitoBean private VcsProvider vcsProvider;
@@ -916,6 +918,97 @@ class TOK02BearerAuthIT {
     verify(rateLimiter, times(1)).tryConsume(token.id());
     verify(tokens, times(2)).findByPrefix(anyString());
     verify(tokens, times(1)).touchLastUsed(eq(token.id()), any(), any());
+  }
+
+  // ---- a token with every scope still needs the permission for these routes -----------------
+
+  private static final String SPEC_SOURCE_BODY =
+      "{\"name\":\"Extra\",\"slug\":\"extra\",\"kind\":\"REPO_FILE\",\"specPath\":\"x.yaml\"}";
+
+  @Test
+  void everyScopeToken_deleteProject_isForbiddenAndDeletesNothing() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, everyScope());
+    String projectId = acme.project().getId();
+
+    mvc.perform(delete("/api/v1/projects/{id}", projectId).header(AUTHORIZATION, token.header()))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.detail").value("token scope does not allow PROJECT_DELETE"));
+    assertThat(projects.findById(projectId)).isPresent();
+  }
+
+  @Test
+  void everyScopeToken_registerWebhook_isForbiddenAndRegistersNothing() throws Exception {
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, everyScope());
+    String projectId = acme.project().getId();
+
+    mvc.perform(
+            post("/api/v1/projects/{id}/webhook", projectId).header(AUTHORIZATION, token.header()))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.detail").value("token scope does not allow CONFIG_EDIT"));
+    assertThat(projects.findById(projectId).orElseThrow().getWebhookId()).isNull();
+  }
+
+  @Test
+  void everyScopeToken_createSpecSource_isForbiddenAndCreatesNothing() throws Exception {
+    flags.set(FeatureFlag.MULTI_SPEC, true);
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, everyScope());
+    String projectId = acme.project().getId();
+    int sourcesBefore = specSources.findByProjectIdOrderByCreatedAtAscIdAsc(projectId).size();
+
+    mvc.perform(
+            post("/api/v1/projects/{id}/spec-sources", projectId)
+                .header(AUTHORIZATION, token.header())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(SPEC_SOURCE_BODY))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.detail").value("token scope does not allow CONFIG_EDIT"));
+    assertThat(specSources.findByProjectIdOrderByCreatedAtAscIdAsc(projectId))
+        .hasSize(sourcesBefore);
+  }
+
+  @Test
+  void everyScopeToken_replacePublishTargets_isForbiddenAndWritesNothing() throws Exception {
+    flags.set(FeatureFlag.DIRECT_PUBLISH, true);
+    Tenant acme = tenant("acme", 1);
+    Seeded token = seedToken(acme, everyScope());
+    String projectId = acme.project().getId();
+
+    mvc.perform(
+            put("/api/v1/projects/{id}/publish-targets", projectId)
+                .header(AUTHORIZATION, token.header())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"targets\":[]}"))
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.detail").value("token scope does not allow CONFIG_EDIT"));
+    assertThat(publishTargets.findByProjectId(projectId)).isEmpty();
+  }
+
+  /**
+   * The filter alone, on a plain request, so the session check does not depend on MockMvc state. A
+   * test that signs in through authentication() leaves session-backed CSRF handling on the shared
+   * context, and a later MockMvc request can then get a session of its own.
+   */
+  @Test
+  void bearerFilter_tokenRequest_createsNoHttpSession() throws Exception {
+    String orgId = "01FORWARDEDORG000000000000";
+    TokenAuthenticator authenticator = mock(TokenAuthenticator.class);
+    when(authenticator.authenticate(anyString()))
+        .thenReturn(Optional.of(new TokenPrincipal(TOKEN_ID, orgId, Set.of(TokenScope.RUNS_READ))));
+    FeatureFlags featureFlags = mock(FeatureFlags.class);
+    when(featureFlags.isEnabled(FeatureFlag.API_TOKENS, orgId)).thenReturn(true);
+    BearerTokenFilter bearer =
+        new BearerTokenFilter(authenticator, featureFlags, mock(TokenRateLimiter.class));
+    MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/projects/p/runs");
+    request.addHeader(AUTHORIZATION, "Bearer ek_nosession");
+    FilterChain downstream = mock(FilterChain.class);
+
+    bearer.doFilter(request, new MockHttpServletResponse(), downstream);
+
+    verify(downstream).doFilter(any(), any());
+    assertThat(request.getSession(false)).isNull();
   }
 
   // ---- failures on the token path -----------------------------------------------------------
