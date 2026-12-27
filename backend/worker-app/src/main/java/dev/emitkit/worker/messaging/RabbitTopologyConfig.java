@@ -18,7 +18,11 @@ import org.springframework.amqp.support.converter.MessageConverter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** Declares the jobs, retry, dead-letter and control topology that the worker consumes from. */
+/**
+ * Declares the topology the worker consumes from: the generation jobs with their retry and
+ * dead-letter queues, the publish jobs with their retry and dead-letter queues, the notification
+ * dispatch, deliver and retry queues, the control fanout, and the events exchange.
+ */
 @Configuration(proxyBeanMethods = false)
 class RabbitTopologyConfig {
 
