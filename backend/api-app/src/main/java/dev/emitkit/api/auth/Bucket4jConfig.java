@@ -12,8 +12,9 @@ import org.springframework.context.annotation.Configuration;
 
 /**
  * The Redis client behind the token rate limit. The limiter supports a single standalone Redis,
- * which is what every EmitKit deployment uses. Sentinel, cluster and master/replica are not
- * supported: such a configuration makes {@link #redisClient} throw, and the limiter fails open.
+ * which is what every EmitKit deployment uses. Sentinel and cluster settings are not detected: with
+ * spring.data.redis.* properties the client uses host and port (default localhost:6379), and when
+ * the connection details have no standalone Redis at all, startup stops.
  *
  * <p>When Boot has a TLS bundle for Redis, the client connects with TLS on, but the bundle's trust
  * material is not applied, so only a Redis whose certificate the JVM already trusts works.

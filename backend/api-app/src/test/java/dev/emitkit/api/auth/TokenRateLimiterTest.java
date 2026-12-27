@@ -86,7 +86,8 @@ class TokenRateLimiterTest {
   /**
    * Twenty checks arrive together while Redis accepts connections and never answers. The first one
    * waits out its connect timeout; the others must not queue behind it, so every check fails open
-   * within three seconds, and only the connecting one logs.
+   * within three seconds, at least nineteen of the twenty within half a second, and only the
+   * connecting one logs.
    */
   @Test
   void concurrentChecks_againstASilentRedis_allFailOpenWithinThreeSeconds() throws Exception {
@@ -123,6 +124,11 @@ class TokenRateLimiterTest {
             assertThat(check.result()).isEmpty();
             assertThat(check.elapsed()).isLessThan(Duration.ofSeconds(3));
           });
+      long prompt =
+          results.stream()
+              .filter(check -> check.elapsed().compareTo(Duration.ofMillis(500)) < 0)
+              .count();
+      assertThat(prompt).isGreaterThanOrEqualTo(19);
       assertThat(logs).hasSize(1);
     } finally {
       pool.shutdownNow();
