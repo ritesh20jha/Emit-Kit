@@ -1,4 +1,5 @@
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "@tanstack/react-router";
 import { failureFeedback, toAppError } from "@/lib/api/appError";
 import { api } from "@/lib/api/client";
 import type { components } from "@/lib/api/generated/schema";
@@ -7,6 +8,7 @@ import { toast } from "@/ui";
 
 export type Invite = components["schemas"]["InviteResponse"];
 export type CreateInviteRequest = components["schemas"]["CreateInviteRequest"];
+export type AcceptResult = components["schemas"]["AcceptInviteResponse"];
 
 /** The pending invites of one org. The server lists only pending invites, with `expired` set by its own clock. */
 export function invitesQuery(orgId: string) {
@@ -63,5 +65,26 @@ export function useCancelInvite(orgId: string) {
       if (!response.ok) throw toAppError(response, error);
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: qk.orgs.invites(orgId) }),
+  });
+}
+
+/**
+ * Accepts the invite behind a link. Once the membership is saved, /me is read again so the new org is in the switcher
+ * with its permissions, then the page goes to the org. invalidateQueries does not throw when that read fails, so a
+ * failed /me still reaches the org.
+ */
+export function useAcceptInvite(token: string) {
+  const queryClient = useQueryClient();
+  const router = useRouter();
+  return useMutation({
+    mutationFn: async (): Promise<AcceptResult> => {
+      const { data, error, response } = await api.POST("/invites/{token}/accept", { params: { path: { token } } });
+      if (!response.ok) throw toAppError(response, error);
+      return data as AcceptResult;
+    },
+    onSuccess: async ({ orgId }) => {
+      await queryClient.invalidateQueries({ queryKey: qk.me, exact: true });
+      await router.navigate({ to: "/orgs/$orgId", params: { orgId } });
+    },
   });
 }

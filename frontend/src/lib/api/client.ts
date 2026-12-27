@@ -34,8 +34,11 @@ let redirectingToLogin = false;
 
 function redirectToLogin() {
   const { pathname, search } = window.location;
-  // Already on the login page (or redirecting): a 401 there must not navigate again.
-  if (redirectingToLogin || pathname === "/login" || pathname.startsWith("/login/")) return;
+  // Already on the login page (or redirecting): a 401 there must not navigate again. The public invite page shows
+  // its own signed-out state, so a 401 there must not navigate either.
+  if (redirectingToLogin || pathname === "/login" || pathname.startsWith("/login/") || pathname.startsWith("/invite/")) {
+    return;
+  }
   redirectingToLogin = true;
   window.location.href = `/login?next=${encodeURIComponent(pathname + search)}`;
 }
