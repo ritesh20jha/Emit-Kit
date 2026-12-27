@@ -589,7 +589,8 @@ class INV01InvitesIT {
 
     accept(token, f.editor())
         .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.code").value("CONFLICT"));
+        .andExpect(jsonPath("$.code").value("CONFLICT"))
+        .andExpect(jsonPath("$.orgId").value(f.org().getId()));
 
     assertThat(
             jdbc.sql("select accepted_at is null from org_invites where id = :id")

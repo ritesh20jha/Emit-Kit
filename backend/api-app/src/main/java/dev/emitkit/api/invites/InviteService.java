@@ -204,17 +204,25 @@ public class InviteService {
     }
     OrgMemberId memberId = new OrgMemberId(invite.getOrgId(), userId);
     if (orgMembers.existsById(memberId)) {
-      throw new AppException(ErrorCode.CONFLICT, ALREADY_MEMBER);
+      throw alreadyMember(invite.getOrgId(), null);
     }
     try {
       orgMembers.saveAndFlush(
           new OrgMember(invite.getOrgId(), userId, invite.getRole(), RoleSource.MANUAL));
     } catch (DataIntegrityViolationException e) {
       // A membership inserted after existsById (a concurrent accept or sync) wins the race.
-      throw new AppException(ErrorCode.CONFLICT, ALREADY_MEMBER);
+      throw alreadyMember(invite.getOrgId(), e);
     }
     invite.accept(userId, now);
     return new AcceptInviteResponse(invite.getOrgId(), invite.getRole());
+  }
+
+  /**
+   * The 409 for an accept by a current member. The org id lets the page link to the org it is
+   * already in.
+   */
+  private static AppException alreadyMember(String orgId, Throwable cause) {
+    return new AppException(ErrorCode.CONFLICT, ALREADY_MEMBER, Map.of("orgId", orgId), cause);
   }
 
   /**

@@ -116,6 +116,26 @@ describe("401 scope", () => {
   });
 });
 
+describe("401 on the public invite page", () => {
+  it("rejects an UNAUTHENTICATED 401 without leaving /invite/…, so the page can show signed-out", async () => {
+    server.use(
+      http.get(
+        "/api/v1/me",
+        () =>
+          HttpResponse.json(
+            { type: "about:blank", title: "Unauthenticated", status: 401, code: "UNAUTHENTICATED" },
+            { status: 401 },
+          ),
+      ),
+    );
+    const location = stubLocationAt("/invite/abc");
+    const before = location.href;
+
+    await expect(api.GET("/me")).rejects.toMatchObject({ code: "UNAUTHENTICATED", status: 401 });
+    expect(location.href).toBe(before);
+  });
+});
+
 describe("CSRF header", () => {
   it("sends the XSRF-TOKEN cookie as X-XSRF-TOKEN on POST", async () => {
     document.cookie = "XSRF-TOKEN=tok-123; path=/";
