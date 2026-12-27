@@ -33,6 +33,7 @@ import { Route as AppRunsRunIdLintRouteImport } from './routes/_app/runs/$runId/
 import { Route as AppRunsRunIdLogsRouteImport } from './routes/_app/runs/$runId/logs'
 import { Route as AppOrgsOrgIdProjectsNewRouteImport } from './routes/_app/orgs/$orgId/projects/new'
 import { Route as AppOrgsOrgIdSettingsIndexRouteImport } from './routes/_app/orgs/$orgId/settings/index'
+import { Route as AppOrgsOrgIdSettingsTokensRouteImport } from './routes/_app/orgs/$orgId/settings/tokens'
 import { Route as AppProjectsIdSettingsIndexRouteImport } from './routes/_app/projects/$id/settings/index'
 import { Route as AppProjectsIdSettingsSourcesRouteImport } from './routes/_app/projects/$id/settings/sources'
 
@@ -156,6 +157,12 @@ const AppOrgsOrgIdSettingsIndexRoute =
     path: '/',
     getParentRoute: () => AppOrgsOrgIdSettingsRoute,
   } as any)
+const AppOrgsOrgIdSettingsTokensRoute =
+  AppOrgsOrgIdSettingsTokensRouteImport.update({
+    id: '/tokens',
+    path: '/tokens',
+    getParentRoute: () => AppOrgsOrgIdSettingsRoute,
+  } as any)
 const AppProjectsIdSettingsIndexRoute =
   AppProjectsIdSettingsIndexRouteImport.update({
     id: '/',
@@ -192,6 +199,7 @@ export interface FileRoutesByFullPath {
   '/projects/$id/': typeof AppProjectsIdIndexRoute
   '/runs/$runId/': typeof AppRunsRunIdIndexRoute
   '/orgs/$orgId/projects/new': typeof AppOrgsOrgIdProjectsNewRoute
+  '/orgs/$orgId/settings/tokens': typeof AppOrgsOrgIdSettingsTokensRoute
   '/projects/$id/settings/sources': typeof AppProjectsIdSettingsSourcesRoute
   '/orgs/$orgId/settings/': typeof AppOrgsOrgIdSettingsIndexRoute
   '/projects/$id/settings/': typeof AppProjectsIdSettingsIndexRoute
@@ -215,6 +223,7 @@ export interface FileRoutesByTo {
   '/projects/$id': typeof AppProjectsIdIndexRoute
   '/runs/$runId': typeof AppRunsRunIdIndexRoute
   '/orgs/$orgId/projects/new': typeof AppOrgsOrgIdProjectsNewRoute
+  '/orgs/$orgId/settings/tokens': typeof AppOrgsOrgIdSettingsTokensRoute
   '/projects/$id/settings/sources': typeof AppProjectsIdSettingsSourcesRoute
   '/orgs/$orgId/settings': typeof AppOrgsOrgIdSettingsIndexRoute
   '/projects/$id/settings': typeof AppProjectsIdSettingsIndexRoute
@@ -244,6 +253,7 @@ export interface FileRoutesById {
   '/_app/projects/$id/': typeof AppProjectsIdIndexRoute
   '/_app/runs/$runId/': typeof AppRunsRunIdIndexRoute
   '/_app/orgs/$orgId/projects/new': typeof AppOrgsOrgIdProjectsNewRoute
+  '/_app/orgs/$orgId/settings/tokens': typeof AppOrgsOrgIdSettingsTokensRoute
   '/_app/projects/$id/settings/sources': typeof AppProjectsIdSettingsSourcesRoute
   '/_app/orgs/$orgId/settings/': typeof AppOrgsOrgIdSettingsIndexRoute
   '/_app/projects/$id/settings/': typeof AppProjectsIdSettingsIndexRoute
@@ -273,6 +283,7 @@ export interface FileRouteTypes {
     | '/projects/$id/'
     | '/runs/$runId/'
     | '/orgs/$orgId/projects/new'
+    | '/orgs/$orgId/settings/tokens'
     | '/projects/$id/settings/sources'
     | '/orgs/$orgId/settings/'
     | '/projects/$id/settings/'
@@ -296,6 +307,7 @@ export interface FileRouteTypes {
     | '/projects/$id'
     | '/runs/$runId'
     | '/orgs/$orgId/projects/new'
+    | '/orgs/$orgId/settings/tokens'
     | '/projects/$id/settings/sources'
     | '/orgs/$orgId/settings'
     | '/projects/$id/settings'
@@ -324,6 +336,7 @@ export interface FileRouteTypes {
     | '/_app/projects/$id/'
     | '/_app/runs/$runId/'
     | '/_app/orgs/$orgId/projects/new'
+    | '/_app/orgs/$orgId/settings/tokens'
     | '/_app/projects/$id/settings/sources'
     | '/_app/orgs/$orgId/settings/'
     | '/_app/projects/$id/settings/'
@@ -504,6 +517,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgsOrgIdSettingsIndexRouteImport
       parentRoute: typeof AppOrgsOrgIdSettingsRoute
     }
+    '/_app/orgs/$orgId/settings/tokens': {
+      id: '/_app/orgs/$orgId/settings/tokens'
+      path: '/tokens'
+      fullPath: '/orgs/$orgId/settings/tokens'
+      preLoaderRoute: typeof AppOrgsOrgIdSettingsTokensRouteImport
+      parentRoute: typeof AppOrgsOrgIdSettingsRoute
+    }
     '/_app/projects/$id/settings/': {
       id: '/_app/projects/$id/settings/'
       path: '/'
@@ -581,10 +601,12 @@ const AppRunsRunIdRouteWithChildren = AppRunsRunIdRoute._addFileChildren(
 )
 
 interface AppOrgsOrgIdSettingsRouteChildren {
+  AppOrgsOrgIdSettingsTokensRoute: typeof AppOrgsOrgIdSettingsTokensRoute
   AppOrgsOrgIdSettingsIndexRoute: typeof AppOrgsOrgIdSettingsIndexRoute
 }
 
 const AppOrgsOrgIdSettingsRouteChildren: AppOrgsOrgIdSettingsRouteChildren = {
+  AppOrgsOrgIdSettingsTokensRoute: AppOrgsOrgIdSettingsTokensRoute,
   AppOrgsOrgIdSettingsIndexRoute: AppOrgsOrgIdSettingsIndexRoute,
 }
 

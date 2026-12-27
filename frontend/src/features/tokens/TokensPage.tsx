@@ -1,0 +1,102 @@
+import { type UseQueryResult, useQuery } from "@tanstack/react-query";
+import { KeyRound } from "lucide-react";
+import { type ReactNode, useRef } from "react";
+import { membersQuery } from "@/features/members";
+import { AppError, failureFeedback } from "@/lib/api/appError";
+import { usePermission } from "@/lib/auth/permissions";
+import { type FeatureFlag, featuresQueryOptions, useFeatureStatus } from "@/lib/features";
+import { Button, EmptyState, ErrorState, NoAccessState, Skeleton } from "@/ui";
+import { tokensQuery } from "./api";
+import { TokensTable } from "./TokensTable";
+
+export interface TokensPageProps {
+  orgId: string;
+}
+
+/** The org's API tokens, for admins. Gates run in order: the flag, then the permission, then the data. */
+export function TokensPage({ orgId }: TokensPageProps) {
+  const flag = useFeatureStatus("API_TOKENS", orgId);
+  // Read here rather than in a child: a child that mounts after a failure would refetch the failed flag request again.
+  const flags = useQuery(featuresQueryOptions(orgId));
+  const canManage = usePermission("MEMBER_ROLE_EDIT", orgId);
+  if (flag === "pending") return <LoadingRows />;
+  if (flag === "off") return <FlagOff flags={flags} />;
+  return <TokensSection orgId={orgId} canManage={canManage} />;
+}
+
+interface TokensSectionProps {
+  orgId: string;
+  canManage: boolean;
+}
+
+function TokensSection({ orgId, canManage }: TokensSectionProps) {
+  // Only one of these runs. Admins list the tokens; everyone else gets the admins line from the members list.
+  const tokens = useQuery({ ...tokensQuery(orgId), enabled: canManage });
+  const members = useQuery({ ...membersQuery(orgId), enabled: !canManage });
+  const headingRef = useRef<HTMLHeadingElement>(null);
+
+  const rows = tokens.data;
+  let body: ReactNode;
+  if (!canManage) {
+    const admins = members.data?.filter((member) => member.role === "ADMIN").map((member) => member.login);
+    body = <NoAccessState action="manage API tokens" admins={admins} />;
+  } else if (isForbidden(tokens.error)) {
+    // A 403 means the user may not manage this org's tokens, which is a permission state. It wins over cached rows.
+    body = <NoAccessState action="manage API tokens" />;
+  } else if (rows === undefined) {
+    body = tokens.isError ? (
+      <ErrorState error={failureFeedback(tokens.error)} onRetry={() => void tokens.refetch()} />
+    ) : (
+      <LoadingRows />
+    );
+  } else if (rows.length === 0) {
+    body = (
+      <EmptyState
+        icon={KeyRound}
+        title="No API tokens yet"
+        description="Create a token so scripts and CI can trigger runs and read specs."
+        action={<Button>Create token</Button>}
+      />
+    );
+  } else {
+    body = <TokensTable tokens={rows} />;
+  }
+
+  return (
+    <section className="flex flex-col gap-6">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex min-w-0 flex-col gap-1">
+          <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold tracking-tight text-fg">
+            API tokens
+          </h2>
+          <p className="max-w-prose text-sm text-fg-muted">Tokens let scripts and CI call the API for this organization.</p>
+        </div>
+        {canManage && rows !== undefined && rows.length > 0 && <Button>Create token</Button>}
+      </header>
+      {body}
+    </section>
+  );
+}
+
+/** The flag is off, or its request failed with nothing cached. A failed request can be retried; a flag that is off cannot. */
+function FlagOff({ flags }: { flags: UseQueryResult<FeatureFlag[], Error> }) {
+  if (flags.isError && flags.data === undefined) {
+    return <ErrorState error={failureFeedback(flags.error)} onRetry={() => void flags.refetch()} />;
+  }
+  return <EmptyState icon={KeyRound} title="API tokens are not available for this organization." />;
+}
+
+function isForbidden(error: unknown): boolean {
+  return error instanceof AppError && error.status === 403;
+}
+
+function LoadingRows() {
+  return (
+    <div aria-busy="true" className="flex flex-col gap-2">
+      <span className="sr-only">Loading API tokens…</span>
+      {[0, 1, 2].map((index) => (
+        <Skeleton key={index} className="h-12" />
+      ))}
+    </div>
+  );
+}
