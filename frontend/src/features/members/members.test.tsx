@@ -258,6 +258,7 @@ describe("remove member", () => {
     renderMembers();
     expect(await screen.findByRole("button", { name: "Remove octocat" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Remove hubot" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Actions" })).toBeInTheDocument();
     cleanup();
 
     // The flag is on, so only the role keeps Remove away from the editor.
@@ -291,8 +292,16 @@ describe("remove member", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.getByRole("button", { name: "Remove octocat" })).toBeInTheDocument();
     expect(deletes).toBe(0);
-    // Focus goes back to the page, not to the body, so keyboard users keep their place.
-    expect(screen.getByRole("heading", { level: 1, name: "Members" }).closest("[tabindex]")).toHaveFocus();
+    // Dismissing returns focus to the Remove button that opened the dialog; its row is still on screen.
+    expect(screen.getByRole("button", { name: "Remove octocat" })).toHaveFocus();
+
+    // Escape is a dismissal too, so it returns focus to the same button.
+    await user.click(screen.getByRole("button", { name: "Remove octocat" }));
+    await screen.findByRole("dialog", { name: "Remove octocat?" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Remove octocat" })).toHaveFocus();
+    expect(deletes).toBe(0);
   });
 
   test("MANUAL member gets the lose-access-now note", async () => {
@@ -331,6 +340,26 @@ describe("remove member", () => {
 
     await removeMember(user, "octocat");
     expect(await screen.findByText("Removed octocat from the organization.")).toBeInTheDocument();
+    // A confirmed removal moves focus to the page, because the removed row (and its button) may be gone.
+    expect(screen.getByRole("heading", { level: 1, name: "Members" }).closest("[tabindex]")).toHaveFocus();
+  });
+
+  test("narrow screens list each member as a card with Remove, and it opens the confirmation", async () => {
+    const user = userEvent.setup();
+    // Below 768 px the list is cards, so the min-width query answers false.
+    window.matchMedia = ((query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as unknown as typeof window.matchMedia;
+    server.use(flagsOn(), listMembers(MEMBERS));
+    renderMembers();
+
+    expect(await screen.findByRole("button", { name: "Remove hubot" })).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Remove hubot" }));
+    expect(await screen.findByRole("dialog", { name: "Remove hubot?" })).toBeInTheDocument();
   });
 
   test("400 last admin shows the server message and keeps the row", async () => {
@@ -370,9 +399,10 @@ describe("remove member", () => {
     expect(await screen.findByText("octocat")).toBeInTheDocument();
     await waitForFlags(queryClient);
     expect(screen.queryByRole("button", { name: /^Remove / })).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Actions" })).not.toBeInTheDocument();
   });
 
-  test("removing yourself refetches /me; removing someone else does not", async () => {
+  test("removing yourself refetches /me, then reports it without reading the list again", async () => {
     const user = userEvent.setup();
     const rows: Member[] = MEMBERS.map((member) => ({ ...member }));
     let listReads = 0;
@@ -392,11 +422,13 @@ describe("remove member", () => {
         return HttpResponse.json({ willReturnOnSync: false });
       }),
     );
-    renderWithProviders(
+    // Records how many session reads had happened when the page reported the signed-in user's own removal.
+    const selfRemovals: number[] = [];
+    const { queryClient } = renderWithProviders(
       <ThemeProvider>
         <Toaster />
         <MeProbe />
-        <MembersPage orgId={ORG} />
+        <MembersPage orgId={ORG} onSelfRemoved={() => selfRemovals.push(meReads)} />
       </ThemeProvider>,
       { me: ADMIN_ME },
     );
@@ -404,9 +436,14 @@ describe("remove member", () => {
     await removeMember(user, "hubot");
     await waitFor(() => expect(listReads).toBe(2));
     expect(meReads).toBe(0);
+    expect(selfRemovals).toEqual([]);
 
     await removeMember(user, "octocat");
-    await waitFor(() => expect(meReads).toBe(1));
+    await waitFor(() => expect(selfRemovals).toHaveLength(1));
+    // /me was read again before the page was told, so the caller sees the new session.
+    expect(selfRemovals).toEqual([1]);
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(listReads).toBe(2);
   });
 
   test("overlapping removals: a failed one restores only its own row, and both outcomes are toasted", async () => {

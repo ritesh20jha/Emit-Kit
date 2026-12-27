@@ -71,11 +71,15 @@ function restoreRow(rows: Member[] | undefined, row: Member, index: number): Mem
  * Removes one member. The row leaves the list at once. A failure puts back only that member's row, so a removal still
  * in flight is not undone. The toasts live in the options, not the call, so each removal reports its own outcome even
  * when another starts before it settles.
+ *
+ * When the signed-in user removes themselves, /me is refreshed first (awaited), then `onSelfRemoved` runs, and the
+ * member list is not read again: the caller is expected to leave the page.
  */
-export function useRemoveMember(orgId: string) {
+export function useRemoveMember(orgId: string, onSelfRemoved?: () => void) {
   const queryClient = useQueryClient();
   const key = qk.orgs.members(orgId);
   const mutationKey = [...key, "remove"];
+  const isSelf = (userId: string) => userId === queryClient.getQueryData<Me>(qk.me)?.id;
   return useMutation({
     mutationKey,
     mutationFn: async ({ userId }: { userId: string; login: string }): Promise<RemoveResult> => {
@@ -92,12 +96,18 @@ export function useRemoveMember(orgId: string) {
       queryClient.setQueryData<Member[]>(key, (current) => current?.filter((row) => row.userId !== userId));
       return { removed: index >= 0 ? rows?.[index] : undefined, index };
     },
-    onSuccess: ({ willReturnOnSync }, { login }) =>
+    onSuccess: async ({ willReturnOnSync }, { userId, login }) => {
       toast.success(
         willReturnOnSync
           ? `Removed ${login}. They come back on the next GitHub sync.`
           : `Removed ${login} from the organization.`,
-      ),
+      );
+      if (isSelf(userId)) {
+        // Exact, so the quota query under ["me"] is left alone. Awaited: "/" picks an org from the cached session.
+        await queryClient.invalidateQueries({ queryKey: qk.me, exact: true });
+        onSelfRemoved?.();
+      }
+    },
     onError: (error, _variables, context) => {
       if (context?.removed) {
         const { removed, index } = context;
@@ -105,18 +115,15 @@ export function useRemoveMember(orgId: string) {
       }
       toast.error(failureFeedback(error));
     },
-    onSettled: (_data, _error, { userId }) => {
+    onSettled: (data, _error, { userId }) => {
+      // The signed-in user's own removal left this page, and the list now answers 404 for it: it is not read again.
+      if (data !== undefined && isSelf(userId)) return undefined;
       // Only the last removal to settle refetches. An earlier refetch would bring back a member whose removal is
       // still in flight. This mutation still counts as pending here, so a count of one means it is the last.
-      const refetches: Promise<void>[] = [];
       if (queryClient.isMutating({ mutationKey, exact: true }) === 1) {
-        refetches.push(queryClient.invalidateQueries({ queryKey: key }));
+        return queryClient.invalidateQueries({ queryKey: key });
       }
-      // Removing yourself changes what /me says about you. Exact, so the quota query under ["me"] is left alone.
-      if (userId === queryClient.getQueryData<Me>(qk.me)?.id) {
-        refetches.push(queryClient.invalidateQueries({ queryKey: qk.me, exact: true }));
-      }
-      return Promise.all(refetches);
+      return undefined;
     },
   });
 }

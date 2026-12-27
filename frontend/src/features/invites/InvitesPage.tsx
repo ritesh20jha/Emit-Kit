@@ -51,6 +51,8 @@ function InvitesSection({ orgId }: { orgId: string }) {
   const [inviting, setInviting] = useState(false);
   /** The invite whose cancellation is being confirmed, or null. */
   const [cancelling, setCancelling] = useState<Invite | null>(null);
+  /** Where focus goes when the cancel dialog closes: the row's Cancel after a dismissal, the Invite button after a cancel. */
+  const cancelReturn = useRef<HTMLElement | null>(null);
   // The header button outlives every row, so it is where focus goes when a dialog closes.
   const inviteButton = useRef<HTMLButtonElement>(null);
 
@@ -73,7 +75,14 @@ function InvitesSection({ orgId }: { orgId: string }) {
     );
   } else {
     body = (
-      <InvitesTable orgId={orgId} invites={query.data} onCancel={(invite) => setCancelling(invite)} />
+      <InvitesTable
+        orgId={orgId}
+        invites={query.data}
+        onCancel={(invite, opener) => {
+          cancelReturn.current = opener;
+          setCancelling(invite);
+        }}
+      />
     );
   }
 
@@ -105,9 +114,11 @@ function InvitesSection({ orgId }: { orgId: string }) {
               // The server's message is shown in the dialog, not the code's generic line.
               throw failureFeedback(error);
             }
+            // The row goes once the list is read again, so a confirmed cancel sends focus to the Invite button.
+            cancelReturn.current = inviteButton.current;
             toast.success("Invite cancelled");
           }}
-          returnFocusRef={inviteButton}
+          returnFocusRef={cancelReturn}
         />
       )}
     </div>

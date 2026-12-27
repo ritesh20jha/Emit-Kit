@@ -5,7 +5,8 @@ import { type Invite, useResendInvite } from "./api";
 export interface InvitesTableProps {
   orgId: string;
   invites: Invite[];
-  onCancel: (invite: Invite) => void;
+  /** Gets the invite and the Cancel button that was pressed, which takes focus back if the dialog is dismissed. */
+  onCancel: (invite: Invite, opener: HTMLElement) => void;
 }
 
 /** The pending invites: a table from 768 px, cards below. Each row's buttons name the row's email. */
@@ -50,7 +51,7 @@ export function InvitesTable({ orgId, invites, onCancel }: InvitesTableProps) {
 interface RowActionsProps {
   orgId: string;
   invite: Invite;
-  onCancel: (invite: Invite) => void;
+  onCancel: (invite: Invite, opener: HTMLElement) => void;
 }
 
 /**
@@ -70,7 +71,12 @@ function RowActions({ orgId, invite, onCancel }: RowActionsProps) {
       >
         Resend
       </Button>
-      <Button variant="ghost" size="sm" aria-label={`Cancel invite to ${invite.email}`} onClick={() => onCancel(invite)}>
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label={`Cancel invite to ${invite.email}`}
+        onClick={(event) => onCancel(invite, event.currentTarget)}
+      >
         Cancel
       </Button>
     </div>

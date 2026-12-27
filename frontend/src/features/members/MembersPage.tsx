@@ -8,31 +8,35 @@ import { ConfirmDialog, EmptyState, ErrorState, NoAccessState, PageHeader, Skele
 import { type Member, membersQuery, useChangeRole, useRemoveMember } from "./api";
 import { MembersTable } from "./MembersTable";
 
-export interface MembersPageProps {
-  orgId: string;
-}
-
 /** What the confirmation says about a member's return, chosen by how the role was set. The toast follows the server. */
 const RETURN_NOTE: Record<Member["roleSource"], string> = {
   SYNC: "They come back on the next GitHub sync if they are still in the organization.",
   MANUAL: "They lose access now.",
 };
 
+export interface MembersPageProps {
+  orgId: string;
+  /** Called after the signed-in user removes themselves, once /me is fresh. The caller leaves the page. */
+  onSelfRemoved?: () => void;
+}
+
 /**
  * Members of one org with the four states. Only admins can change roles, and only admins can remove a member while
  * INVITES is on for the org. Everyone else reads them.
  */
-export function MembersPage({ orgId }: MembersPageProps) {
+export function MembersPage({ orgId, onSelfRemoved }: MembersPageProps) {
   const query = useQuery(membersQuery(orgId));
   const canEditRoles = usePermission("MEMBER_ROLE_EDIT", orgId);
   // Called unconditionally, as hooks must be. The flag only decides whether Remove shows.
   const invitesOn = useFeature("INVITES", orgId);
   const canRemove = canEditRoles && invitesOn;
   const changeRole = useChangeRole(orgId);
-  const removeMember = useRemoveMember(orgId);
+  const removeMember = useRemoveMember(orgId, onSelfRemoved);
   /** The member whose removal is being confirmed, or null. */
   const [pending, setPending] = useState<Member | null>(null);
-  // The removed row unmounts with the button that opened the confirmation, so focus returns to the page instead.
+  /** Where focus goes when the confirmation closes: the Remove button after a dismissal, the page after a removal. */
+  const returnFocus = useRef<HTMLElement | null>(null);
+  // The stable element that takes focus after a removal, since the removed row (and its button) may be gone.
   const pageRef = useRef<HTMLDivElement>(null);
 
   let body: ReactNode;
@@ -64,7 +68,10 @@ export function MembersPage({ orgId }: MembersPageProps) {
           canEditRoles={canEditRoles}
           onRoleChange={(userId, role) => changeRole.mutate({ userId, role })}
           canRemove={canRemove}
-          onRemove={(member) => setPending(member)}
+          onRemove={(member, opener) => {
+            returnFocus.current = opener;
+            setPending(member);
+          }}
         />
       </div>
     );
@@ -86,9 +93,11 @@ export function MembersPage({ orgId }: MembersPageProps) {
           tone="danger"
           // The mutation reports its own outcome, so the dialog closes at once and a failure restores the row.
           onConfirm={async () => {
+            // The row may not have unmounted yet, so a confirmed removal sends focus to the page, not to the button.
+            returnFocus.current = pageRef.current;
             removeMember.mutate({ userId: pending.userId, login: pending.login });
           }}
-          returnFocusRef={pageRef}
+          returnFocusRef={returnFocus}
         />
       )}
     </div>

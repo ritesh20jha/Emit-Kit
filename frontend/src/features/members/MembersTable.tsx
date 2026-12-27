@@ -10,7 +10,8 @@ export interface MembersTableProps {
   onRoleChange: (userId: string, role: Role) => void;
   /** Adds a Remove action to each row, in the table and on the cards. */
   canRemove?: boolean;
-  onRemove?: (member: Member) => void;
+  /** Gets the member and the Remove button that was pressed, which takes focus back if the confirmation is dismissed. */
+  onRemove?: (member: Member, opener: HTMLElement) => void;
 }
 
 /**
@@ -27,7 +28,12 @@ export function MembersTable({ members, canEditRoles, onRoleChange, canRemove = 
 
   const actions = (member: Member) => (
     <div className="flex justify-end">
-      <Button variant="ghost" size="sm" aria-label={`Remove ${member.login}`} onClick={() => onRemove?.(member)}>
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label={`Remove ${member.login}`}
+        onClick={(event) => onRemove?.(member, event.currentTarget)}
+      >
         Remove
       </Button>
     </div>

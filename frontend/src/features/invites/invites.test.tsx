@@ -268,6 +268,27 @@ describe("invites settings page", () => {
     expect(await screen.findByRole("heading", { name: "No pending invites" })).toBeInTheDocument();
   });
 
+  test("closing the cancel dialog returns focus to its row; a confirmed cancel returns it to Invite", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    serveInvites([pending]);
+    renderRoute(PAGE);
+
+    // Escape dismisses: focus goes back to the row's Cancel button, which is still on screen.
+    await user.click(await screen.findByRole("button", { name: "Cancel invite to ada@example.test" }));
+    await screen.findByRole("dialog", { name: "Cancel invite to ada@example.test?" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Cancel invite to ada@example.test" })).toHaveFocus();
+
+    // A confirmed cancel removes the row, so focus goes to the page's Invite button.
+    await user.click(screen.getByRole("button", { name: "Cancel invite to ada@example.test" }));
+    const confirm = await screen.findByRole("dialog", { name: "Cancel invite to ada@example.test?" });
+    await user.click(within(confirm).getByRole("button", { name: "Cancel invite" }));
+    expect(await screen.findByRole("heading", { name: "No pending invites" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Invite" })).toHaveFocus();
+  });
+
   test("resend of an accepted invite is hidden (list only has pending)", async () => {
     const user = userEvent.setup();
     signedIn();
