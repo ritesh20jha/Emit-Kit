@@ -13,6 +13,7 @@ import { Route as AppRouteImport } from './routes/_app'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as InviteTokenRouteImport } from './routes/invite/$token'
+import { Route as AppAdminHealthRouteImport } from './routes/_app/admin/health'
 import { Route as AppProjectsIdRouteImport } from './routes/_app/projects/$id'
 import { Route as AppRunsRunIdRouteImport } from './routes/_app/runs/$runId'
 import { Route as AppOrgsOrgIdIndexRouteImport } from './routes/_app/orgs/$orgId/index'
@@ -57,6 +58,11 @@ const InviteTokenRoute = InviteTokenRouteImport.update({
   id: '/invite/$token',
   path: '/invite/$token',
   getParentRoute: () => rootRouteImport,
+} as any)
+const AppAdminHealthRoute = AppAdminHealthRouteImport.update({
+  id: '/admin/health',
+  path: '/admin/health',
+  getParentRoute: () => AppRoute,
 } as any)
 const AppProjectsIdRoute = AppProjectsIdRouteImport.update({
   id: '/projects/$id',
@@ -193,6 +199,7 @@ export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/login': typeof LoginRoute
   '/invite/$token': typeof InviteTokenRoute
+  '/admin/health': typeof AppAdminHealthRoute
   '/projects/$id': typeof AppProjectsIdRouteWithChildren
   '/runs/$runId': typeof AppRunsRunIdRouteWithChildren
   '/orgs/$orgId/analytics': typeof AppOrgsOrgIdAnalyticsRoute
@@ -223,6 +230,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/invite/$token': typeof InviteTokenRoute
   '/': typeof AppIndexRoute
+  '/admin/health': typeof AppAdminHealthRoute
   '/orgs/$orgId/analytics': typeof AppOrgsOrgIdAnalyticsRoute
   '/orgs/$orgId/audit': typeof AppOrgsOrgIdAuditRoute
   '/orgs/$orgId/members': typeof AppOrgsOrgIdMembersRoute
@@ -251,6 +259,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/invite/$token': typeof InviteTokenRoute
   '/_app/': typeof AppIndexRoute
+  '/_app/admin/health': typeof AppAdminHealthRoute
   '/_app/projects/$id': typeof AppProjectsIdRouteWithChildren
   '/_app/runs/$runId': typeof AppRunsRunIdRouteWithChildren
   '/_app/orgs/$orgId/analytics': typeof AppOrgsOrgIdAnalyticsRoute
@@ -283,6 +292,7 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/invite/$token'
+    | '/admin/health'
     | '/projects/$id'
     | '/runs/$runId'
     | '/orgs/$orgId/analytics'
@@ -313,6 +323,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/invite/$token'
     | '/'
+    | '/admin/health'
     | '/orgs/$orgId/analytics'
     | '/orgs/$orgId/audit'
     | '/orgs/$orgId/members'
@@ -340,6 +351,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/invite/$token'
     | '/_app/'
+    | '/_app/admin/health'
     | '/_app/projects/$id'
     | '/_app/runs/$runId'
     | '/_app/orgs/$orgId/analytics'
@@ -402,6 +414,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/invite/$token'
       preLoaderRoute: typeof InviteTokenRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_app/admin/health': {
+      id: '/_app/admin/health'
+      path: '/admin/health'
+      fullPath: '/admin/health'
+      preLoaderRoute: typeof AppAdminHealthRouteImport
+      parentRoute: typeof AppRoute
     }
     '/_app/projects/$id': {
       id: '/_app/projects/$id'
@@ -657,6 +676,7 @@ const AppOrgsOrgIdSettingsRouteWithChildren =
 
 interface AppRouteChildren {
   AppIndexRoute: typeof AppIndexRoute
+  AppAdminHealthRoute: typeof AppAdminHealthRoute
   AppProjectsIdRoute: typeof AppProjectsIdRouteWithChildren
   AppRunsRunIdRoute: typeof AppRunsRunIdRouteWithChildren
   AppOrgsOrgIdAnalyticsRoute: typeof AppOrgsOrgIdAnalyticsRoute
@@ -669,6 +689,7 @@ interface AppRouteChildren {
 
 const AppRouteChildren: AppRouteChildren = {
   AppIndexRoute: AppIndexRoute,
+  AppAdminHealthRoute: AppAdminHealthRoute,
   AppProjectsIdRoute: AppProjectsIdRouteWithChildren,
   AppRunsRunIdRoute: AppRunsRunIdRouteWithChildren,
   AppOrgsOrgIdAnalyticsRoute: AppOrgsOrgIdAnalyticsRoute,
