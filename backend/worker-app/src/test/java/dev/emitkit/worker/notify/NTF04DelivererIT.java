@@ -49,6 +49,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -68,6 +69,8 @@ import org.springframework.context.annotation.Import;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -171,6 +174,7 @@ class NTF04DelivererIT {
   @Autowired private StringRedisTemplate redisTemplate;
   @Autowired private JdbcClient jdbc;
   @Autowired private TemplateEngine templateEngine;
+  @Autowired private JavaMailSender mailSender;
   @Autowired private ApplicationContext context;
 
   private final ListAppender<ILoggingEvent> log = new ListAppender<>();
@@ -447,8 +451,12 @@ class NTF04DelivererIT {
     assertThat(stored).isEqualTo("PermanentSendException: rejected at [redacted]");
 
     assertThat(stored).doesNotContain("SECRET", "https://", target);
+    // The final failures are logged (a WARN per job), so the check below cannot pass vacuously.
+    assertThat(delivererErrorsAndWarnings()).isNotEmpty();
     assertThat(delivererErrorsAndWarnings())
-        .noneMatch(entry -> NotificationTestSupport.renderedText(entry).contains("SECRET"));
+        .allSatisfy(entry ->
+            assertThat(NotificationTestSupport.renderedText(entry))
+                .doesNotContain("SECRET", target));
   }
 
   @Test
@@ -739,6 +747,41 @@ class NTF04DelivererIT {
   }
 
   @Test
+  void partialRefusal_otherRecipientsEachGetOneMail_permanentNoRetry() throws Exception {
+    // GreenMail accepts every recipient, so for this test the production sender is pointed at a
+    // server that refuses one of them. The port is restored afterwards.
+    JavaMailSenderImpl mail = (JavaMailSenderImpl) mailSender;
+    int greenMailPort = mail.getPort();
+    try (RefusingSmtpServer smtp = new RefusingSmtpServer(Set.of("refused@two.test"))) {
+      mail.setPort(smtp.port());
+      String orgId = newOrg();
+      String projectId = newProject(orgId);
+      String channel =
+          newChannel(
+              orgId,
+              NotificationChannelKind.EMAIL,
+              true,
+              "kept@one.test,refused@two.test,kept2@two.test");
+      rule(orgId, null, NotificationEvent.RUN_FAILED, channel);
+      flags.allowOrgs(orgId);
+
+      publishToBus(runFinished(orgId, projectId, "FAILED"));
+
+      await()
+          .atMost(RECEIVE)
+          .until(() -> channels.findById(channel).orElseThrow().getLastError() != null);
+      assertThat(channels.findById(channel).orElseThrow().getLastError())
+          .isEqualTo("PermanentSendException: some recipients were rejected by the mail server");
+      // One message, accepted for both kept addresses: each got exactly one copy. The refused
+      // address got none.
+      assertThat(smtp.deliveries()).containsExactly(List.of("kept@one.test", "kept2@two.test"));
+      assertThat(queueDepth(RETRY_2S) + queueDepth(RETRY_10S) + queueDepth(RETRY_60S)).isZero();
+    } finally {
+      mail.setPort(greenMailPort);
+    }
+  }
+
+  @Test
   void emailTemplate_escapesTitle() {
     var ctx = new Context();
     ctx.setVariable("title", "<script>alert(1)</script>");
@@ -763,10 +806,14 @@ class NTF04DelivererIT {
         .isEqualTo("true");
     assertThat(properties.getProperty("spring.mail.properties.mail.smtp.connectiontimeout"))
         .isEqualTo("10000");
+    // R17: longer than the others, because it also covers the wait for the reply after the body.
     assertThat(properties.getProperty("spring.mail.properties.mail.smtp.timeout"))
-        .isEqualTo("10000");
+        .isEqualTo("60000");
     assertThat(properties.getProperty("spring.mail.properties.mail.smtp.writetimeout"))
         .isEqualTo("10000");
+    // R18: a refused recipient must not stop the others.
+    assertThat(properties.getProperty("spring.mail.properties.mail.smtp.sendpartial"))
+        .isEqualTo("true");
   }
 
   @Test

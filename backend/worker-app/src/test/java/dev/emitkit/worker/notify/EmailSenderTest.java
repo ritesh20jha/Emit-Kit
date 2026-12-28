@@ -8,18 +8,25 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import jakarta.mail.Address;
 import jakarta.mail.MessagingException;
 import jakarta.mail.SendFailedException;
 import jakarta.mail.Session;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import org.eclipse.angus.mail.smtp.SMTPAddressFailedException;
 import org.eclipse.angus.mail.smtp.SMTPSendFailedException;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 import org.springframework.mail.MailAuthenticationException;
 import org.springframework.mail.MailParseException;
 import org.springframework.mail.MailPreparationException;
@@ -34,15 +41,25 @@ import org.thymeleaf.TemplateEngine;
 class EmailSenderTest {
 
   private static final String RECIPIENT = "victim@one.test";
+  private static final String KEPT = "kept@one.test";
 
   private final JavaMailSender mailSender = mock(JavaMailSender.class);
   private final EmailSender sender =
       new EmailSender(mailSender, mock(TemplateEngine.class), "EmitKit <no-reply@emitkit.local>");
+  private final ListAppender<ILoggingEvent> log = new ListAppender<>();
 
   @BeforeEach
   void newMimeMessages() {
     when(mailSender.createMimeMessage())
         .thenAnswer(invocation -> new MimeMessage(Session.getInstance(new Properties())));
+    log.start();
+    senderLogger().addAppender(log);
+  }
+
+  @AfterEach
+  void detachLog() {
+    senderLogger().detachAppender(log);
+    log.stop();
   }
 
   @Test
@@ -88,7 +105,7 @@ class EmailSenderTest {
   }
 
   @Test
-  void smtpSendFailedWith5xx_permanent() throws Exception {
+  void dataRefusedWith5xx_permanentWithTheCode() throws Exception {
     failWith(
         new MailSendException(
             Map.of(
@@ -96,7 +113,19 @@ class EmailSenderTest {
                 new SMTPSendFailedException(
                     "DATA", 554, "5.7.0 rejected", null, null, null, null))));
 
-    assertPermanent("recipient rejected by the mail server");
+    assertPermanent("message refused by the mail server (554)");
+  }
+
+  @Test
+  void mailFromRefusedWith5xx_permanentWithTheCode() throws Exception {
+    failWith(
+        new MailSendException(
+            Map.of(
+                "message",
+                new SMTPSendFailedException(
+                    "MAIL FROM", 553, "5.1.8 sender refused", null, null, null, null))));
+
+    assertPermanent("message refused by the mail server (553)");
   }
 
   @Test
@@ -114,6 +143,38 @@ class EmailSenderTest {
                     new SMTPAddressFailedException(address(), "RCPT TO", 550, "5.1.1 unknown")))));
 
     assertPermanent("recipient rejected by the mail server");
+  }
+
+  @Test
+  void partialSend_refusedWith5xx_permanentSomeRecipients() throws Exception {
+    // JavaMail with sendpartial: KEPT got the mail, RECIPIENT was refused.
+    failWith(partial(550));
+
+    assertPermanent("some recipients were rejected by the mail server");
+  }
+
+  @Test
+  void partialSend_refusedWith4xx_stillPermanent() throws Exception {
+    // R18: once one address has the mail, the failure is permanent whatever the code.
+    failWith(partial(452));
+
+    assertPermanent("some recipients were rejected by the mail server");
+  }
+
+  @Test
+  void nothingSent_refusedWith4xx_transient() throws Exception {
+    failWith(
+        new MailSendException(
+            Map.of(
+                "message",
+                new SendFailedException(
+                    "Try later",
+                    new SMTPAddressFailedException(address(), "RCPT TO", 452, "4.5.3 later"),
+                    new Address[0],
+                    new Address[0],
+                    new Address[] {address()}))));
+
+    assertTransient("mail server unavailable");
   }
 
   @Test
@@ -137,7 +198,7 @@ class EmailSenderTest {
             "Failed to close server connection after message sending",
             new MessagingException("close")));
 
-    sender.sendHtml(java.util.List.of(RECIPIENT), "subject", "<p>x</p>");
+    sender.sendHtml(List.of(RECIPIENT), "subject", "<p>x</p>");
 
     verify(mailSender, times(1)).send(any(MimeMessage.class));
   }
@@ -164,8 +225,48 @@ class EmailSenderTest {
   }
 
   @Test
+  void refusal_logsClassNamesAndCode_neverAnAddressOrMessageText() throws Exception {
+    failWith(
+        new MailSendException(
+            Map.of(
+                "message",
+                new SendFailedException(
+                    "Invalid Addresses",
+                    new SMTPAddressFailedException(
+                        address(), "RCPT TO", 550, "5.1.1 <victim@one.test>: user unknown")))));
+
+    assertPermanent("recipient rejected by the mail server");
+
+    assertThat(log.list).isNotEmpty();
+    assertThat(log.list)
+        .allSatisfy(entry ->
+            assertThat(NotificationTestSupport.renderedText(entry))
+                .doesNotContain(RECIPIENT, "user unknown")
+                .contains("SendFailedException>SMTPAddressFailedException")
+                .contains("smtpCode=550"));
+  }
+
+  @Test
+  void refusedMessage_logsTheCode_neverTheCommand() throws Exception {
+    failWith(
+        new MailSendException(
+            Map.of(
+                "message",
+                new SMTPSendFailedException(
+                    "DATA", 554, "5.7.0 rejected " + RECIPIENT, null, null, null, null))));
+
+    assertPermanent("message refused by the mail server (554)");
+
+    assertThat(log.list)
+        .allSatisfy(entry ->
+            assertThat(NotificationTestSupport.renderedText(entry))
+                .doesNotContain(RECIPIENT)
+                .contains("smtpCode=554"));
+  }
+
+  @Test
   void titleLineBreaks_areReplacedInSubject() throws Exception {
-    sender.sendHtml(java.util.List.of(RECIPIENT), "Run failed\r\nBcc: x@evil.test", "<p>x</p>");
+    sender.sendHtml(List.of(RECIPIENT), "Run failed\r\nBcc: x@evil.test", "<p>x</p>");
 
     ArgumentCaptor<MimeMessage> sent = ArgumentCaptor.forClass(MimeMessage.class);
     verify(mailSender).send(sent.capture());
@@ -174,8 +275,26 @@ class EmailSenderTest {
     assertThat(sent.getValue().getHeader("Bcc")).isNull();
   }
 
+  /** The shape JavaMail throws after a partial send: KEPT is valid and sent, RECIPIENT is not. */
+  private static MailSendException partial(int code) throws Exception {
+    InternetAddress kept = new InternetAddress(KEPT);
+    return new MailSendException(
+        Map.of(
+            "message",
+            new SendFailedException(
+                "Invalid Addresses",
+                new SMTPAddressFailedException(address(), "RCPT TO", code, "5.1.1 unknown"),
+                new Address[] {kept},
+                new Address[0],
+                new Address[] {address()})));
+  }
+
   private static InternetAddress address() throws Exception {
     return new InternetAddress(RECIPIENT);
+  }
+
+  private static Logger senderLogger() {
+    return (Logger) LoggerFactory.getLogger(EmailSender.class);
   }
 
   private void failWith(RuntimeException failure) {
@@ -183,14 +302,14 @@ class EmailSenderTest {
   }
 
   private void assertPermanent(String message) {
-    assertThatThrownBy(() -> sender.sendHtml(java.util.List.of(RECIPIENT), "subject", "<p>x</p>"))
+    assertThatThrownBy(() -> sender.sendHtml(List.of(RECIPIENT), "subject", "<p>x</p>"))
         .isInstanceOf(PermanentSendException.class)
         .hasMessage(message)
         .satisfies(e -> assertThat(e.getMessage()).doesNotContain(RECIPIENT));
   }
 
   private void assertTransient(String message) {
-    assertThatThrownBy(() -> sender.sendHtml(java.util.List.of(RECIPIENT), "subject", "<p>x</p>"))
+    assertThatThrownBy(() -> sender.sendHtml(List.of(RECIPIENT), "subject", "<p>x</p>"))
         .isInstanceOf(TransientSendException.class)
         .hasMessage(message)
         .satisfies(e -> assertThat(e.getMessage()).doesNotContain(RECIPIENT));

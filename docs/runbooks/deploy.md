@@ -176,6 +176,22 @@ DOCKER_HOST=unix:///run/emitkit-sandbox/docker.sock docker tag ghcr.io/<owner>/e
 
 Refused requests appear in `docker logs emitkit-publish-proxy`. Do not set the logger `org.apache.hc.client5.http.wire` to DEBUG, on the worker or in an override. Its output includes the stdin that carries the registry credentials, so they would reach the worker log.
 
+## Notification email
+
+The worker sends notification email through one SMTP server, set by five variables in `.env.prod`. An empty value takes the default in the table, so a missing variable never reaches Spring as an empty port.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `SPRING_MAIL_HOST` | `localhost` | The SMTP server. Until it is set, sends fail and show as the channel's last error. |
+| `SPRING_MAIL_PORT` | `25` | Port 587 is the usual submission port. |
+| `SPRING_MAIL_USERNAME` | empty | Leave empty when the server needs no login. |
+| `SPRING_MAIL_PASSWORD` | empty | The login's password. |
+| `EMITKIT_MAIL_FROM` | `EmitKit <no-reply@emitkit.local>` | The From header. |
+
+STARTTLS is used when the server offers it, and the mail goes in clear text when it does not. Implicit TLS on port 465 is not supported yet. A failed send appears as the channel's last error in the app, and in the worker log as a `notification failed` or `notification email failed` line that names exception classes only. If the server refuses some recipients, the others still get the mail, and the channel shows the error.
+
+Existing installs must add the five variables to `.env.prod`, copying them from `.env.prod.example`, and then recreate the worker: `$COMPOSE up -d worker`.
+
 ## Upgrade
 
 1. Back up first. The dumps hold every user row and the Transit keyring, so they are readable by your user only. The `umask 077` is in a subshell, so it does not carry into the checkout in step 2:

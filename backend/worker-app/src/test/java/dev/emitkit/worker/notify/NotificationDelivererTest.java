@@ -1,5 +1,6 @@
 package dev.emitkit.worker.notify;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -95,13 +96,29 @@ class NotificationDelivererTest {
   }
 
   @Test
-  void claimStoreDown_dropsTheJob_withoutSending() {
+  void claimStoreDown_dropsTheJob_withoutSending_andRecordsTheLoss() {
     when(ops.setIfAbsent(anyString(), anyString(), any(Duration.class)))
         .thenThrow(new RedisConnectionFailureException("redis down"));
+    var stored = channel();
+    when(channels.findByIdForUpdate(CHANNEL)).thenReturn(Optional.of(stored));
 
     deliverer.onJob(new NotificationDeliveryJob(json, CHANNEL, 0));
 
     verify(slack, never()).send(any(), any(), any());
+    verify(rabbit, never()).convertAndSend(anyString(), anyString(), any(Object.class));
+    // R19: the loss is visible on the channel, and it is not retried.
+    assertThat(stored.getLastError())
+        .isEqualTo("claim unavailable: RedisConnectionFailureException");
+  }
+
+  @Test
+  void claimStoreDown_directJob_loggedOnly_noChannelWrite() {
+    when(ops.setIfAbsent(anyString(), anyString(), any(Duration.class)))
+        .thenThrow(new RedisConnectionFailureException("redis down"));
+
+    deliverer.onJob(new NotificationDeliveryJob(json, null, 0));
+
+    verify(channels, never()).findByIdForUpdate(anyString());
     verify(rabbit, never()).convertAndSend(anyString(), anyString(), any(Object.class));
   }
 
@@ -130,10 +147,17 @@ class NotificationDelivererTest {
         .when(rabbit)
         .convertAndSend(eq(""), eq(Queues.NOTIFICATIONS_RETRY_QUEUES.get(0)), any(Object.class));
 
+    var stored = channel();
+    when(channels.findByIdForUpdate(CHANNEL)).thenReturn(Optional.of(stored));
+
     // Returns normally: the listener acks, so the failed publish does not requeue anything.
     deliverer.onJob(new NotificationDeliveryJob(json, CHANNEL, 0));
 
     verify(slack).send(any(), any(), any());
+    // R19: the lost retry is recorded on the channel, once, and nothing else is published.
+    assertThat(stored.getLastError()).isEqualTo("retry not scheduled: AmqpException");
+    verify(rabbit, org.mockito.Mockito.times(1))
+        .convertAndSend(anyString(), anyString(), any(Object.class));
   }
 
   @Test

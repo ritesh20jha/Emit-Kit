@@ -39,9 +39,11 @@ import org.springframework.transaction.support.TransactionTemplate;
  * an event a {@link DirectNotificationHandler} supports. Every attempt takes its own claim, so a
  * redelivered job never sends twice (R16). A claim that cannot be taken drops the job. Anything
  * that fails before or during the send is retried until the job runs out of attempts. A permanent
- * failure, or a job out of attempts, is final at once: a channel job records its error in {@code
- * last_error}, and a direct job is only logged. Once a send has returned normally, nothing retries.
- * The listener acks every job, so nothing is requeued.
+ * failure, or a job out of attempts, is final at once: it is logged, and a channel job also records
+ * its error in {@code last_error}. A direct job is only logged. A claim that cannot be taken, or a
+ * retry that cannot be published, is also recorded for a channel job (R19), but is never retried.
+ * Once a send has returned normally, nothing retries. The listener acks every job, so nothing is
+ * requeued.
  */
 @Component
 @ConditionalOnProperty(
@@ -126,7 +128,7 @@ class NotificationDeliverer {
     if (event == null) {
       return;
     }
-    if (!claim(event, DIRECT_CLAIM, job.failedAttempts())) {
+    if (!claim(job, event, DIRECT_CLAIM)) {
       return;
     }
     Optional<DirectNotificationHandler> handler;
@@ -153,7 +155,7 @@ class NotificationDeliverer {
     if (event == null) {
       return;
     }
-    if (!claim(event, job.channelId(), job.failedAttempts())) {
+    if (!claim(job, event, job.channelId())) {
       return;
     }
     Send send;
@@ -260,6 +262,12 @@ class NotificationDeliverer {
           failure.getClass().getName());
       return;
     }
+    LOG.warn(
+        "notification failed, eventId={}, type={}, channelId={}, exception={}",
+        event.id(),
+        event.type(),
+        job.channelId(),
+        failure.getClass().getName());
     recordChannelError(job.channelId(), errorText(failure), event);
   }
 
@@ -276,12 +284,17 @@ class NotificationDeliverer {
     try {
       rabbit.convertAndSend("", queue, next);
     } catch (RuntimeException e) {
-      // Acked anyway: a failed publish must not requeue the original job.
+      // Acked anyway: a failed publish must not requeue the original job. The loss is recorded on
+      // the channel (R19), but the job is not retried.
       LOG.error(
           "notification retry not scheduled, eventId={}, type={}, exception={}",
           event.id(),
           event.type(),
           e.getClass().getName());
+      if (job.channelId() != null) {
+        recordChannelError(
+            job.channelId(), "retry not scheduled: " + e.getClass().getSimpleName(), event);
+      }
     }
   }
 
@@ -290,9 +303,10 @@ class NotificationDeliverer {
    * direct job. Attempt 0 has no suffix; attempt n above 0 ends with {@code :n} (R16), so each
    * retry is claimed on its own. A claim already held is a redelivery, and the job is dropped
    * quietly. A claim that cannot be taken at all is logged and dropped too: retrying it could send
-   * twice.
+   * twice. A channel job also records that in {@code last_error} (R19), without retrying.
    */
-  private boolean claim(DomainEvent event, String name, int failedAttempts) {
+  private boolean claim(NotificationDeliveryJob job, DomainEvent event, String name) {
+    int failedAttempts = job.failedAttempts();
     String attempt = failedAttempts == 0 ? "" : ":" + failedAttempts;
     String key = "emitkit:notif:claim:" + event.id() + ":" + name + attempt;
     try {
@@ -308,6 +322,10 @@ class NotificationDeliverer {
           event.id(),
           event.type(),
           e.getClass().getName());
+      if (job.channelId() != null) {
+        recordChannelError(
+            job.channelId(), "claim unavailable: " + e.getClass().getSimpleName(), event);
+      }
       return false;
     }
   }

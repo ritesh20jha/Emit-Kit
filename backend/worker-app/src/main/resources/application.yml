@@ -15,7 +15,9 @@ spring:
     hikari:
       # Four generation listener threads, each holding a run's advisory-lock connection plus a
       # connection for its work (4 x 2 = 8). Publish listeners add up to
-      # emitkit.publish.sandbox.max-concurrent (2) more, with headroom.
+      # emitkit.publish.sandbox.max-concurrent (2) more, with headroom. The notification listeners
+      # (four threads in all) are not counted: they hold a connection only for short reads and
+      # writes, never during a send.
       maximum-pool-size: 20
       # Hikari otherwise keeps all 20 open. Connections above this close after 10 idle minutes; a run's
       # lock connection is checked out, so it is never idle in the pool.
@@ -32,6 +34,8 @@ spring:
     open-in-view: false
   # Notification email. The timeouts stop a dead SMTP server from holding a listener thread (JavaMail
   # waits forever by default). STARTTLS is opportunistic: credentials go over TLS when the server offers it.
+  # sendpartial: when some recipients are refused, the others still get the mail. The failure is then
+  # permanent, so the refused ones are not retried and the others are never sent a copy (R18).
   mail:
     host: ${SPRING_MAIL_HOST:localhost}
     port: ${SPRING_MAIL_PORT:25}
@@ -39,9 +43,12 @@ spring:
     password: ${SPRING_MAIL_PASSWORD:}
     properties:
       mail.smtp.connectiontimeout: 10000
-      mail.smtp.timeout: 10000
       mail.smtp.writetimeout: 10000
+      # Also covers the wait for the server's reply after the message body. A timeout there leaves the
+      # mail's fate unknown, and a retry would send a duplicate, so this one is longer (R17).
+      mail.smtp.timeout: 60000
       mail.smtp.starttls.enable: true
+      mail.smtp.sendpartial: true
   rabbitmq:
     username: ${SPRING_RABBITMQ_USERNAME:emitkit}
     password: ${SPRING_RABBITMQ_PASSWORD:emitkit}
