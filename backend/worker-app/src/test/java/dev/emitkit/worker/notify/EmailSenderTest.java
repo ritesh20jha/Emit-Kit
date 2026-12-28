@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -116,10 +117,29 @@ class EmailSenderTest {
   }
 
   @Test
-  void connectionFailure_noFailedMessages_transient() throws Exception {
-    failWith(new MailSendException("Mail server connection failed"));
+  void connectionFailure_everyMessageFailed_transient() throws Exception {
+    // The shape JavaMailSenderImpl throws on a failed connect: every unsent message is in the map.
+    failWith(
+        new MailSendException(
+            "Mail server connection failed",
+            new MessagingException("connect"),
+            Map.of("message", new MessagingException("connect"))));
 
     assertTransient("mail server unavailable");
+  }
+
+  @Test
+  void closeAfterSend_noFailedMessages_treatedAsSent_notResent() throws Exception {
+    // JavaMailSenderImpl throws this with an empty failed-message map only when closing the
+    // connection fails after every message was handed to the server. Nothing may be retried.
+    failWith(
+        new MailSendException(
+            "Failed to close server connection after message sending",
+            new MessagingException("close")));
+
+    sender.sendHtml(java.util.List.of(RECIPIENT), "subject", "<p>x</p>");
+
+    verify(mailSender, times(1)).send(any(MimeMessage.class));
   }
 
   @Test

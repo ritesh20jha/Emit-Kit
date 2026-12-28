@@ -36,10 +36,12 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Sends one notification job from {@code notifications.deliver}: a channel job, or a direct job for
- * an event a {@link DirectNotificationHandler} supports. The send's result decides the path. A
- * claim that cannot be taken drops the job. Anything that fails before or during the send is
- * retried, or recorded once the job runs out of attempts. Once a send has returned normally,
- * nothing retries. The listener acks every job, so nothing is requeued.
+ * an event a {@link DirectNotificationHandler} supports. Every attempt takes its own claim, so a
+ * redelivered job never sends twice (R16). A claim that cannot be taken drops the job. Anything
+ * that fails before or during the send is retried until the job runs out of attempts. A permanent
+ * failure, or a job out of attempts, is final at once: a channel job records its error in {@code
+ * last_error}, and a direct job is only logged. Once a send has returned normally, nothing retries.
+ * The listener acks every job, so nothing is requeued.
  */
 @Component
 @ConditionalOnProperty(
@@ -63,11 +65,6 @@ class NotificationDeliverer {
   private static final String DIRECT_CLAIM = "direct";
   private static final String TARGET_TABLE = "notification_channels";
   private static final String TARGET_COLUMN = "target_enc";
-
-  /**
-   * The longest stored error. The channel entity cuts at the same length; this keeps the cut exact.
-   */
-  private static final int MAX_ERROR_LENGTH = 1000;
 
   private final Map<NotificationChannelKind, NotificationSender> senders;
   private final List<DirectNotificationHandler> directHandlers;
@@ -129,7 +126,7 @@ class NotificationDeliverer {
     if (event == null) {
       return;
     }
-    if (job.failedAttempts() == 0 && !claim(event, DIRECT_CLAIM)) {
+    if (!claim(event, DIRECT_CLAIM, job.failedAttempts())) {
       return;
     }
     Optional<DirectNotificationHandler> handler;
@@ -148,7 +145,6 @@ class NotificationDeliverer {
       handler.get().send(event);
     } catch (RuntimeException e) {
       failed(job, event, e);
-      return;
     }
   }
 
@@ -157,7 +153,7 @@ class NotificationDeliverer {
     if (event == null) {
       return;
     }
-    if (job.failedAttempts() == 0 && !claim(event, job.channelId())) {
+    if (!claim(event, job.channelId(), job.failedAttempts())) {
       return;
     }
     Send send;
@@ -290,17 +286,17 @@ class NotificationDeliverer {
   }
 
   /**
-   * Takes the claim for this (event, channel) pair, or for the direct job of the event. A claim
-   * already held is a redelivery, and the job is dropped quietly. A claim that cannot be taken at
-   * all is logged and dropped too: retrying it could send twice.
+   * Takes the claim for one attempt of a job. The key names the event and either the channel or the
+   * direct job. Attempt 0 has no suffix; attempt n above 0 ends with {@code :n} (R16), so each
+   * retry is claimed on its own. A claim already held is a redelivery, and the job is dropped
+   * quietly. A claim that cannot be taken at all is logged and dropped too: retrying it could send
+   * twice.
    */
-  private boolean claim(DomainEvent event, @Nullable String channelId) {
-    String suffix = channelId == null ? DIRECT_CLAIM : channelId;
+  private boolean claim(DomainEvent event, String name, int failedAttempts) {
+    String attempt = failedAttempts == 0 ? "" : ":" + failedAttempts;
+    String key = "emitkit:notif:claim:" + event.id() + ":" + name + attempt;
     try {
-      Boolean taken =
-          redis
-              .opsForValue()
-              .setIfAbsent("emitkit:notif:claim:" + event.id() + ":" + suffix, "1", CLAIM_TTL);
+      Boolean taken = redis.opsForValue().setIfAbsent(key, "1", CLAIM_TTL);
       if (Boolean.TRUE.equals(taken)) {
         return true;
       }
@@ -353,8 +349,9 @@ class NotificationDeliverer {
 
   /**
    * The text stored in {@code last_error}: the class name, and for the two send exceptions their
-   * message too, with URLs redacted and the length capped. Any other exception stores its class
-   * name only, since its message can quote a secret.
+   * message too, with URLs redacted. Any other exception stores its class name only, since its
+   * message can quote a secret. The length cap is applied by {@code
+   * NotificationChannel.recordError}.
    */
   static String errorText(RuntimeException failure) {
     String text = failure.getClass().getSimpleName();
@@ -363,8 +360,7 @@ class NotificationDeliverer {
     if (ownMessage && failure.getMessage() != null) {
       text = text + ": " + failure.getMessage();
     }
-    text = text.replaceAll("https?://\\S+", "[redacted]");
-    return text.length() > MAX_ERROR_LENGTH ? text.substring(0, MAX_ERROR_LENGTH) : text;
+    return text.replaceAll("https?://\\S+", "[redacted]");
   }
 
   /**

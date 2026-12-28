@@ -1,5 +1,7 @@
 package dev.emitkit.worker.notify;
 
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.IThrowableProxy;
 import dev.emitkit.common.events.DomainEvent;
 import dev.emitkit.common.events.InviteCreated;
 import dev.emitkit.common.flags.FeatureFlag;
@@ -221,6 +223,21 @@ public final class NotificationTestSupport {
         throw failure;
       }
     }
+  }
+
+  /**
+   * Everything a log line can leak, as one string: the formatted message and the class and message
+   * of every throwable down the cause chain. A check for a secret must read this, not only the
+   * message, because a logged exception ({@code log.error("...", e)}) carries its own text.
+   */
+  public static String renderedText(ILoggingEvent entry) {
+    StringBuilder text = new StringBuilder(entry.getFormattedMessage());
+    for (IThrowableProxy proxy = entry.getThrowableProxy();
+        proxy != null;
+        proxy = proxy.getCause()) {
+      text.append(' ').append(proxy.getClassName()).append(' ').append(proxy.getMessage());
+    }
+    return text.toString();
   }
 
   /** Stops a registered listener container. Does nothing when no container has that id. */

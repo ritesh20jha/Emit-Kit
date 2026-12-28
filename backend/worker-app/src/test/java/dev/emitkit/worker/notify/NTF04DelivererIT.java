@@ -357,6 +357,75 @@ class NTF04DelivererIT {
   }
 
   @Test
+  void longErrorText_storedCutTo1000Characters() {
+    String orgId = newOrg();
+    String projectId = newProject(orgId);
+    String channel =
+        newChannel(orgId, NotificationChannelKind.SLACK, true, "https://hooks.example.test/T10");
+    flags.allowOrgs(orgId);
+    slack.failAlways(new PermanentSendException("x".repeat(2_000)));
+
+    deliverer.onJob(job(runFinished(orgId, projectId, "FAILED"), channel, 0));
+
+    String stored = channels.findById(channel).orElseThrow().getLastError();
+    assertThat(stored).hasSize(1_000).startsWith("PermanentSendException: xxx");
+  }
+
+  @Test
+  void notificationsOff_noSendNoRetry_atAttemptZeroAndOne() {
+    String orgId = newOrg();
+    String projectId = newProject(orgId);
+    String channel =
+        newChannel(orgId, NotificationChannelKind.SLACK, true, "https://hooks.example.test/T8");
+    // No allowOrgs call: NOTIFICATIONS is off for the org. The channel itself is enabled.
+    RunFinished event = runFinished(orgId, projectId, "FAILED");
+
+    deliverer.onJob(job(event, channel, 0));
+    deliverer.onJob(job(event, channel, 1));
+
+    assertThat(slack.calls()).isEmpty();
+    assertThat(queueDepth(RETRY_2S) + queueDepth(RETRY_10S) + queueDepth(RETRY_60S)).isZero();
+    assertThat(channels.findById(channel).orElseThrow().getLastError()).isNull();
+  }
+
+  @Test
+  void retryJob_redeliveredChannelJob_sentOnce_parksAtMostOneRetry() {
+    String orgId = newOrg();
+    String projectId = newProject(orgId);
+    String channel =
+        newChannel(orgId, NotificationChannelKind.SLACK, true, "https://hooks.example.test/T11");
+    flags.allowOrgs(orgId);
+    slack.failAlways(new TransientSendException("fake transient"));
+    NotificationDeliveryJob retry = job(runFinished(orgId, projectId, "FAILED"), channel, 1);
+
+    // The same retry arrives twice, as a redelivery after its send but before its ack.
+    deliverer.onJob(retry);
+    deliverer.onJob(retry);
+
+    assertThat(slack.calls()).hasSize(1);
+    NotificationDeliveryJob parked = takeParked(RETRY_10S);
+    assertThat(parked.failedAttempts()).isEqualTo(2);
+    assertThat(queueDepth(RETRY_2S) + queueDepth(RETRY_10S) + queueDepth(RETRY_60S)).isZero();
+  }
+
+  @Test
+  void retryJob_redeliveredDirectJob_handlerCalledOnce_parksAtMostOneRetry() {
+    String orgId = newOrg();
+    inviteHandler.enable(true);
+    inviteHandler.failAlways(new TransientSendException("fake transient"));
+    NotificationDeliveryJob retry =
+        new NotificationDeliveryJob(DomainEventCodec.toJson(inviteCreated(orgId)), null, 1);
+
+    deliverer.onJob(retry);
+    deliverer.onJob(retry);
+
+    assertThat(inviteHandler.sendCount()).isEqualTo(1);
+    NotificationDeliveryJob parked = takeParked(RETRY_10S);
+    assertThat(parked.failedAttempts()).isEqualTo(2);
+    assertThat(queueDepth(RETRY_2S) + queueDepth(RETRY_10S) + queueDepth(RETRY_60S)).isZero();
+  }
+
+  @Test
   void lastError_neverContainsTarget() {
     String orgId = newOrg();
     String projectId = newProject(orgId);
@@ -379,7 +448,7 @@ class NTF04DelivererIT {
 
     assertThat(stored).doesNotContain("SECRET", "https://", target);
     assertThat(delivererErrorsAndWarnings())
-        .noneMatch(entry -> entry.getFormattedMessage().contains("SECRET"));
+        .noneMatch(entry -> NotificationTestSupport.renderedText(entry).contains("SECRET"));
   }
 
   @Test
@@ -493,8 +562,10 @@ class NTF04DelivererIT {
     publishJob(new NotificationDeliveryJob(testJson(orgId, channel), channel, 0));
 
     awaitMails(1);
-    assertThat(GreenMailUtil.getBody(GREEN_MAIL.getReceivedMessages()[0]))
-        .contains("Test notification");
+    String body = GreenMailUtil.getBody(GREEN_MAIL.getReceivedMessages()[0]);
+    assertThat(body).contains("Test notification");
+    // A test notification has no link (R12), so the template leaves the anchor out.
+    assertThat(body).doesNotContain("href=");
   }
 
   @Test
@@ -604,26 +675,46 @@ class NTF04DelivererIT {
   }
 
   @Test
-  void messageNotConvertible_droppedNotRequeued() {
-    String secret = "unconvertible-body-marker";
-    org.springframework.amqp.core.Message malformed =
-        MessageBuilder.withBody(
-                ("{\"eventJson\":\"" + secret + "\",\"failedAttempts\":\"x\"").getBytes(UTF_8))
-            .setContentType(MessageProperties.CONTENT_TYPE_JSON)
-            .setMessageId("msg-unconvertible")
-            .build();
-    rabbitTemplate.send(Queues.NOTIFICATIONS_DELIVER_QUEUE, malformed);
+  void messageNotConvertible_droppedNotRequeued_bodyNeverLogged() {
+    String marker = "unconvertible-body-marker";
+    // Over 50 bytes, with the marker inside eventJson, where a logged body would show it. The
+    // failedAttempts value is not a number, so the JSON converter rejects the message.
+    String body =
+        "{\"eventJson\":\"" + marker + "-" + "x".repeat(60) + "\",\"failedAttempts\":\"nope\"";
+    assertThat(body.getBytes(UTF_8).length).isGreaterThan(50);
+    // The root logger, not the deliverer's: a rejected message never reaches the deliverer.
+    ListAppender<ILoggingEvent> rootLog = new ListAppender<>();
+    Logger root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
+    rootLog.start();
+    root.addAppender(rootLog);
+    try {
+      rabbitTemplate.send(
+          Queues.NOTIFICATIONS_DELIVER_QUEUE,
+          MessageBuilder.withBody(body.getBytes(UTF_8))
+              .setContentType(MessageProperties.CONTENT_TYPE_JSON)
+              .setMessageId("msg-unconvertible")
+              .build());
 
-    // Dropped: the queue empties and stays empty, rather than being redelivered forever.
-    await().atMost(RECEIVE).until(() -> queueDepth(Queues.NOTIFICATIONS_DELIVER_QUEUE) == 0);
-    await()
-        .during(Duration.ofSeconds(1))
-        .atMost(Duration.ofSeconds(3))
-        .until(() -> queueDepth(Queues.NOTIFICATIONS_DELIVER_QUEUE) == 0);
-    assertThat(slack.calls()).isEmpty();
-    // Our own code never logs the body. The framework's conversion log is not ours to filter.
-    assertThat(log.list)
-        .allSatisfy(entry -> assertThat(entry.getFormattedMessage()).doesNotContain(secret));
+      // Dropped: the queue empties and stays empty, rather than being redelivered forever.
+      await().atMost(RECEIVE).until(() -> queueDepth(Queues.NOTIFICATIONS_DELIVER_QUEUE) == 0);
+      await()
+          .during(Duration.ofSeconds(1))
+          .atMost(Duration.ofSeconds(3))
+          .until(() -> queueDepth(Queues.NOTIFICATIONS_DELIVER_QUEUE) == 0);
+      assertThat(slack.calls()).isEmpty();
+      // The conversion path really ran, so the check below is not vacuous.
+      assertThat(List.copyOf(rootLog.list))
+          .anySatisfy(entry ->
+              assertThat(NotificationTestSupport.renderedText(entry))
+                  .contains("MessageConversionException"));
+      // No log line, cause chain included, carries the body.
+      assertThat(List.copyOf(rootLog.list))
+          .allSatisfy(entry ->
+              assertThat(NotificationTestSupport.renderedText(entry)).doesNotContain(marker));
+    } finally {
+      root.detachAppender(rootLog);
+      rootLog.stop();
+    }
   }
 
   // ---- email, template and context ------------------------------------------------------------

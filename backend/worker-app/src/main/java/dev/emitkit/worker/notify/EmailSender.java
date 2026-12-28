@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Map;
 import org.eclipse.angus.mail.smtp.SMTPAddressFailedException;
 import org.eclipse.angus.mail.smtp.SMTPSendFailedException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.MailAuthenticationException;
 import org.springframework.mail.MailException;
@@ -29,6 +31,7 @@ public class EmailSender implements NotificationSender {
   /** The Thymeleaf template, under {@code src/main/resources/templates}. */
   static final String TEMPLATE = "notifications/event-email";
 
+  private static final Logger LOG = LoggerFactory.getLogger(EmailSender.class);
   private static final int MAX_CHAIN_DEPTH = 16;
 
   private final JavaMailSender mailSender;
@@ -85,6 +88,14 @@ public class EmailSender implements NotificationSender {
     } catch (MailParseException e) {
       throw new PermanentSendException("mail message rejected");
     } catch (MailSendException e) {
+      if (e.getFailedMessages().isEmpty()) {
+        // JavaMailSenderImpl throws this with no failed messages only when closing the connection
+        // fails after every message was handed to the server. The mail is sent: do not send again.
+        LOG.warn(
+            "notification email sent, closing the mail connection failed, exception={}",
+            e.getClass().getName());
+        return;
+      }
       throw classify(e);
     } catch (MailException e) {
       throw new TransientSendException("mail server unavailable");

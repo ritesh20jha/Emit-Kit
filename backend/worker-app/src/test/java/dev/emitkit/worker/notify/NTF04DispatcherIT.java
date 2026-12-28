@@ -10,7 +10,6 @@ import static org.mockito.Mockito.doThrow;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.classic.spi.IThrowableProxy;
 import ch.qos.logback.core.read.ListAppender;
 import dev.emitkit.common.events.DomainEvent;
 import dev.emitkit.common.events.DomainEventCodec;
@@ -367,7 +366,8 @@ class NTF04DispatcherIT {
       assertThat(errorLogs().get(0).getFormattedMessage()).contains("msg-malformed");
       // Copied first: the root appender may still receive lines from other threads.
       assertThat(List.copyOf(rootLog.list))
-          .allSatisfy(entry -> assertThat(renderedText(entry)).doesNotContain("hunter2"));
+          .allSatisfy(entry ->
+              assertThat(NotificationTestSupport.renderedText(entry)).doesNotContain("hunter2"));
       assertThat(queueDepth(Queues.NOTIFICATIONS_DISPATCH_QUEUE)).isZero();
     } finally {
       root.detachAppender(rootLog);
@@ -555,20 +555,6 @@ class NTF04DispatcherIT {
 
   private List<ILoggingEvent> errorLogs() {
     return List.copyOf(log.list).stream().filter(entry -> entry.getLevel() == Level.ERROR).toList();
-  }
-
-  /**
-   * The message and every throwable's class and message down the cause chain: the parts of a log
-   * line a secret can sit in.
-   */
-  private static String renderedText(ILoggingEvent entry) {
-    StringBuilder text = new StringBuilder(entry.getFormattedMessage());
-    for (IThrowableProxy proxy = entry.getThrowableProxy();
-        proxy != null;
-        proxy = proxy.getCause()) {
-      text.append(' ').append(proxy.getClassName()).append(' ').append(proxy.getMessage());
-    }
-    return text.toString();
   }
 
   private String newOrg() {

@@ -156,10 +156,35 @@ class NotificationDelivererTest {
   }
 
   @Test
-  void redeliveryWithFailedAttempts_skipsTheClaim() {
+  void firstAttempt_claimedUnderTheBriefKey() {
+    when(ops.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+
+    deliverer.onJob(new NotificationDeliveryJob(json, CHANNEL, 0));
+
+    verify(ops)
+        .setIfAbsent(eq("emitkit:notif:claim:event-1:" + CHANNEL), eq("1"), any(Duration.class));
+    verify(slack).send(any(), any(), any());
+  }
+
+  @Test
+  void retryAttempt_claimedUnderItsOwnKey_neverSkipped() {
+    when(ops.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+
     deliverer.onJob(new NotificationDeliveryJob(json, CHANNEL, 1));
 
-    verify(ops, never()).setIfAbsent(anyString(), anyString(), any(Duration.class));
+    verify(ops)
+        .setIfAbsent(
+            eq("emitkit:notif:claim:event-1:" + CHANNEL + ":1"), eq("1"), any(Duration.class));
     verify(slack).send(any(), any(), any());
+  }
+
+  @Test
+  void retryAttempt_claimHeld_noSend() {
+    when(ops.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(false);
+
+    deliverer.onJob(new NotificationDeliveryJob(json, CHANNEL, 2));
+
+    verify(slack, never()).send(any(), any(), any());
+    verify(rabbit, never()).convertAndSend(anyString(), anyString(), any(Object.class));
   }
 }
