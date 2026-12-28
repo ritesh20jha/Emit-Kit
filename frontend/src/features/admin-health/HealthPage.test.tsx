@@ -189,7 +189,9 @@ it("keeps the last data and shows a refresh alert when a poll fails, then clears
 
     failing = true;
     await act(() => vi.advanceTimersByTimeAsync(10_000));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Could not refresh. Showing the last data received.");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not refresh. Showing the last data received.");
+    expect(alert).toHaveTextContent("INTERNAL");
     expect(screen.getByRole("row", { name: /generation\.jobs/ })).toBeInTheDocument();
 
     failing = false;
@@ -198,4 +200,85 @@ it("keeps the last data and shows a refresh alert when a poll fails, then clears
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("keeps the error and its Retry on screen while a retry is in flight, then shows the data when it arrives", async () => {
+  let calls = 0;
+  let releaseSecondCall = () => {};
+  const secondCallDone = new Promise<void>((resolve) => {
+    releaseSecondCall = resolve;
+  });
+  server.use(
+    http.get(HEALTH_PATH, async () => {
+      calls += 1;
+      if (calls === 1) return failure();
+      // The poll after the failure hangs until the test releases it, as a slow or stalled request would.
+      if (calls === 2) await secondCallDone;
+      return HttpResponse.json(healthFixture);
+    }),
+  );
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    renderRoute("/admin/health");
+    const retry = await screen.findByRole("button", { name: "Retry" });
+
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(calls).toBe(2);
+    expect(screen.getByRole("button", { name: "Retry" })).toBe(retry);
+    expect(screen.getByText("INTERNAL")).toBeInTheDocument();
+    expect(screen.queryByTestId("admin-health-skeleton")).not.toBeInTheDocument();
+
+    releaseSecondCall();
+    expect(await screen.findByRole("table", { name: "Queues" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  } finally {
+    releaseSecondCall();
+    vi.useRealTimers();
+  }
+});
+
+it("refetches the health data when the RabbitMQ-unreachable Retry is clicked", async () => {
+  let calls = 0;
+  serveHealth(() => {
+    calls += 1;
+    return calls === 1 ? { ...healthFixture, rabbitmq: { available: false, queues: [] } } : healthFixture;
+  });
+  renderRoute("/admin/health");
+
+  await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("table", { name: "Queues" })).toBeInTheDocument();
+  expect(calls).toBe(2);
+});
+
+/** The messages cell of the dead-letter row, which the queue table sorts last. */
+function deadLetterMessages(table: HTMLElement) {
+  const row = within(table).getAllByRole("row").at(-1);
+  const messages = row && within(row).getAllByRole("cell").at(1);
+  if (messages === undefined) throw new Error("The dead-letter row has no messages cell.");
+  return messages;
+}
+
+it("flags a non-empty dead-letter queue with the failed badge", async () => {
+  server.use(adminHealthHandler);
+  renderRoute("/admin/health");
+
+  const messages = deadLetterMessages(await screen.findByRole("table", { name: "Queues" }));
+  expect(messages).toHaveTextContent(/^3$/);
+  expect(messages.firstElementChild).toHaveClass("text-status-failed");
+});
+
+it("shows an empty dead-letter queue as a plain number", async () => {
+  serveHealth(() => ({
+    ...healthFixture,
+    rabbitmq: {
+      available: true,
+      queues: healthFixture.rabbitmq.queues.map((queue) => (queue.name === deadLetterQueue.name ? { ...queue, messages: 0 } : queue)),
+    },
+  }));
+  renderRoute("/admin/health");
+
+  const messages = deadLetterMessages(await screen.findByRole("table", { name: "Queues" }));
+  expect(messages).toHaveTextContent(/^0$/);
+  expect(messages.querySelector(".text-status-failed")).toBeNull();
 });

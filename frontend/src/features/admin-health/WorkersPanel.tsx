@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
-import { Table, TBody, Td, Th, THead, Tr } from "@/ui";
+import { Server } from "lucide-react";
+import { EmptyState, Table, TBody, Td, Th, THead, Tr } from "@/ui";
 import type { HealthResponse } from "./api";
-import { PanelNote } from "./HealthPanel";
 
 type SandboxTotals = HealthResponse["sandbox"];
 type WorkerView = HealthResponse["workers"][number];
@@ -22,13 +22,9 @@ export function WorkersPanel({ sandbox, workers }: WorkersPanelProps) {
             {sandbox.used} / {sandbox.total}
           </dd>
         </div>
-        <div className="flex items-baseline gap-2">
-          <dt className="font-mono text-2xs font-medium tracking-[0.06em] text-fg-subtle uppercase">Waiting</dt>
-          <dd className="text-sm text-fg tabular-nums">{sandbox.waiting}</dd>
-        </div>
       </dl>
       {workers.length === 0 ? (
-        <PanelNote>No workers are reporting.</PanelNote>
+        <EmptyState icon={Server} title="No workers are reporting." />
       ) : (
         <Table label="Workers">
           <THead>

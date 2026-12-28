@@ -27,8 +27,3 @@ export function HealthPanel({ title, loading, children }: HealthPanelProps) {
     </section>
   );
 }
-
-/** The message for a panel with nothing to list. A paragraph, not an EmptyState, so it adds no heading under the panel's. */
-export function PanelNote({ children }: { children: ReactNode }) {
-  return <p className="rounded-card border border-border px-6 py-10 text-center text-sm text-fg-muted">{children}</p>;
-}

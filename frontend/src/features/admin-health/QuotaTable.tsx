@@ -1,13 +1,13 @@
-import { Table, TBody, Td, Th, THead, Tr } from "@/ui";
+import { Gauge } from "lucide-react";
+import { EmptyState, Table, TBody, Td, Th, THead, Tr } from "@/ui";
 import { formatDateTime } from "@/lib/utils/dates";
 import type { HealthResponse } from "./api";
-import { PanelNote } from "./HealthPanel";
 
 type QuotaView = HealthResponse["github"][number];
 
 /** The GitHub quota readings the API returns, one per token user. */
 export function QuotaTable({ readings }: { readings: QuotaView[] }) {
-  if (readings.length === 0) return <PanelNote>No quota readings yet.</PanelNote>;
+  if (readings.length === 0) return <EmptyState icon={Gauge} title="No quota readings yet." />;
   return (
     <Table label="GitHub quota">
       <THead>
