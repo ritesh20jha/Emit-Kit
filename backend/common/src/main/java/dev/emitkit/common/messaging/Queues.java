@@ -42,6 +42,19 @@ public final class Queues {
   /** Dead-letter queue for publish jobs that exhaust their attempts. */
   public static final String PUBLISH_DLQ = "publish.dlq";
 
+  /** Queue that receives every domain event. Bound to {@link #EVENTS_EXCHANGE} with key "#". */
+  public static final String NOTIFICATIONS_DISPATCH_QUEUE = "notifications.dispatch";
+
+  /** Queue of {@link NotificationDeliveryJob}s: one per (event, channel), or one direct job. */
+  public static final String NOTIFICATIONS_DELIVER_QUEUE = "notifications.deliver";
+
+  /**
+   * Delay queues that park a failed notification delivery, in attempt order: 2 s, 10 s, then 60 s.
+   * Each dead-letters back to {@link #NOTIFICATIONS_DELIVER_QUEUE} once its TTL expires.
+   */
+  public static final List<String> NOTIFICATIONS_RETRY_QUEUES =
+      List.of("notifications.retry.2s", "notifications.retry.10s", "notifications.retry.60s");
+
   /** Number of attempts a job gets before it is dead-lettered. */
   public static final int MAX_ATTEMPTS = 3;
 
