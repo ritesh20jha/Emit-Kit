@@ -365,6 +365,13 @@ test("parseSourceSearch keeps a valid slug, drops an invalid one and reads numbe
   expect(parseSourceSearch({ source: "billing" })).toEqual({ source: "billing" });
   expect(parseSourceSearch({ source: "Bad Slug!" })).toEqual({ source: undefined });
   expect(parseSourceSearch({ source: 2024 })).toEqual({ source: "2024" });
+  expect(parseSourceSearch({ source: true })).toEqual({ source: "true" });
+  expect(parseSourceSearch({ source: null })).toEqual({ source: undefined });
+  expect(parseSourceSearch({ source: ["billing"] })).toEqual({ source: undefined });
+  expect(parseSourceSearch({ source: { name: "billing" } })).toEqual({ source: undefined });
+  // A slug is at most 40 characters.
+  expect(parseSourceSearch({ source: "a".repeat(40) })).toEqual({ source: "a".repeat(40) });
+  expect(parseSourceSearch({ source: "a".repeat(41) })).toEqual({ source: undefined });
   // The key is always there, so the router replaces an invalid value in the URL.
   expect(Object.keys(parseSourceSearch({}))).toEqual(["source"]);
 });
