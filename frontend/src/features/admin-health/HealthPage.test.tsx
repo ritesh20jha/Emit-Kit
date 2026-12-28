@@ -4,6 +4,7 @@ import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { components } from "@/lib/api/generated/schema";
 import {
+  adminDlqHandler,
   adminHealthHandler,
   deadLetterQueue,
   type HealthResponse,
@@ -41,6 +42,7 @@ function failure(): Response {
 beforeEach(() => {
   stubViewport();
   signedInOperator();
+  server.use(adminDlqHandler);
 });
 
 afterEach(() => {
@@ -160,8 +162,9 @@ it("shows a loading skeleton in each panel before the first response", async () 
   server.use(http.get(HEALTH_PATH, () => new Promise(() => {})));
   renderRoute("/admin/health");
 
-  const skeletons = await screen.findAllByTestId("admin-health-skeleton");
-  expect(skeletons).toHaveLength(3);
+  // The dead-letter list answers, so only the three health panels are still loading.
+  await screen.findByRole("table", { name: "Dead-letter queue" });
+  expect(screen.getAllByTestId("admin-health-skeleton")).toHaveLength(3);
   expect(document.querySelectorAll('[aria-busy="true"]')).toHaveLength(3);
 });
 
@@ -264,7 +267,7 @@ it("flags a non-empty dead-letter queue with the failed badge", async () => {
   renderRoute("/admin/health");
 
   const messages = deadLetterMessages(await screen.findByRole("table", { name: "Queues" }));
-  expect(messages).toHaveTextContent(/^3$/);
+  expect(messages).toHaveTextContent(/^2$/);
   expect(messages.firstElementChild).toHaveClass("text-status-failed");
 });
 

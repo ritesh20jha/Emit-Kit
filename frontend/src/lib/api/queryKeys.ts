@@ -72,6 +72,8 @@ export const qk = {
   /** The operator health page: queues, workers, sandbox slots and GitHub quota. */
   admin: {
     health: ["admin", "health"],
+    /** One dead-letter queue's messages. The queue is the key, so each queue caches on its own. */
+    dlq: (queue: string) => ["admin", "dlq", queue],
   },
   /** Lint issues for one text. The text is the key, so an unchanged text is linted once. */
   lint: (content: string) => ["lint", content],

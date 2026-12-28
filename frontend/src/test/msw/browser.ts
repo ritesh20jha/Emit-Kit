@@ -1,5 +1,5 @@
 import { setupWorker } from "msw/browser";
-import { adminHealthHandler } from "./handlers/admin";
+import { adminDlqHandler, adminHealthHandler } from "./handlers/admin";
 import { analyticsHandler } from "./handlers/analytics";
 import { auditHandlers } from "./handlers/audit";
 import { meHandler, vcsQuotaHandler } from "./handlers/me";
@@ -24,4 +24,5 @@ export const worker = setupWorker(
   ...runFileHandlers,
   runLogHandler,
   adminHealthHandler,
+  adminDlqHandler,
 );

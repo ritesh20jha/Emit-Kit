@@ -22,6 +22,7 @@ export function usePolledQuery<T, K extends QueryKey>(options: UseQueryOptions<T
   // only when a new failure arrives, which React allows for state of the same component.
   const [lastFailure, setLastFailure] = useState<Error | null>(null);
   if (query.error !== null && query.error !== lastFailure) setLastFailure(query.error);
+  if (query.data !== undefined && query.error === null && lastFailure !== null) setLastFailure(null);
   return {
     data: query.data,
     failure: query.error ?? (query.data === undefined ? lastFailure : null),
