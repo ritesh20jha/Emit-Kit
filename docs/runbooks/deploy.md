@@ -188,7 +188,7 @@ The worker sends notification email through one SMTP server, set by five variabl
 | `SPRING_MAIL_PASSWORD` | empty | The login's password. |
 | `EMITKIT_MAIL_FROM` | `EmitKit <no-reply@emitkit.local>` | The From header. |
 
-STARTTLS is used when the server offers it, and the mail goes in clear text when it does not. Implicit TLS on port 465 is not supported yet. A failed send appears as the channel's last error in the app, and in the worker log as a `notification failed` or `notification email failed` line that names exception classes only. If the server refuses some recipients, the others still get the mail, and the channel shows the error.
+STARTTLS is used when the server offers it, and the mail goes in clear text when it does not. Implicit TLS on port 465 is not supported yet. A failed send appears as the channel's last error in the app, and in the worker log as a `notification failed` or `notification email failed` line. Those lines name exception classes and the SMTP error code (for example `smtpCode=550`), and never an address or the server's message text. If the server refuses some recipients, the others still get the mail, and the channel shows the error.
 
 Existing installs must add the five variables to `.env.prod`, copying them from `.env.prod.example`, and then recreate the worker: `$COMPOSE up -d worker`.
 

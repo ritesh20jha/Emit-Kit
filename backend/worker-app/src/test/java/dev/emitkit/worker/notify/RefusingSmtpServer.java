@@ -11,7 +11,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Queue;
 import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Collectors;
 
@@ -25,6 +27,7 @@ final class RefusingSmtpServer implements AutoCloseable {
   private final ServerSocket server;
   private final Set<String> refused;
   private final List<List<String>> deliveries = new CopyOnWriteArrayList<>();
+  private final Queue<String> finalDotAnswers = new ConcurrentLinkedQueue<>();
 
   RefusingSmtpServer(Set<String> refused) throws IOException {
     this.refused =
@@ -37,6 +40,14 @@ final class RefusingSmtpServer implements AutoCloseable {
 
   int port() {
     return server.getLocalPort();
+  }
+
+  /**
+   * Makes the next message's final answer, the reply to the dot after its body, this line instead
+   * of 250. Each call answers one message. The message is then not recorded as delivered.
+   */
+  void answerNextFinalDot(String reply) {
+    finalDotAnswers.add(reply);
   }
 
   /** One entry per message that reached DATA: the recipients it was accepted for. */
@@ -100,6 +111,12 @@ final class RefusingSmtpServer implements AutoCloseable {
         } while (body != null && !body.equals("."));
         if (body == null) {
           return;
+        }
+        String answer = finalDotAnswers.poll();
+        if (answer != null) {
+          // The server refuses the message after the body: nothing is recorded as delivered.
+          reply(out, answer);
+          continue;
         }
         deliveries.add(List.copyOf(accepted));
         reply(out, "250 OK queued");

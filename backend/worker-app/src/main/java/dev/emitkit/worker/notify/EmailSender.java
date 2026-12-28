@@ -112,44 +112,60 @@ public class EmailSender implements NotificationSender {
   }
 
   /**
-   * Decides the outcome of a failed send from the failed messages. Any address that already got the
-   * mail makes the failure permanent, whatever the code (R18). Otherwise a 5xx answer to a
-   * recipient is permanent, then a 5xx answer to the message itself (MAIL FROM or DATA). Anything
-   * else is transient.
+   * Decides the outcome of a failed send, in the order R20 sets. The failed messages are walked
+   * first, and all their chains are read together.
+   *
+   * <ol>
+   *   <li>Some address already got the mail: permanent, whatever the code (R18).
+   *   <li>Else the first SMTPSendFailedException in the chains decides: a 5xx code (MAIL FROM or
+   *       DATA refused) is permanent; anything else, including 4xx and a dropped connection, is
+   *       transient. Its refusals below it are not read, since JavaMail chains them under a later
+   *       DATA failure.
+   *   <li>Else the recipient refusals decide: permanent only when every one of them is 5xx.
+   *   <li>Anything else is transient.
+   * </ol>
    */
   private static RuntimeException classify(MailSendException e) {
     boolean someSent = false;
-    boolean recipientRefused = false;
-    OptionalInt messageRefused = OptionalInt.empty();
+    OptionalInt sendFailure = OptionalInt.empty();
+    List<SMTPAddressFailedException> refusals = new ArrayList<>();
     for (Exception failure : e.getFailedMessages().values()) {
       logFailure(failure);
       List<Throwable> chain = chain(failure);
       someSent |= chain.stream().anyMatch(EmailSender::someAddressSent);
-      recipientRefused |=
-          chain.stream()
-              .anyMatch(t -> t instanceof SMTPAddressFailedException a && is5xx(a.getReturnCode()));
-      if (messageRefused.isEmpty()) {
-        messageRefused =
+      if (sendFailure.isEmpty()) {
+        sendFailure =
             chain.stream()
-                .filter(t -> t instanceof SMTPSendFailedException s && is5xx(s.getReturnCode()))
+                .filter(SMTPSendFailedException.class::isInstance)
                 .mapToInt(t -> ((SMTPSendFailedException) t).getReturnCode())
                 .findFirst();
       }
+      chain.stream()
+          .filter(SMTPAddressFailedException.class::isInstance)
+          .map(SMTPAddressFailedException.class::cast)
+          .forEach(refusals::add);
     }
     if (someSent) {
       return new PermanentSendException("some recipients were rejected by the mail server");
     }
-    if (recipientRefused) {
-      return new PermanentSendException("recipient rejected by the mail server");
+    if (sendFailure.isPresent()) {
+      int code = sendFailure.getAsInt();
+      if (is5xx(code)) {
+        return new PermanentSendException("message refused by the mail server (" + code + ")");
+      }
+      return new TransientSendException("mail server unavailable");
     }
-    if (messageRefused.isPresent()) {
-      return new PermanentSendException(
-          "message refused by the mail server (" + messageRefused.getAsInt() + ")");
+    if (!refusals.isEmpty()
+        && refusals.stream().allMatch(refusal -> is5xx(refusal.getReturnCode()))) {
+      return new PermanentSendException("recipient rejected by the mail server");
     }
     return new TransientSendException("mail server unavailable");
   }
 
-  /** One WARN line: the class names down the chain and the first SMTP return code, if any. */
+  /**
+   * One WARN line: the class names down the chain and the first SMTP error code (400 or above), if
+   * any. A successful code such as the 250 of a partial send is not an error, so it is skipped.
+   */
   private static void logFailure(Throwable failure) {
     List<Throwable> chain = chain(failure);
     String names =
@@ -157,7 +173,7 @@ public class EmailSender implements NotificationSender {
     String code =
         chain.stream()
             .mapToInt(EmailSender::smtpReturnCode)
-            .filter(c -> c > 0)
+            .filter(c -> c >= 400)
             .mapToObj(String::valueOf)
             .findFirst()
             .orElse("none");
@@ -196,7 +212,8 @@ public class EmailSender implements NotificationSender {
     return -1;
   }
 
+  /** A permanent SMTP answer: 500 and above. A dropped connection has no code (-1). */
   private static boolean is5xx(int returnCode) {
-    return returnCode >= 500 && returnCode < 600;
+    return returnCode >= 500;
   }
 }

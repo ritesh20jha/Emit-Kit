@@ -129,7 +129,8 @@ class EmailSenderTest {
   }
 
   @Test
-  void any5xxAmongFailedMessages_permanentEvenWithA4xx() throws Exception {
+  void mixedRefusals_notAllFiveXx_transient() throws Exception {
+    // R20: recipient refusals are permanent only when every one is 5xx. A 451 among them is not.
     failWith(
         new MailSendException(
             Map.of(
@@ -142,7 +143,91 @@ class EmailSenderTest {
                     "Invalid",
                     new SMTPAddressFailedException(address(), "RCPT TO", 550, "5.1.1 unknown")))));
 
+    assertTransient("mail server unavailable");
+  }
+
+  @Test
+  void goodAccepted_badRefused_finalDot451_transient() throws Exception {
+    failWith(new MailSendException(Map.of("message", dataFailure(451, 550))));
+
+    assertTransient("mail server unavailable");
+  }
+
+  @Test
+  void goodAccepted_badRefused_finalDot421_transient() throws Exception {
+    failWith(new MailSendException(Map.of("message", dataFailure(421, 550))));
+
+    assertTransient("mail server unavailable");
+  }
+
+  @Test
+  void goodAccepted_badRefused_finalDot554_permanentWithTheCode() throws Exception {
+    failWith(new MailSendException(Map.of("message", dataFailure(554, 550))));
+
+    assertPermanent("message refused by the mail server (554)");
+  }
+
+  @Test
+  void goodDeferredAt451_badRefusedAt550_nothingSent_transient() throws Exception {
+    InternetAddress kept = new InternetAddress(KEPT);
+    SMTPAddressFailedException deferred =
+        new SMTPAddressFailedException(kept, "RCPT TO", 451, "4.5.0 deferred");
+    deferred.setNextException(
+        new SMTPAddressFailedException(address(), "RCPT TO", 550, "5.1.1 unknown"));
+    failWith(
+        new MailSendException(
+            Map.of(
+                "message",
+                new SendFailedException(
+                    "Invalid Addresses",
+                    deferred,
+                    new Address[0],
+                    new Address[0],
+                    new Address[] {kept, address()}))));
+
+    assertTransient("mail server unavailable");
+  }
+
+  @Test
+  void allAddressesRefusedWith5xx_nothingSent_permanentRecipient() throws Exception {
+    InternetAddress kept = new InternetAddress(KEPT);
+    SMTPAddressFailedException first =
+        new SMTPAddressFailedException(kept, "RCPT TO", 550, "5.1.1 unknown");
+    first.setNextException(
+        new SMTPAddressFailedException(address(), "RCPT TO", 554, "5.7.1 refused"));
+    failWith(
+        new MailSendException(
+            Map.of(
+                "message",
+                new SendFailedException(
+                    "Invalid Addresses",
+                    first,
+                    new Address[0],
+                    new Address[0],
+                    new Address[] {kept, address()}))));
+
     assertPermanent("recipient rejected by the mail server");
+  }
+
+  @Test
+  void someSent_finalDot451_stillPermanent() throws Exception {
+    // R18/R20: once an address has the mail, the code does not matter.
+    failWith(new MailSendException(Map.of("message", partialDataFailure(451, 550))));
+
+    assertPermanent("some recipients were rejected by the mail server");
+  }
+
+  @Test
+  void partialSend_logsTheRefusalCode_not250() throws Exception {
+    failWith(partial(550));
+
+    assertPermanent("some recipients were rejected by the mail server");
+    assertThat(log.list).isNotEmpty();
+    assertThat(log.list)
+        .allSatisfy(entry ->
+            assertThat(NotificationTestSupport.renderedText(entry))
+                .contains("SMTPSendFailedException>SMTPAddressFailedException", "smtpCode=550")
+                .doesNotContain("smtpCode=250"));
   }
 
   @Test
@@ -275,18 +360,53 @@ class EmailSenderTest {
     assertThat(sent.getValue().getHeader("Bcc")).isNull();
   }
 
-  /** The shape JavaMail throws after a partial send: KEPT is valid and sent, RECIPIENT is not. */
-  private static MailSendException partial(int code) throws Exception {
+  /**
+   * The shape JavaMail throws after a real partial send: the top exception is the DATA reply, a 250
+   * with KEPT valid and sent, and the refusal of RECIPIENT is chained below it.
+   */
+  private static MailSendException partial(int refusalCode) throws Exception {
     InternetAddress kept = new InternetAddress(KEPT);
     return new MailSendException(
         Map.of(
             "message",
-            new SendFailedException(
-                "Invalid Addresses",
-                new SMTPAddressFailedException(address(), "RCPT TO", code, "5.1.1 unknown"),
+            new SMTPSendFailedException(
+                "DATA",
+                250,
+                "2.0.0 OK",
+                new SMTPAddressFailedException(address(), "RCPT TO", refusalCode, "5.1.1 unknown"),
                 new Address[] {kept},
                 new Address[0],
                 new Address[] {address()})));
+  }
+
+  /**
+   * A DATA refusal after a RCPT refusal. JavaMail chains the refusal under the DATA reply and
+   * clears the valid-sent list, so nothing is counted as sent.
+   */
+  private static SMTPSendFailedException dataFailure(int dataCode, int refusalCode)
+      throws Exception {
+    return new SMTPSendFailedException(
+        "DATA",
+        dataCode,
+        "data refused",
+        new SMTPAddressFailedException(address(), "RCPT TO", refusalCode, "5.1.1 unknown"),
+        new Address[0],
+        new Address[0],
+        new Address[] {address()});
+  }
+
+  /** A DATA refusal with KEPT already sent, so one address has the mail. */
+  private static SMTPSendFailedException partialDataFailure(int dataCode, int refusalCode)
+      throws Exception {
+    InternetAddress kept = new InternetAddress(KEPT);
+    return new SMTPSendFailedException(
+        "DATA",
+        dataCode,
+        "data refused",
+        new SMTPAddressFailedException(address(), "RCPT TO", refusalCode, "5.1.1 unknown"),
+        new Address[] {kept},
+        new Address[0],
+        new Address[] {address()});
   }
 
   private static InternetAddress address() throws Exception {
