@@ -23,6 +23,6 @@ public class NotificationMuteService {
   /** Unmutes the project for the user. A call with no mute changes nothing. */
   @Transactional
   public void unmute(String userId, String projectId) {
-    mutes.deleteByUserIdAndProjectId(userId, projectId);
+    mutes.deleteIfPresent(userId, projectId);
   }
 }

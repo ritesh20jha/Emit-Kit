@@ -31,4 +31,13 @@ public interface NotificationMuteRepository
               + " ON CONFLICT (user_id, project_id) DO NOTHING",
       nativeQuery = true)
   int insertIfAbsent(@Param("userId") String userId, @Param("projectId") String projectId);
+
+  /**
+   * Removes the user's mute of the project in one statement, so two concurrent removals do not
+   * conflict on the row. Returns the rows removed: 1, or 0 when there was no mute. Call only inside
+   * a transaction.
+   */
+  @Modifying
+  @Query("DELETE FROM NotificationMute m WHERE m.userId = :userId AND m.projectId = :projectId")
+  int deleteIfPresent(@Param("userId") String userId, @Param("projectId") String projectId);
 }

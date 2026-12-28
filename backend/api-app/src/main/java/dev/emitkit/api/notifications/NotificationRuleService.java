@@ -12,6 +12,7 @@ import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectRepository;
 import jakarta.validation.Validator;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -30,6 +31,10 @@ public class NotificationRuleService {
 
   /** The most rules one replace may hold. */
   static final int MAX_RULES = 500;
+
+  /** Rules are answered in id order, so a client sees the same order on every read. */
+  private static final Comparator<NotificationRule> BY_ID =
+      Comparator.comparing(NotificationRule::getId);
 
   private final NotificationRuleRepository rules;
   private final NotificationChannelRepository channels;
@@ -58,6 +63,7 @@ public class NotificationRuleService {
     Set<String> live = liveProjectIds(orgId);
     return rules.findByOrgId(orgId).stream()
         .filter(rule -> rule.getProjectId() == null || live.contains(rule.getProjectId()))
+        .sorted(BY_ID)
         .map(NotificationRuleService::toDto)
         .toList();
   }
@@ -75,7 +81,8 @@ public class NotificationRuleService {
         .findByIdForUpdate(orgId)
         .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "organization not found"));
     if (requested.size() > MAX_RULES) {
-      throw new AppException(ErrorCode.VALIDATION_FAILED, "at most 500 rules are allowed");
+      throw new AppException(
+          ErrorCode.VALIDATION_FAILED, "at most " + MAX_RULES + " rules are allowed");
     }
     for (RuleDto rule : requested) {
       if (rule == null || !validator.validate(rule).isEmpty()) {
@@ -109,7 +116,7 @@ public class NotificationRuleService {
     // The deletes must reach the database before the inserts: Hibernate would otherwise insert
     // first, and a re-saved rule would hit the unique index.
     rules.flush();
-    return rules.saveAll(fresh).stream().map(NotificationRuleService::toDto).toList();
+    return rules.saveAll(fresh).stream().sorted(BY_ID).map(NotificationRuleService::toDto).toList();
   }
 
   /** The ids of the org's projects that are not soft-deleted. */

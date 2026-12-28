@@ -28,6 +28,7 @@ import dev.emitkit.api.tokens.TokenScope;
 import dev.emitkit.common.id.Ids;
 import dev.emitkit.domain.NotificationEvent;
 import dev.emitkit.domain.NotificationMuteRepository;
+import dev.emitkit.domain.NotificationRule;
 import dev.emitkit.domain.NotificationRuleRepository;
 import dev.emitkit.domain.OrgMember;
 import dev.emitkit.domain.OrgMemberRepository;
@@ -40,8 +41,10 @@ import dev.emitkit.domain.RoleSource;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -326,6 +329,39 @@ class NTF03RulesMutesIT {
     assertThat(ruleCount(t.orgId())).isZero();
   }
 
+  @Test
+  void rulesGet_andRulesPut_returnRulesOrderedById() throws Exception {
+    Team t = newTeam();
+    String cid = newChannel(t);
+    // Saved in descending id order, so insertion order alone would not give the id order.
+    rules.save(
+        new NotificationRule(
+            "R000000000000000000000003", t.orgId(), null, NotificationEvent.PUBLISH_FAILED, cid));
+    rules.save(
+        new NotificationRule(
+            "R000000000000000000000002", t.orgId(), null, NotificationEvent.PR_OPENED, cid));
+    rules.save(
+        new NotificationRule(
+            "R000000000000000000000001", t.orgId(), null, NotificationEvent.RUN_FAILED, cid));
+
+    List<String> byId =
+        List.of("RUN_FAILED|null|" + cid, "PR_OPENED|null|" + cid, "PUBLISH_FAILED|null|" + cid);
+    assertThat(tuples(listRules(t, t.admin()))).containsExactlyElementsOf(byId);
+
+    String put =
+        putRules(
+                t.orgId(),
+                t.admin(),
+                listRules(t, t.admin()).andReturn().getResponse().getContentAsString())
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+    assertThat(tuples(put)).containsExactlyElementsOf(tuplesOrderedById(t.orgId()));
+    assertThat(tuples(listRules(t, t.admin())))
+        .containsExactlyElementsOf(tuplesOrderedById(t.orgId()));
+  }
+
   // ---- rules: listing -----------------------------------------------------------------------
 
   @Test
@@ -384,6 +420,41 @@ class NTF03RulesMutesIT {
   }
 
   @Test
+  void muteDelete_concurrentRequests_204Both_everyRound() throws Exception {
+    Team t = newTeam();
+    Project p = newProject(t);
+
+    // Two DELETEs of one mute race; the loser must not fail. Repeated so the race is reliably hit.
+    for (int round = 0; round < 40; round++) {
+      putMute(t.admin(), p.getId()).andExpect(status().isNoContent());
+      ExecutorService pool = Executors.newFixedThreadPool(2);
+      try {
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<Integer>> results = new ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+          results.add(
+              pool.submit(
+                  (Callable<Integer>)
+                      () -> {
+                        start.await();
+                        return deleteMute(t.admin(), p.getId())
+                            .andReturn()
+                            .getResponse()
+                            .getStatus();
+                      }));
+        }
+        start.countDown();
+        for (Future<Integer> result : results) {
+          assertThat(result.get(60, TimeUnit.SECONDS)).as("round %s", round).isEqualTo(204);
+        }
+      } finally {
+        pool.shutdownNow();
+      }
+      assertThat(muteCount(t.admin(), p.getId())).isZero();
+    }
+  }
+
+  @Test
   void muteDelete_idempotent_204() throws Exception {
     Team t = newTeam();
     Project p = newProject(t);
@@ -433,13 +504,27 @@ class NTF03RulesMutesIT {
     TokenPrincipal noRunView =
         new TokenPrincipal("01TOKEN", t.orgId(), Set.of(TokenScope.SPECS_READ));
 
+    // The detail names the permission check, so the test fails if that check is removed.
     mvc.perform(
             put(MUTE, p.getId())
                 .with(csrf())
                 .with(authentication(new TokenAuthentication(noRunView))))
-        .andExpect(status().isForbidden());
+        .andExpect(status().isForbidden())
+        .andExpect(jsonPath("$.code").value("FORBIDDEN"))
+        .andExpect(jsonPath("$.detail").value("token scope does not allow RUN_VIEW"));
 
     assertThat(muteCount(t.admin(), p.getId())).isZero();
+  }
+
+  @Test
+  void mute_viewerMember_204_onPutAndDelete() throws Exception {
+    Team t = newTeam();
+    Project p = newProject(t);
+
+    putMute(t.viewer(), p.getId()).andExpect(status().isNoContent());
+    assertThat(muteCount(t.viewer(), p.getId())).isEqualTo(1);
+    deleteMute(t.viewer(), p.getId()).andExpect(status().isNoContent());
+    assertThat(muteCount(t.viewer(), p.getId())).isZero();
   }
 
   @Test
@@ -634,6 +719,26 @@ class NTF03RulesMutesIT {
         .param("org", orgId)
         .query(Integer.class)
         .single();
+  }
+
+  /** The org's rules as "event|projectId|channelId" strings, in ascending rule id order. */
+  private List<String> tuplesOrderedById(String orgId) {
+    List<Map<String, Object>> rows =
+        jdbc.sql(
+                "select id, event, channel_id, project_id from notification_rules where org_id = :org")
+            .param("org", orgId)
+            .query()
+            .listOfRows();
+    List<Map<String, Object>> sorted = new ArrayList<>(rows);
+    sorted.sort(Comparator.comparing(row -> (String) row.get("id")));
+    return sorted.stream()
+        .map(row ->
+            row.get("event")
+                + "|"
+                + (row.get("project_id") == null ? "null" : row.get("project_id"))
+                + "|"
+                + row.get("channel_id"))
+        .toList();
   }
 
   private int muteCount(User user, String projectId) {
