@@ -1,7 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-// A deep import on purpose: through the barrel, the page's module graph (zod included) lands in the initial bundle.
-// eslint-disable-next-line boundaries/dependencies
-import { ProjectMuteToggle } from "@/features/notification-settings/ProjectMuteToggle";
+import { ProjectMuteToggle } from "@/features/notification-settings";
 import { projectQuery, QueryBody } from "@/features/projects";
 import type { SpecSource } from "@/features/spec-sources";
 import { useFeature } from "@/lib/features";

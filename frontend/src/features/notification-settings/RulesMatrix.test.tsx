@@ -272,6 +272,7 @@ describe("notification rules matrix", () => {
 
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(save).toHaveAttribute("aria-busy", "true");
+    expect(save).toHaveAttribute("aria-disabled", "true");
     expect(cell("Run failed", "eng-alerts")).toBeDisabled();
     expect(cell("Run failed", "Release team")).toBeDisabled();
 
@@ -425,9 +426,30 @@ describe("notification rules matrix", () => {
     await user.click(cell("Run failed", "eng-alerts"));
     await user.click(screen.getByRole("button", { name: "Save rules" }));
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Save rules" })).toBeDisabled());
+    // Save stays focusable after a save, so the keyboard user keeps their place.
+    const save = screen.getByRole("button", { name: "Save rules" });
+    await waitFor(() => expect(save).toHaveAttribute("aria-disabled", "true"));
+    expect(save).not.toBeDisabled();
+    expect(save).toHaveFocus();
     expect(cell("Run failed", "eng-alerts")).toBeChecked();
     expect(rulesRequests()).toEqual(["GET /api/v1/orgs/org1/notification-rules", "PUT /api/v1/orgs/org1/notification-rules"]);
+  });
+
+  it("saveWithNothingChanged_isAriaDisabled_keepsFocus_andSendsNothing", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    serveChannels();
+    const store = serveRules([rule("RUN_FAILED", null, "ch1")]);
+    renderRoute(ROUTE);
+    await screen.findByRole("table", { name: "Notification rules" });
+
+    const save = screen.getByRole("button", { name: "Save rules" });
+    expect(save).toHaveAttribute("aria-disabled", "true");
+    expect(save).not.toBeDisabled();
+    await user.click(save);
+
+    expect(save).toHaveFocus();
+    expect(store.puts).toHaveLength(0);
   });
 
   it("manyChannelsAndALongName_renderInsideTheScrollRegion_withRowHeaders", async () => {

@@ -79,7 +79,7 @@ function RulesGrid({ orgId, channels }: { orgId: string; channels: Channel[] }) 
   }
 
   function saveRules() {
-    if (saving) return;
+    if (saving || !dirty) return;
     // Cleared only once the server has the list, so a failed save keeps the user's choices.
     save.mutate(draft, { onSuccess: () => setEdits(new Map()) });
   }
@@ -130,7 +130,13 @@ function RulesGrid({ orgId, channels }: { orgId: string; channels: Channel[] }) 
         </TBody>
       </Table>
       <div className="flex justify-end">
-        <Button loading={saving} disabled={!dirty} onClick={saveRules}>
+        {/* aria-disabled, not disabled: a native disabled button drops focus after a save. */}
+        <Button
+          loading={saving}
+          aria-disabled={saving || !dirty || undefined}
+          className={!dirty ? "aria-disabled:pointer-events-none aria-disabled:opacity-50" : undefined}
+          onClick={saveRules}
+        >
           Save rules
         </Button>
       </div>
