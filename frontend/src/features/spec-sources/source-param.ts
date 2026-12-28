@@ -1,3 +1,4 @@
+// Keep zod out of this file: the route file loads it up front, and zod is outside the initial bundle budget.
 /** The slug of the project's default source. It never appears in the URL. */
 export const DEFAULT_SOURCE = "default";
 

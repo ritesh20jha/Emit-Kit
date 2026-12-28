@@ -38,7 +38,7 @@ function QueueRow({ queue }: { queue: QueueView }) {
   const failed = queue.name === DLQ_QUEUE && queue.messages > 0;
   return (
     <Tr>
-      <Td className="font-mono text-xs break-all">{queue.name}</Td>
+      <Td className="font-mono text-xs whitespace-nowrap">{queue.name}</Td>
       <Td className="text-right tabular-nums">
         {failed ? (
           <Badge className="border-status-failed/35 bg-status-failed/8 text-status-failed">{queue.messages}</Badge>

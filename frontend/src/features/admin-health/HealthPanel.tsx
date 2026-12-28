@@ -1,21 +1,27 @@
-import { type ReactNode, type RefObject, useId } from "react";
+import { type ReactNode, type RefObject } from "react";
+import { cn } from "@/lib/utils/cn";
 import { Skeleton } from "@/ui";
 
 export interface HealthPanelProps {
   title: string;
   /** Where focus goes after an action in this panel when its row has gone. The heading takes focus, not the body. */
   headingRef?: RefObject<HTMLHeadingElement | null>;
+  /** Places the panel in the grid, e.g. across both columns. */
+  className?: string;
   /** True until the first response. The children are not shown then. */
   loading: boolean;
   children?: ReactNode;
 }
 
-/** One panel of the health page: a labelled section. Before the first response it shows a skeleton in a busy region. */
-export function HealthPanel({ title, headingRef, loading, children }: HealthPanelProps) {
-  const headingId = useId();
+/**
+ * One panel of the health page: a heading over its content. Before the first response it shows a skeleton in a busy
+ * region. A div rather than a section: a named section beside a named table is a duplicate landmark (axe
+ * landmark-unique).
+ */
+export function HealthPanel({ title, headingRef, className, loading, children }: HealthPanelProps) {
   return (
-    <section aria-labelledby={headingId} className="flex min-w-0 flex-col gap-3">
-      <h2 ref={headingRef} id={headingId} tabIndex={-1} className="text-base font-medium text-fg">
+    <div className={cn("flex min-w-0 flex-col gap-3", className)}>
+      <h2 ref={headingRef} tabIndex={-1} className="text-base font-medium text-fg">
         {title}
       </h2>
       {loading ? (
@@ -26,6 +32,6 @@ export function HealthPanel({ title, headingRef, loading, children }: HealthPane
       ) : (
         children
       )}
-    </section>
+    </div>
   );
 }

@@ -50,8 +50,8 @@ export function WorkersPanel({ sandbox, workers }: WorkersPanelProps) {
 function WorkerRow({ worker }: { worker: WorkerView }) {
   return (
     <Tr>
-      <Td className="font-mono text-xs break-all">{worker.instanceId}</Td>
-      <Td className="text-xs break-all">{worker.host}</Td>
+      <Td className="font-mono text-xs whitespace-nowrap">{worker.instanceId}</Td>
+      <Td className="text-xs whitespace-nowrap">{worker.host}</Td>
       <Td>
         <InFlightRuns runIds={worker.inFlightRunIds} />
       </Td>
@@ -73,7 +73,7 @@ function InFlightRuns({ runIds }: { runIds: string[] }) {
           key={runId}
           to="/runs/$runId"
           params={{ runId }}
-          className="max-w-full font-mono text-xs break-all text-fg underline-offset-4 hover:underline"
+          className="font-mono text-xs whitespace-nowrap text-fg underline-offset-4 hover:underline"
         >
           {runId}
         </Link>

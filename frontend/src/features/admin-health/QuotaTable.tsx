@@ -20,9 +20,9 @@ export function QuotaTable({ readings }: { readings: QuotaView[] }) {
       <TBody>
         {readings.map((reading) => (
           <Tr key={reading.userId}>
-            <Td className="font-mono text-xs break-all">{reading.userId}</Td>
+            <Td className="font-mono text-xs whitespace-nowrap">{reading.userId}</Td>
             <Td className="text-right tabular-nums">{reading.remaining}</Td>
-            <Td>
+            <Td className="whitespace-nowrap">
               <time dateTime={reading.resetAt}>{formatDateTime(reading.resetAt)}</time>
             </Td>
           </Tr>

@@ -26,11 +26,12 @@ export function HealthPage() {
             <HealthPanel title="Queues" loading={data === undefined}>
               {data && <QueuesTable rabbitmq={data.rabbitmq} onRetry={refetch} />}
             </HealthPanel>
-            <HealthPanel title="Workers" loading={data === undefined}>
-              {data && <WorkersPanel sandbox={data.sandbox} workers={data.workers} />}
-            </HealthPanel>
+            {/* DOM order matches the visual order: Queues and quota side by side, workers across both columns. */}
             <HealthPanel title="GitHub quota" loading={data === undefined}>
               {data && <QuotaTable readings={data.github} />}
+            </HealthPanel>
+            <HealthPanel title="Workers" className="lg:col-span-2" loading={data === undefined}>
+              {data && <WorkersPanel sandbox={data.sandbox} workers={data.workers} />}
             </HealthPanel>
           </div>
         </>

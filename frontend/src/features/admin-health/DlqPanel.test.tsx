@@ -10,10 +10,12 @@ import {
   dlqFixture,
   type DlqListResponse,
   freshDeadLetter,
+  healthFixture,
 } from "@/test/msw/handlers/admin";
 import { defaultMe } from "@/test/msw/handlers/me";
 import { server } from "@/test/msw/server";
 import { renderRoute, stubViewport } from "@/test/renderRoute";
+import { toast } from "@/ui";
 
 const DLQ_PATH = "/api/v1/admin/dlq";
 const HEALTH_PATH = "/api/v1/admin/health";
@@ -55,16 +57,18 @@ function serveAction(path: string, respond: () => Response | undefined = () => u
   return bodies;
 }
 
-/** The dead-letter section, found by its heading. */
+/** The dead-letter panel: its heading and content share one container. */
 async function dlqSection(): Promise<HTMLElement> {
   const heading = await screen.findByRole("heading", { level: 2, name: "Dead-letter queue" });
-  const section = heading.closest("section");
-  if (section === null) throw new Error("The dead-letter heading is not inside a section.");
-  return section;
+  const panel = heading.parentElement;
+  if (panel === null) throw new Error("The dead-letter heading has no panel around it.");
+  return panel;
 }
 
 beforeEach(() => {
   stubViewport();
+  // Toasts live in a module-level store, so one test's toast would show in the next test without this.
+  toast.dismiss();
   signedInOperator();
   server.use(adminHealthHandler, adminDlqHandler);
 });
@@ -200,6 +204,8 @@ it("a failed health request leaves the dead-letter list on screen", async () => 
   server.use(http.get(HEALTH_PATH, () => failure()));
   renderRoute("/admin/health");
 
+  // Wait for the page's own error first: the list must render while the health error is on screen.
+  expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
   expect(await screen.findByRole("table", { name: "Dead-letter queue" })).toBeInTheDocument();
   expect(screen.getByRole("row", { name: /3f9c0a1b/ })).toBeInTheDocument();
 });
@@ -281,5 +287,112 @@ it("after a successful discard whose row has gone, focus goes to the panel headi
 
   expect(await screen.findByText("Message discarded.")).toBeInTheDocument();
   await waitFor(() => expect(screen.queryByRole("row", { name: /3f9c0a1b/ })).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Dead-letter queue" })).toHaveFocus());
+});
+
+it("a successful action refetches the health snapshot", async () => {
+  let healthCalls = 0;
+  server.use(
+    http.get(HEALTH_PATH, () => {
+      healthCalls += 1;
+      return HttpResponse.json(healthFixture);
+    }),
+  );
+  serveAction(DISCARD_PATH);
+  renderRoute("/admin/health");
+
+  await userEvent.click(await screen.findByRole("button", { name: "Discard message 3f9c0a1b" }));
+  const callsBefore = healthCalls;
+  await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Discard" }));
+
+  await waitFor(() => expect(healthCalls).toBeGreaterThan(callsBefore));
+});
+
+it("a 500 on requeue refetches the list", async () => {
+  let listCalls = 0;
+  serveDlq(() => {
+    listCalls += 1;
+    return dlqFixture;
+  });
+  serveAction(REQUEUE_PATH, () => failure());
+  renderRoute("/admin/health");
+
+  await userEvent.click(await screen.findByRole("button", { name: "Requeue message 3f9c0a1b" }));
+  const callsBefore = listCalls;
+  await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Requeue" }));
+
+  expect(await screen.findByText(errorMessages.INTERNAL)).toBeInTheDocument();
+  await waitFor(() => expect(listCalls).toBeGreaterThan(callsBefore));
+});
+
+it("the dialog closes on the response, without waiting for a slow list refetch", async () => {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let listCalls = 0;
+  server.use(
+    http.get(DLQ_PATH, async () => {
+      listCalls += 1;
+      // The first read answers at once; the refetch that follows the action is held until the test releases it.
+      if (listCalls > 1) await released;
+      return HttpResponse.json(dlqFixture);
+    }),
+  );
+  serveAction(REQUEUE_PATH);
+  renderRoute("/admin/health");
+
+  try {
+    await userEvent.click(await screen.findByRole("button", { name: "Requeue message 3f9c0a1b" }));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Requeue" }));
+
+    expect(await screen.findByText("Message requeued.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(listCalls).toBe(2);
+  } finally {
+    release();
+  }
+});
+
+it("the toast still appears when the user leaves the page while the request is pending", async () => {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  server.use(
+    http.post(REQUEUE_PATH, async () => {
+      await released;
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+  const router = renderRoute("/admin/health");
+
+  try {
+    await userEvent.click(await screen.findByRole("button", { name: "Requeue message 3f9c0a1b" }));
+    await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Requeue" }));
+    await act(() => router.navigate({ href: "/login" }));
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Health" })).not.toBeInTheDocument());
+
+    release();
+    expect(await screen.findByText("Message requeued.")).toBeInTheDocument();
+  } finally {
+    release();
+  }
+});
+
+it("when a poll drops the row and the user then cancels, focus lands on the panel heading", async () => {
+  let rejectedGone = false;
+  serveDlq(() => (rejectedGone ? { ...dlqFixture, messages: [freshDeadLetter] } : dlqFixture));
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+  renderRoute("/admin/health");
+
+  await user.click(await screen.findByRole("button", { name: "Discard message 3f9c0a1b" }));
+  const dialog = await screen.findByRole("dialog");
+  rejectedGone = true;
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  await waitFor(() => expect(screen.queryByRole("row", { name: /3f9c0a1b/ })).not.toBeInTheDocument());
+
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Dead-letter queue" })).toHaveFocus());
 });

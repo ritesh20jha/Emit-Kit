@@ -136,17 +136,17 @@ function MessageRow({ message, onAction }: { message: DlqMessageView } & Pick<Me
   const short = message.messageId.slice(0, 8);
   return (
     <Tr>
-      <Td className="font-mono text-xs">{short}</Td>
+      <Td className="font-mono text-xs whitespace-nowrap">{short}</Td>
       <Td>
         {message.runId ? (
-          <Link to="/runs/$runId" params={{ runId: message.runId }} className="font-mono text-xs break-all text-fg underline-offset-4 hover:underline">
+          <Link to="/runs/$runId" params={{ runId: message.runId }} className="font-mono text-xs whitespace-nowrap text-fg underline-offset-4 hover:underline">
             {message.runId}
           </Link>
         ) : (
           <span className="text-fg-muted">—</span>
         )}
       </Td>
-      <Td className="text-xs break-all">{message.deathReason ?? <span className="text-fg-muted">—</span>}</Td>
+      <Td className="text-xs whitespace-nowrap">{message.deathReason ?? <span className="text-fg-muted">—</span>}</Td>
       <Td className="text-right tabular-nums">{message.deathCount}</Td>
       <Td className="whitespace-nowrap">
         <div className="flex gap-1">
