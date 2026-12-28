@@ -78,6 +78,7 @@ function seedProjectDetail(queryClient: QueryClient) {
     prPreviews: "OFF",
     specPath: "openapi.yaml",
     webhook: { registered: true, webhookId: 1 },
+    emailMuted: false,
   };
   queryClient.setQueryData(qk.projects.one("p1"), detail);
 }

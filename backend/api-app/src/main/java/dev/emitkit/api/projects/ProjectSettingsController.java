@@ -22,10 +22,13 @@ public class ProjectSettingsController {
 
   private final ProjectService projects;
   private final ProjectAccess projectAccess;
+  private final ProjectDetailMapper details;
 
-  public ProjectSettingsController(ProjectService projects, ProjectAccess projectAccess) {
+  public ProjectSettingsController(
+      ProjectService projects, ProjectAccess projectAccess, ProjectDetailMapper details) {
     this.projects = projects;
     this.projectAccess = projectAccess;
+    this.details = details;
   }
 
   @PatchMapping("/api/v1/projects/{id}/settings")
@@ -34,6 +37,6 @@ public class ProjectSettingsController {
   public ProjectDetail updateSettings(
       @PathVariable("id") String id, @Valid @RequestBody ProjectSettingsRequest request) {
     projectAccess.require(id, Permission.CONFIG_EDIT);
-    return ProjectController.toDetail(projects.setPrPreviews(id, request.prPreviews()));
+    return details.toDetail(projects.setPrPreviews(id, request.prPreviews()));
   }
 }

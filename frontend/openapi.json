@@ -1751,6 +1751,9 @@
           "defaultBranch": {
             "type": "string"
           },
+          "emailMuted": {
+            "type": "boolean"
+          },
           "id": {
             "type": "string"
           },
@@ -1782,6 +1785,7 @@
         "required": [
           "createdAt",
           "defaultBranch",
+          "emailMuted",
           "id",
           "orgId",
           "outputMode",
@@ -2151,6 +2155,29 @@
           "MANUAL"
         ],
         "type": "string"
+      },
+      "RuleDto": {
+        "properties": {
+          "channelId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "event": {
+            "$ref": "#/components/schemas/NotificationEvent"
+          },
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "channelId",
+          "event",
+          "projectId"
+        ],
+        "type": "object"
       },
       "RunDetail": {
         "properties": {
@@ -3431,6 +3458,52 @@
         ]
       }
     },
+    "/me/notification-mutes/{projectId}": {
+      "delete": {
+        "operationId": "unmute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "summary": "Unmute the email notifications of a project for the signed-in user",
+        "tags": [
+          "Notifications"
+        ]
+      },
+      "put": {
+        "operationId": "mute",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "summary": "Mute the email notifications of a project for the signed-in user",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
     "/me/notifications": {
       "get": {
         "description": "Pages with an opaque cursor. Pass nextCursor back as cursor for the next page; nextCursor is null on the last page. unreadCount counts the caller's unread rows across every organization. limit defaults to 20 and is clamped to 50.",
@@ -4171,6 +4244,85 @@
           }
         },
         "summary": "Queue a test notification to the channel, even when it is disabled",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/orgs/{orgId}/notification-rules": {
+      "get": {
+        "operationId": "listRules",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RuleDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "List the notification rules of an organization",
+        "tags": [
+          "Notifications"
+        ]
+      },
+      "put": {
+        "operationId": "replaceRules",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "items": {
+                  "$ref": "#/components/schemas/RuleDto"
+                },
+                "type": "array"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RuleDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Replace every notification rule of an organization in one transaction",
         "tags": [
           "Notifications"
         ]

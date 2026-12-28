@@ -2,6 +2,9 @@ package dev.emitkit.domain;
 
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 /** Per-user project email mutes, keyed by {@link NotificationMuteId}. */
 public interface NotificationMuteRepository
@@ -15,4 +18,17 @@ public interface NotificationMuteRepository
 
   /** Removes the user's mute of the project, if there is one. Must run inside a transaction. */
   long deleteByUserIdAndProjectId(String userId, String projectId);
+
+  /**
+   * Adds the user's mute of the project unless it is already there. Returns the rows added: 1, or 0
+   * for a repeat. The conflict clause keeps two concurrent requests from failing on the key. Call
+   * only inside a transaction.
+   */
+  @Modifying
+  @Query(
+      value =
+          "INSERT INTO notification_mutes (user_id, project_id) VALUES (:userId, :projectId)"
+              + " ON CONFLICT (user_id, project_id) DO NOTHING",
+      nativeQuery = true)
+  int insertIfAbsent(@Param("userId") String userId, @Param("projectId") String projectId);
 }

@@ -10,7 +10,9 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * One project in full. {@code outputRepoFullName} is null unless the output goes to a separate
- * repository. {@code prPreviews} is returned whatever the {@code PR_PREVIEWS} flag says.
+ * repository. {@code prPreviews} is returned whatever the {@code PR_PREVIEWS} flag says. {@code
+ * emailMuted} is true when the signed-in user has muted the project's email notifications; it is
+ * false for an API token, which has no user.
  */
 public record ProjectDetail(
     @Schema(requiredMode = REQUIRED) String id,
@@ -25,4 +27,5 @@ public record ProjectDetail(
         @Nullable String outputRepoFullName,
     @Schema(requiredMode = REQUIRED) WebhookStatus webhook,
     @Schema(requiredMode = REQUIRED) PrPreviews prPreviews,
-    @Schema(requiredMode = REQUIRED) Instant createdAt) {}
+    @Schema(requiredMode = REQUIRED) Instant createdAt,
+    @Schema(requiredMode = REQUIRED) boolean emailMuted) {}
