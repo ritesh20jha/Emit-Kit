@@ -1,9 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Bell } from "lucide-react";
 import { type ReactNode, type RefObject, useRef, useState } from "react";
-import { membersQuery } from "@/features/members";
-import { AppError, failureFeedback } from "@/lib/api/appError";
-import { usePermission } from "@/lib/auth/permissions";
+import { failureFeedback } from "@/lib/api/appError";
 import { relativeTime } from "@/lib/utils/dates";
 import {
   Badge,
@@ -11,7 +9,6 @@ import {
   ConfirmDialog,
   EmptyState,
   ErrorState,
-  NoAccessState,
   type ResponsiveColumn,
   ResponsiveTable,
   Skeleton,
@@ -28,12 +25,9 @@ export interface ChannelListProps {
   headingRef: RefObject<HTMLHeadingElement | null>;
 }
 
-/** The org's notification channels, for admins. Gates run in order: the permission, then the data. */
+/** The org's notification channels. The page has already checked that the user may manage them. */
 export function ChannelList({ orgId, onAdd, onEdit, headingRef }: ChannelListProps) {
-  const canManage = usePermission("MEMBER_ROLE_EDIT", orgId);
-  // Only one of these runs. Admins read the channels; everyone else gets the admins line from the members list.
-  const channels = useQuery({ ...channelsQuery(orgId), enabled: canManage });
-  const members = useQuery({ ...membersQuery(orgId), enabled: !canManage });
+  const channels = useQuery(channelsQuery(orgId));
   const remove = useDeleteChannel(orgId);
   /** The channel whose delete is being confirmed, or null. */
   const [deleting, setDeleting] = useState<Channel | null>(null);
@@ -57,15 +51,8 @@ export function ChannelList({ orgId, onAdd, onEdit, headingRef }: ChannelListPro
   }
 
   const rows = channels.data;
-  // A 403 means the user may not manage this org's channels. It wins over cached rows.
-  const forbidden = isForbidden(channels.error);
   let body: ReactNode;
-  if (!canManage) {
-    const admins = members.data?.filter((member) => member.role === "ADMIN").map((member) => member.login);
-    body = <NoAccessState action="manage notification channels" admins={admins} />;
-  } else if (forbidden) {
-    body = <NoAccessState action="manage notification channels" />;
-  } else if (rows === undefined) {
+  if (rows === undefined) {
     body = channels.isError ? (
       <ErrorState error={failureFeedback(channels.error)} onRetry={() => void channels.refetch()} />
     ) : (
@@ -92,7 +79,7 @@ export function ChannelList({ orgId, onAdd, onEdit, headingRef }: ChannelListPro
   return (
     <>
       {body}
-      {canManage && deleting && (
+      {deleting && (
         <ConfirmDialog
           open
           onOpenChange={(open) => {
@@ -108,10 +95,6 @@ export function ChannelList({ orgId, onAdd, onEdit, headingRef }: ChannelListPro
       )}
     </>
   );
-}
-
-function isForbidden(error: unknown): boolean {
-  return error instanceof AppError && error.status === 403;
 }
 
 export function ChannelListSkeleton() {

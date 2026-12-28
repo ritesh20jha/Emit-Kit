@@ -1,5 +1,5 @@
 import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
-import { failureFeedback, toAppError } from "@/lib/api/appError";
+import { AppError, failureFeedback, toAppError } from "@/lib/api/appError";
 import { api } from "@/lib/api/client";
 import type { components } from "@/lib/api/generated/schema";
 import { qk } from "@/lib/api/queryKeys";
@@ -8,6 +8,13 @@ import { toast } from "@/ui";
 export type Channel = components["schemas"]["ChannelResponse"];
 export type ChannelRequest = components["schemas"]["ChannelRequest"];
 export type ChannelPatchRequest = components["schemas"]["ChannelPatchRequest"];
+export type Rule = components["schemas"]["RuleDto"];
+type ProjectDetail = components["schemas"]["ProjectDetail"];
+
+/** A 403: the user may not manage this org's notifications. It wins over rows that are already cached. */
+export function isForbidden(error: unknown): boolean {
+  return error instanceof AppError && error.status === 403;
+}
 
 export function channelsQuery(orgId: string) {
   return queryOptions({
@@ -112,6 +119,78 @@ export function useUpdateChannel(orgId: string, cid: string) {
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: qk.notifications.channels(orgId) });
+    },
+  });
+}
+
+/** The org's rules, every scope. The grid filters them; a save sends the whole list. */
+export function rulesQuery(orgId: string) {
+  return queryOptions({
+    queryKey: qk.notifications.rules(orgId),
+    queryFn: async (): Promise<Rule[]> => {
+      const { data, error, response } = await api.GET("/orgs/{orgId}/notification-rules", {
+        params: { path: { orgId } },
+      });
+      if (!response.ok) throw toAppError(response, error);
+      return data as Rule[];
+    },
+  });
+}
+
+/** Replaces every rule of the org with the list sent. The response is the saved list, and it goes into the cache. */
+export function useSaveRules(orgId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (rules: Rule[]): Promise<Rule[]> => {
+      const { data, error, response } = await api.PUT("/orgs/{orgId}/notification-rules", {
+        params: { path: { orgId } },
+        body: rules,
+      });
+      if (!response.ok) throw toAppError(response, error);
+      return data as Rule[];
+    },
+    onError: (error) => {
+      toast.error(failureFeedback(error));
+    },
+    onSuccess: (saved) => {
+      queryClient.setQueryData(qk.notifications.rules(orgId), saved);
+    },
+  });
+}
+
+/**
+ * Sets or clears the caller's email mute for one project. The switch moves at once, and only emailMuted changes in the
+ * project's cache entry. A failure puts that one field back and toasts; the entry is read again once the request settles.
+ */
+export function useSetMute(projectId: string) {
+  const queryClient = useQueryClient();
+  const key = qk.projects.one(projectId);
+  return useMutation({
+    mutationFn: async (muted: boolean): Promise<void> => {
+      if (muted) {
+        const { error, response } = await api.PUT("/me/notification-mutes/{projectId}", {
+          params: { path: { projectId } },
+        });
+        if (!response.ok) throw toAppError(response, error);
+      } else {
+        const { error, response } = await api.DELETE("/me/notification-mutes/{projectId}", {
+          params: { path: { projectId } },
+        });
+        if (!response.ok) throw toAppError(response, error);
+      }
+    },
+    onMutate: async (muted) => {
+      // A read that started before the change would put the old value back, so it is cancelled first.
+      await queryClient.cancelQueries({ queryKey: key });
+      queryClient.setQueryData<ProjectDetail>(key, (old) => (old ? { ...old, emailMuted: muted } : old));
+    },
+    onError: (error, muted) => {
+      // The value before this toggle was the opposite of what was asked for.
+      queryClient.setQueryData<ProjectDetail>(key, (old) => (old ? { ...old, emailMuted: !muted } : old));
+      toast.error(failureFeedback(error));
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: key });
     },
   });
 }

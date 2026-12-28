@@ -125,7 +125,9 @@ const LONG_LOOP = 20000;
 const COLD_START = { timeout: 5000 };
 
 async function openAdd(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole("button", { name: "Add channel" }, COLD_START));
+  // The rules panel's empty state has its own Add channel button, so this one is the Channels panel's.
+  const channelsPanel = await screen.findByRole("region", { name: "Channels" }, COLD_START);
+  await user.click(await within(channelsPanel).findByRole("button", { name: "Add channel" }, COLD_START));
   return screen.findByRole("dialog", { name: "Add notification channel" });
 }
 
@@ -147,6 +149,11 @@ let consoleSpies: ReturnType<typeof vi.spyOn>[] = [];
 
 beforeEach(() => {
   stubWidth(true);
+  // The page also mounts the rules panel, which reads these once the channels have loaded.
+  server.use(
+    http.get("/api/v1/orgs/:orgId/notification-rules", () => HttpResponse.json([])),
+    http.get("/api/v1/orgs/:orgId/projects", () => HttpResponse.json({ items: [], nextCursor: null })),
+  );
   consoleSpies = [vi.spyOn(console, "error"), vi.spyOn(console, "warn")];
 });
 
@@ -677,8 +684,8 @@ describe("channel dialog rules and state", () => {
     await user.type(within(dialog).getByLabelText("Name"), "eng-alerts");
     await user.type(within(dialog).getByLabelText("Webhook URL"), SLACK_URL);
 
-    // Two clicks on Save, then a submit of the form itself. The submit button sits in the footer, outside the form,
-    // so Enter in a field would not reach it; the form's own submit event is what a second save looks like.
+    // Two clicks on Save, then a submit of the form itself. user-event's Enter only finds a submit button inside the
+    // form, and this one is in the footer (a real browser does submit), so the form's submit event stands in for Enter.
     await user.dblClick(within(dialog).getByRole("button", { name: "Add channel" }));
     const form = dialog.querySelector("form");
     if (form === null) throw new Error("the dialog has no form");

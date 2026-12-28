@@ -2,7 +2,6 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { qk } from "@/lib/api/queryKeys";
 import type { FeatureFlag } from "@/lib/features";
 import type { components } from "@/lib/api/generated/schema";
 import { defaultMe } from "@/test/msw/handlers/me";
@@ -20,6 +19,8 @@ const CHANNELS_PATH = "/api/v1/orgs/:orgId/notification-channels";
 const CHANNEL_PATH = "/api/v1/orgs/:orgId/notification-channels/:cid";
 const TEST_PATH = "/api/v1/orgs/:orgId/notification-channels/:cid/test";
 const MEMBERS_PATH = "/api/v1/orgs/:orgId/members";
+const RULES_PATH = "/api/v1/orgs/:orgId/notification-rules";
+const PROJECTS_PATH = "/api/v1/orgs/:orgId/projects";
 const ROUTE = "/orgs/org1/settings/notifications";
 const NOT_FOUND = "Page not found";
 const SETTINGS_DESCRIPTION = "Organization details and how they are kept in step with GitHub.";
@@ -130,6 +131,8 @@ beforeEach(() => {
   server.use(
     http.get(CHANNELS_PATH, () => HttpResponse.json(channels)),
     http.get(MEMBERS_PATH, () => HttpResponse.json(members)),
+    http.get(RULES_PATH, () => HttpResponse.json([])),
+    http.get(PROJECTS_PATH, () => HttpResponse.json({ items: [], nextCursor: null })),
   );
   server.events.on("request:start", ({ request }) => {
     requests.push(`${request.method} ${new URL(request.url).pathname}`);
@@ -155,6 +158,9 @@ describe("notification channel list", () => {
     expect(busy).toHaveAttribute("aria-busy", "true");
     expect(screen.queryByText("No notification channels yet")).not.toBeInTheDocument();
     expect(screen.queryByRole("table", { name: "Notification channels" })).not.toBeInTheDocument();
+    // The rules panel shows only once the channels have loaded, and reads no rules before then.
+    expect(screen.queryByRole("region", { name: "Rules" })).not.toBeInTheDocument();
+    expect(requestsTo("/notification-rules")).toHaveLength(0);
   });
 
   it("flagPending_showsTheSkeletonAndSendsNoChannelRequest", async () => {
@@ -180,7 +186,8 @@ describe("notification channel list", () => {
     renderRoute(ROUTE);
 
     expect(await screen.findByText("No notification channels yet")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add channel" })).toBeInTheDocument();
+    const channelsPanel = screen.getByRole("region", { name: "Channels" });
+    expect(within(channelsPanel).getByRole("button", { name: "Add channel" })).toBeInTheDocument();
     expect(screen.queryByRole("table", { name: "Notification channels" })).not.toBeInTheDocument();
   });
 
@@ -217,6 +224,8 @@ describe("notification channel list", () => {
     expect(await screen.findByText(NO_ACCESS)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByRole("table", { name: "Notification channels" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Rules" })).not.toBeInTheDocument();
+    expect(requestsTo("/notification-rules")).toHaveLength(0);
   });
 
   it("nonAdmin_showsNoAccessStateWithAdminLogins_andSendsNoChannelRequest", async () => {
@@ -226,6 +235,18 @@ describe("notification channel list", () => {
     expect(await screen.findByText(NO_ACCESS)).toBeInTheDocument();
     expect(screen.getByText("Org admins: octocat, monalisa")).toBeInTheDocument();
     expect(requestsTo("/notification-channels")).toHaveLength(0);
+    expect(requestsTo("/notification-rules")).toHaveLength(0);
+  });
+
+  it("nonAdmin_showsExactlyOneNoAccessState_andNoChannelsOrRulesPanel", async () => {
+    signedIn("EDITOR");
+    renderRoute(ROUTE);
+
+    expect(await screen.findByText(NO_ACCESS)).toBeInTheDocument();
+    expect(screen.getAllByText(NO_ACCESS)).toHaveLength(1);
+    expect(screen.queryByRole("heading", { name: "Channels", level: 2 })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Rules", level: 2 })).not.toBeInTheDocument();
+    expect(requestsTo("/notification-rules")).toHaveLength(0);
   });
 
   it("channels_showKindNameEnabledAndLastError", async () => {
@@ -386,20 +407,18 @@ describe("notification channel list", () => {
     expect(screen.queryByRole("button", { name: "Add channel" })).not.toBeInTheDocument();
   });
 
-  it("delete_invalidatesTheRulesKey", async () => {
+  it("delete_refetchesTheRules", async () => {
     const user = userEvent.setup();
     signedIn();
     serveChannels();
-    const router = renderRoute(ROUTE);
-    const queryClient = router.options.context.queryClient;
-    // Seeded without an observer, so only the invalidation can mark it.
-    queryClient.setQueryData(qk.notifications.rules("org1"), []);
+    renderRoute(ROUTE);
     const table = await screen.findByRole("table", { name: "Notification channels" });
+    await waitFor(() => expect(requestsTo("/notification-rules")).toHaveLength(1));
 
     await user.click(within(table).getByRole("button", { name: "Delete eng-alerts" }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete channel" }));
 
-    await waitFor(() => expect(queryClient.getQueryState(qk.notifications.rules("org1"))?.isInvalidated).toBe(true));
+    await waitFor(() => expect(requestsTo("/notification-rules")).toHaveLength(2));
   });
 
   it("delete_dialogStaysOpenUntilTheListIsReadAgain", async () => {
