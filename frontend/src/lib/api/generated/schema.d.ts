@@ -603,6 +603,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change a project's settings */
+        patch: operations["updateSettings"];
+        trace?: never;
+    };
     "/projects/{id}/spec": {
         parameters: {
             query?: never;
@@ -1367,6 +1384,8 @@ export interface components {
             items: components["schemas"]["RunSummary"][];
             nextCursor: string | null;
         };
+        /** @enum {string} */
+        PrPreviews: "OFF" | "ON";
         ProblemSummary: {
             code: string;
             detail: string;
@@ -1379,9 +1398,13 @@ export interface components {
             orgId: string;
             outputMode: components["schemas"]["OutputMode"];
             outputRepoFullName: string | null;
+            prPreviews: components["schemas"]["PrPreviews"];
             repoFullName: string;
             specPath: string;
             webhook: components["schemas"]["WebhookStatus"];
+        };
+        ProjectSettingsRequest: {
+            prPreviews: components["schemas"]["PrPreviews"];
         };
         ProjectSummary: {
             currentVersion: string | null;
@@ -2815,6 +2838,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunDetail"];
+                };
+            };
+        };
+    };
+    updateSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDetail"];
                 };
             };
         };

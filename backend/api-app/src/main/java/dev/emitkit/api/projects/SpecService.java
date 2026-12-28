@@ -115,7 +115,10 @@ public class SpecService {
    *     was read, with the current sha in {@code currentSha}
    */
   public SaveSpecResponse save(
-      String projectId, SaveSpecRequest request, String userId, @Nullable String specSource) {
+      String projectId,
+      SaveSpecRequest request,
+      @Nullable String userId,
+      @Nullable String specSource) {
     SpecSource source = resolver.resolve(projectId, specSource, Permission.SPEC_EDIT);
     if (source.getKind() == SpecSourceKind.URL) {
       throw new AppException(ErrorCode.SPEC_READ_ONLY, "this spec source is read-only");
@@ -170,7 +173,7 @@ public class SpecService {
    * run that cannot start is reported in {@code runError} instead of failing the save.
    */
   private SaveSpecResponse startRun(
-      SpecSource source, String userId, String commitSha, String newSha) {
+      SpecSource source, @Nullable String userId, String commitSha, String newSha) {
     try {
       GenerationRun run = runs.create(source, RunTrigger.MANUAL, false, userId, null);
       return new SaveSpecResponse(commitSha, newSha, run.getId(), null);

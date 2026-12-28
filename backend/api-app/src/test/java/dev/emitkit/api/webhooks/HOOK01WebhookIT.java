@@ -75,8 +75,9 @@ class HOOK01WebhookIT {
 
     @Bean
     @Primary
-    RecordingDispatcher recordingDispatcher(PushHandler push, MergeTagHandler mergeTag) {
-      return new RecordingDispatcher(push, mergeTag);
+    RecordingDispatcher recordingDispatcher(
+        PushHandler push, PrPreviewHandler previews, MergeTagHandler mergeTag) {
+      return new RecordingDispatcher(push, previews, mergeTag);
     }
   }
 
@@ -89,8 +90,8 @@ class HOOK01WebhookIT {
     private final List<Project> calls = new ArrayList<>();
     private boolean failNextCall;
 
-    RecordingDispatcher(PushHandler push, MergeTagHandler mergeTag) {
-      super(push, mergeTag);
+    RecordingDispatcher(PushHandler push, PrPreviewHandler previews, MergeTagHandler mergeTag) {
+      super(push, previews, mergeTag);
     }
 
     @Override

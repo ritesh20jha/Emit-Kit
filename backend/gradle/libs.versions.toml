@@ -30,6 +30,8 @@ owasp-dependency-check = "12.2.2"
 commonmark = "0.24.0"
 # Test-only SMTP server for the notification email tests. Pinned: 2.1.17 is at least two weeks old.
 greenmail = "2.1.17"
+# Token rate limit (TOK-02). Both modules share one release; 8.23.0 is from 2026-11-22.
+bucket4j = "8.23.0"
 
 [libraries]
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
@@ -68,6 +70,8 @@ spring-boot-starter-oauth2-client = { module = "org.springframework.boot:spring-
 spring-data-redis = { module = "org.springframework.data:spring-data-redis" }
 spring-boot-starter-data-redis = { module = "org.springframework.boot:spring-boot-starter-data-redis" }
 lettuce-core = { module = "io.lettuce:lettuce-core" }
+bucket4j-core = { module = "com.bucket4j:bucket4j_jdk17-core", version.ref = "bucket4j" }
+bucket4j-lettuce = { module = "com.bucket4j:bucket4j_jdk17-lettuce", version.ref = "bucket4j" }
 # Boot's Redis auto-configuration (StringRedisTemplate, spring.data.redis.*); not pulled in by spring-data-redis alone.
 spring-boot-data-redis = { module = "org.springframework.boot:spring-boot-data-redis" }
 awaitility = { module = "org.awaitility:awaitility", version.ref = "awaitility" }

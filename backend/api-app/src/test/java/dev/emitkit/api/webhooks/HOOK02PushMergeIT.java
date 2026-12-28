@@ -320,7 +320,8 @@ class HOOK02PushMergeIT {
         deliver(delivery("pull_request", pullRequest(repo, "opened", true, run, merge)));
 
     assertThat(response.status()).isEqualTo(200);
-    assertThat(response.body()).isEqualTo("{\"status\":\"ignored\",\"reason\":\"action\"}");
+    assertThat(response.body())
+        .isEqualTo("{\"status\":\"ignored\",\"reason\":\"pr-previews-off\"}");
     assertThat(vcs.tags(repo)).isEmpty();
   }
 

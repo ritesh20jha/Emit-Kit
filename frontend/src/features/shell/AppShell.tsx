@@ -1,5 +1,6 @@
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useState } from "react";
+import { NotificationBellSlot } from "@/features/notifications";
 import { AppError } from "@/lib/api/appError";
 import { useMe } from "@/lib/auth/session";
 import {
@@ -62,7 +63,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             </aside>
           )}
           <div className="flex min-w-0 flex-1 flex-col">
-            <TopBar user={me} menu={isMobile ? <MobileDrawer {...nav} /> : undefined} onSearch={() => setPaletteOpen(true)} />
+            <TopBar
+              user={me}
+              menu={isMobile ? <MobileDrawer {...nav} /> : undefined}
+              onSearch={() => setPaletteOpen(true)}
+              actions={<NotificationBellSlot orgId={nav.currentOrgId} />}
+            />
             <main className="mx-auto w-full max-w-content flex-1 px-4 py-6 md:px-8 md:py-8">{children}</main>
           </div>
         </div>

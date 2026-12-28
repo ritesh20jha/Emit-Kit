@@ -33,7 +33,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Creates, lists, reads, cancels, reruns and decides approvals of runs. Callers check permissions;
- * webhooks start runs without a user.
+ * webhooks and API tokens start runs without a user.
  */
 @Service
 public class RunService {
@@ -108,6 +108,45 @@ public class RunService {
     run.setParentRunId(parentRunId);
     runs.save(run);
     jobs.publishAfterCommit(run.getId(), source.getId());
+    return run;
+  }
+
+  /**
+   * Queues a dry-run preview of a spec source at a pull request's head commit. The preview runs of
+   * the same pull request and source that have not finished are cancelled first, in the same
+   * transaction. The advisory lock on the pull request and source makes two deliveries for it wait
+   * for each other, so only the later one's run is left queued.
+   */
+  @Transactional
+  @Audited(
+      action = "run.trigger",
+      targetType = "run",
+      target = "#result.id",
+      org = "@auditScopes.orgOfProject(#source.projectId)",
+      metadata = "{'trigger': 'PR_PREVIEW', 'dryRun': true}")
+  public GenerationRun createPreview(SpecSource source, String headSha, int prNumber) {
+    String projectId = source.getProjectId();
+    runs.lockKey(projectId + "#" + prNumber + "#" + source.getId());
+    for (GenerationRun superseded : runs.findSupersedable(projectId, prNumber, source.getId())) {
+      // A running run that an earlier delivery already asked to stop is cancelled and audited once.
+      if (superseded.getStatus() == RunStatus.RUNNING && superseded.isCancelRequested()) {
+        continue;
+      }
+      try {
+        cancel(superseded.getId());
+      } catch (AppException e) {
+        // The run finished after it was loaded. Its own outcome stands.
+        if (e.code() != ErrorCode.CONFLICT) {
+          throw e;
+        }
+        continue;
+      }
+      auditRecorder.record(
+          auditScopes.orgOfProject(projectId), "run.cancel", "run", superseded.getId(), Map.of());
+    }
+    GenerationRun run = create(source, RunTrigger.PR_PREVIEW, true, null, null);
+    run.setSourceRef(headSha);
+    run.setPreviewPrNumber(prNumber);
     return run;
   }
 

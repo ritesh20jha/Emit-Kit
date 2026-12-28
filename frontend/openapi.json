@@ -1720,6 +1720,13 @@
         ],
         "type": "object"
       },
+      "PrPreviews": {
+        "enum": [
+          "OFF",
+          "ON"
+        ],
+        "type": "string"
+      },
       "ProblemSummary": {
         "properties": {
           "code": {
@@ -1759,6 +1766,9 @@
               "null"
             ]
           },
+          "prPreviews": {
+            "$ref": "#/components/schemas/PrPreviews"
+          },
           "repoFullName": {
             "type": "string"
           },
@@ -1776,9 +1786,21 @@
           "orgId",
           "outputMode",
           "outputRepoFullName",
+          "prPreviews",
           "repoFullName",
           "specPath",
           "webhook"
+        ],
+        "type": "object"
+      },
+      "ProjectSettingsRequest": {
+        "properties": {
+          "prPreviews": {
+            "$ref": "#/components/schemas/PrPreviews"
+          }
+        },
+        "required": [
+          "prPreviews"
         ],
         "type": "object"
       },
@@ -4892,6 +4914,47 @@
         ]
       }
     },
+    "/projects/{id}/settings": {
+      "patch": {
+        "operationId": "updateSettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDetail"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Change a project's settings",
+        "tags": [
+          "Project settings"
+        ]
+      }
+    },
     "/projects/{id}/spec": {
       "get": {
         "operationId": "getSpec",
@@ -5904,6 +5967,10 @@
     {
       "description": "Generation runs: start, read, cancel, rerun and approve them.",
       "name": "Runs"
+    },
+    {
+      "description": "Settings of a project that its members change.",
+      "name": "Project settings"
     },
     {
       "description": "The signed-in user's in-app notification feed.",

@@ -172,6 +172,7 @@ class OpenApiSnapshotTest {
             "/projects/{id}",
             "/projects/{id}/webhook",
             "/projects/{id}/config",
+            "/projects/{id}/settings",
             "/projects/{id}/spec",
             "/projects/{id}/spec/snapshots",
             "/projects/{id}/spec/diff",
