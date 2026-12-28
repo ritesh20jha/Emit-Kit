@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { qk } from "@/lib/api/queryKeys";
 import type { FeatureFlag } from "@/lib/features";
 import type { components } from "@/lib/api/generated/schema";
 import { defaultMe } from "@/test/msw/handlers/me";
@@ -21,6 +22,7 @@ const TEST_PATH = "/api/v1/orgs/:orgId/notification-channels/:cid/test";
 const MEMBERS_PATH = "/api/v1/orgs/:orgId/members";
 const ROUTE = "/orgs/org1/settings/notifications";
 const NOT_FOUND = "Page not found";
+const SETTINGS_DESCRIPTION = "Organization details and how they are kept in step with GitHub.";
 const NO_ACCESS = "You need admin access to manage notification channels. Ask an org admin.";
 const SERVER_FAILURE = { type: "about:blank", title: "Storage", status: 500, code: "STORAGE_ERROR" };
 const DELETE_FAILED = { ...SERVER_FAILURE, detail: "The channel could not be deleted." };
@@ -146,9 +148,30 @@ describe("notification channel list", () => {
     server.use(http.get(CHANNELS_PATH, () => new Promise<never>(() => {})));
     renderRoute(ROUTE);
 
+    // The Channels heading means the list is mounted, so its own skeleton is the one looked for.
+    expect(await screen.findByRole("heading", { name: "Channels", level: 2 })).toBeInTheDocument();
+    await waitFor(() => expect(requestsTo("/notification-channels")).toHaveLength(1));
+    const busy = screen.getByText("Loading notification channels…").closest("[aria-busy]");
+    expect(busy).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByText("No notification channels yet")).not.toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Notification channels" })).not.toBeInTheDocument();
+  });
+
+  it("flagPending_showsTheSkeletonAndSendsNoChannelRequest", async () => {
+    signedIn();
+    server.use(
+      http.get(ME_PATH, ({ request }) => {
+        // Only the org-scoped flag read waits; the global /me still answers.
+        if (new URL(request.url).searchParams.has("orgId")) return new Promise<never>(() => {});
+        return HttpResponse.json(me());
+      }),
+    );
+    renderRoute(ROUTE);
+
     const busy = (await screen.findByText("Loading notification channels…")).closest("[aria-busy]");
     expect(busy).toHaveAttribute("aria-busy", "true");
-    expect(screen.queryByRole("table", { name: "Notification channels" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Channels", level: 2 })).not.toBeInTheDocument();
+    expect(requestsTo("/notification-channels")).toHaveLength(0);
   });
 
   it("empty_showsEmptyStateWithAddChannelAction", async () => {
@@ -333,7 +356,118 @@ describe("notification channel list", () => {
     renderRoute(ROUTE);
 
     expect(await screen.findByText(NOT_FOUND)).toBeInTheDocument();
+    // The settings layout renders around the not-found state; the root not-found page has neither of these.
+    expect(screen.getByRole("heading", { name: "Settings", level: 1 })).toBeInTheDocument();
+    expect(screen.getByText(SETTINGS_DESCRIPTION)).toBeInTheDocument();
     expect(requestsTo("/notification-channels")).toHaveLength(0);
+  });
+
+  it("aRefetchThat403s_showsNoAccessStateOverTheCachedRows", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    let forbidden = false;
+    server.use(
+      http.get(CHANNELS_PATH, () =>
+        forbidden
+          ? HttpResponse.json({ type: "about:blank", title: "Forbidden", status: 403, code: "FORBIDDEN" }, { status: 403 })
+          : HttpResponse.json(channels),
+      ),
+      http.post(TEST_PATH, () => HttpResponse.json({ status: "queued" }, { status: 202 })),
+    );
+    renderRoute(ROUTE);
+    const table = await screen.findByRole("table", { name: "Notification channels" });
+
+    // A successful test send re-reads the list, and that read now answers 403.
+    forbidden = true;
+    await user.click(within(table).getByRole("button", { name: "Send test to eng-alerts" }));
+
+    expect(await screen.findByText(NO_ACCESS)).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Notification channels" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add channel" })).not.toBeInTheDocument();
+  });
+
+  it("delete_invalidatesTheRulesKey", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    serveChannels();
+    const router = renderRoute(ROUTE);
+    const queryClient = router.options.context.queryClient;
+    // Seeded without an observer, so only the invalidation can mark it.
+    queryClient.setQueryData(qk.notifications.rules("org1"), []);
+    const table = await screen.findByRole("table", { name: "Notification channels" });
+
+    await user.click(within(table).getByRole("button", { name: "Delete eng-alerts" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete channel" }));
+
+    await waitFor(() => expect(queryClient.getQueryState(qk.notifications.rules("org1"))?.isInvalidated).toBe(true));
+  });
+
+  it("delete_dialogStaysOpenUntilTheListIsReadAgain", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const store = serveChannels();
+    let reads = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get(CHANNELS_PATH, async () => {
+        reads += 1;
+        // Holds the read that follows the delete, so the row is still on screen while the dialog is open.
+        if (reads > 1) await gate;
+        return HttpResponse.json(store.rows);
+      }),
+    );
+    renderRoute(ROUTE);
+    const table = await screen.findByRole("table", { name: "Notification channels" });
+
+    await user.click(within(table).getByRole("button", { name: "Delete eng-alerts" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete channel" }));
+
+    await waitFor(() => expect(reads).toBe(2));
+    expect(store.deletes).toEqual(["c2"]);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    release();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(within(table).queryByText("eng-alerts")).not.toBeInTheDocument();
+  });
+
+  it("deleteCancelled_sendsNoDelete_andFocusReturnsToTheRowsDeleteButton", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    serveChannels();
+    renderRoute(ROUTE);
+    const table = await screen.findByRole("table", { name: "Notification channels" });
+
+    await user.click(within(table).getByRole("button", { name: "Delete eng-alerts" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(requests.some((line) => line.startsWith("DELETE"))).toBe(false);
+
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(within(table).getByRole("button", { name: "Delete eng-alerts" })).toHaveFocus();
+    expect(requests.some((line) => line.startsWith("DELETE"))).toBe(false);
+  });
+
+  it("deleteFails_focusReturnsToTheRowsDeleteButton_becauseTheRowIsStillThere", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    server.use(
+      http.get(CHANNELS_PATH, () => HttpResponse.json(channels)),
+      http.delete(CHANNEL_PATH, () => HttpResponse.json(DELETE_FAILED, { status: 500 })),
+    );
+    renderRoute(ROUTE);
+    const table = await screen.findByRole("table", { name: "Notification channels" });
+
+    await user.click(within(table).getByRole("button", { name: "Delete eng-alerts" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete channel" }));
+
+    expect(await screen.findByText(DELETE_FAILED.detail)).toBeInTheDocument();
+    await waitFor(() => expect(within(table).getByRole("button", { name: "Delete eng-alerts" })).toHaveFocus());
+    expect(screen.getByRole("heading", { name: "Channels", level: 2 })).not.toHaveFocus();
   });
 
   it("flagRequestFails_showsErrorStateAndRetryRefetchesTheFlag", async () => {

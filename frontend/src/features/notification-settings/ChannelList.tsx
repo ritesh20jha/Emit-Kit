@@ -46,9 +46,13 @@ export function ChannelList({ orgId, onAdd, onEdit, headingRef }: ChannelListPro
   }
 
   async function confirmDelete(channel: Channel) {
-    returnFocus.current = headingRef.current;
-    // The toast reports a failure and nothing was removed, so the dialog closes either way.
-    await remove.mutateAsync(channel).catch(() => undefined);
+    try {
+      await remove.mutateAsync(channel);
+      // The row is gone once the list is read again, so focus goes to the heading, which stays.
+      returnFocus.current = headingRef.current;
+    } catch {
+      // The toast reports the failure. The row stays, so focus stays on its Delete button.
+    }
   }
 
   const rows = channels.data;

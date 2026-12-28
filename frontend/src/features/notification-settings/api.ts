@@ -33,9 +33,12 @@ export function useDeleteChannel(orgId: string) {
     onError: (error) => {
       toast.error(failureFeedback(error));
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: qk.notifications.channels(orgId) });
-      void queryClient.invalidateQueries({ queryKey: qk.notifications.rules(orgId) });
+    // Returned, so the mutation settles only after both lists are read again.
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: qk.notifications.channels(orgId) }),
+        queryClient.invalidateQueries({ queryKey: qk.notifications.rules(orgId) }),
+      ]);
     },
   });
 }
