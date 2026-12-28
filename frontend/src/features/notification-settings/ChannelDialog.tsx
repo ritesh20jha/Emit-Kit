@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { type RefObject, useId } from "react";
+import { type RefObject, useId, useRef } from "react";
 import { Controller, FormProvider, useForm, useWatch } from "react-hook-form";
 import { Button, Checkbox, Dialog, FieldError, FormField, Input, SecretField, Select, toast } from "@/ui";
 import { type Channel, type ChannelPatchRequest, type ChannelRequest, useCreateChannel, useUpdateChannel } from "./api";
@@ -45,6 +45,9 @@ export function ChannelDialog({ open, onOpenChange, orgId, channel, returnFocusR
   const create = useCreateChannel(orgId);
   const update = useUpdateChannel(orgId, channel?.id ?? "");
   const saving = channel ? update.isPending : create.isPending;
+  // Set from the first submit until its request settles. isPending only updates on a later render, so two submits in
+  // one tick would both get past it.
+  const sending = useRef(false);
 
   /** Closing drops the mutation's state, which holds the request and so any webhook URL in it. */
   function close(next: boolean) {
@@ -56,13 +59,24 @@ export function ChannelDialog({ open, onOpenChange, orgId, channel, returnFocusR
   }
 
   function save(request: SaveRequest) {
-    if (saving) return;
+    if (sending.current) return;
+    sending.current = true;
+    const settled = () => {
+      sending.current = false;
+    };
+    // A failed save keeps the dialog and its input. Its mutation is reset so the URL does not stay in the cache.
+    const failed = () => {
+      settled();
+      if ("update" in request) update.reset();
+      else create.reset();
+    };
     const done = () => {
+      settled();
       toast.success("Channel saved");
       close(false);
     };
-    if ("update" in request) update.mutate(request.update, { onSuccess: done });
-    else create.mutate(request.create, { onSuccess: done });
+    if ("update" in request) update.mutate(request.update, { onSuccess: done, onError: failed });
+    else create.mutate(request.create, { onSuccess: done, onError: failed });
   }
 
   return (

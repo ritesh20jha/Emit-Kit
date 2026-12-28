@@ -194,7 +194,12 @@ function ChannelActions({ orgId, channel, onEdit, onDelete }: ChannelActionsProp
   const test = useTestChannel(orgId);
   return (
     <span className="inline-flex flex-wrap justify-end gap-1">
-      <Button variant="ghost" size="sm" aria-label={`Edit ${channel.name}`} onClick={(event) => onEdit(channel, event.currentTarget)}>
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label={`Edit ${channel.name}`}
+        onClick={(event) => onEdit(channel, event.currentTarget)}
+      >
         Edit
       </Button>
       <Button

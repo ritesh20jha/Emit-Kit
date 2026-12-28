@@ -118,6 +118,9 @@ function signedIn(features: FeatureFlag[] = ["NOTIFICATIONS"]) {
   server.use(http.get(ME_PATH, () => HttpResponse.json(me(features))));
 }
 
+// Each refused URL is typed and submitted in turn, so the loops of edge cases need more than the default.
+const LONG_LOOP = 20000;
+
 // The route renders after a few requests, which can be slow on a cold start, so the first lookup waits longer.
 const COLD_START = { timeout: 5000 };
 
@@ -360,6 +363,11 @@ describe("channel dialog rules and state", () => {
       "https://hooks.slack.com/services/%2e%2e/x",
       "https://hooks.slack.com/other/x",
       "https://hooks.slack.com/services/x y",
+      "https://hooks.slack.com/services/a%2F..%2Fb",
+      "https://hooks.slack.com/services/a%2F.",
+      "https://hooks.slack.com/services/%2e%2e%2Fb",
+      "https://hooks.slack.com/services/%zz/x",
+      "https://hoo\u212As.slack.com/services/x",
     ];
     for (const url of refused) {
       await user.clear(within(dialog).getByLabelText("Webhook URL"));
@@ -368,6 +376,58 @@ describe("channel dialog rules and state", () => {
       expect(await within(dialog).findByText(SLACK_MESSAGE)).toBeInTheDocument();
     }
     expect(store.posts).toHaveLength(0);
+  }, LONG_LOOP);
+
+  it("discordUrlEdgeCases_areRefusedAsTheServerRefusesThem", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const store = serve();
+    renderRoute(ROUTE);
+    const dialog = await openAdd(user);
+    await pickKind(user, dialog, "Discord");
+    await user.type(within(dialog).getByLabelText("Name"), "docs-bot");
+
+    const refused = [
+      "http://discord.com/api/webhooks/1/abc",
+      "https://user@discord.com/api/webhooks/1/abc",
+      "https://discord.com:443/api/webhooks/1/abc",
+      "https://discord.com/api/webhooks/",
+      "https://discord.com/api/webhooks/1/../abc",
+      "https://discord.com/api/webhooks/1/%2e%2e/abc",
+      "https://discord.com/api/webhooks/a%2F..%2Fb",
+      "https://discord.com/api/webhooks/1/%zz",
+      "https://discord.c\u00f6m/api/webhooks/1/abc",
+      "https://discord.com.evil.com/api/webhooks/1/abc",
+    ];
+    for (const url of refused) {
+      await user.clear(within(dialog).getByLabelText("Webhook URL"));
+      await user.type(within(dialog).getByLabelText("Webhook URL"), url);
+      await submit(user, dialog, "Add channel");
+      expect(await within(dialog).findByText(DISCORD_MESSAGE)).toBeInTheDocument();
+    }
+    expect(store.posts).toHaveLength(0);
+  }, LONG_LOOP);
+
+  it("realWebhookUrls_areAccepted", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const store = serve();
+    renderRoute(ROUTE);
+    const cases = [
+      { kind: "Slack", name: "eng-alerts", url: "https://hooks.slack.com/services/T0EXAMPLE/B0EXAMPLE/Not-A-Real-Token" },
+      { kind: "Discord", name: "docs-bot", url: "https://discord.com/api/webhooks/1234567890123456789/AbC-dEf_gHi.jKl" },
+    ];
+    for (const [index, item] of cases.entries()) {
+      const dialog = await openAdd(user);
+      await pickKind(user, dialog, item.kind);
+      await user.type(within(dialog).getByLabelText("Name"), item.name);
+      await user.type(within(dialog).getByLabelText("Webhook URL"), item.url);
+      await submit(user, dialog, "Add channel");
+
+      await waitFor(() => expect(store.posts).toHaveLength(index + 1));
+      expect(store.posts[index]).toMatchObject({ target: item.url });
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    }
   });
 
   it("slackUrl_acceptsUpperCaseHostAndQuery_asTheServerDoes", async () => {
@@ -517,6 +577,78 @@ describe("channel dialog rules and state", () => {
       const held = JSON.stringify(client.getMutationCache().getAll().map((mutation) => mutation.state.variables ?? null));
       expect(held).not.toContain("T0/B0/x");
     });
+  });
+
+  it("failedSave_dropsTheUrlFromTheCache_andRetryFromTheSameOpenDialogWorks", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const store = serve();
+    let attempts = 0;
+    // The first POST is refused. Returning nothing passes later POSTs to the store above.
+    server.use(
+      http.post(CHANNELS_PATH, () => {
+        attempts += 1;
+        return attempts === 1 ? HttpResponse.json(SLACK_REJECTED, { status: 400 }) : undefined;
+      }),
+    );
+    const router = renderRoute(ROUTE);
+    const client = router.options.context.queryClient;
+    const dialog = await openAdd(user);
+    await pickKind(user, dialog, "Slack");
+    await user.type(within(dialog).getByLabelText("Name"), "eng-alerts");
+    await user.type(within(dialog).getByLabelText("Webhook URL"), SLACK_URL);
+    await submit(user, dialog, "Add channel");
+
+    expect(await screen.findByText(SLACK_REJECTED.detail)).toBeInTheDocument();
+    // The dialog stays open with what was typed.
+    expect(within(dialog).getByLabelText("Webhook URL")).toHaveValue(SLACK_URL);
+    await waitFor(() => {
+      const held = JSON.stringify(client.getMutationCache().getAll().map((mutation) => mutation.state.variables ?? null));
+      expect(held).not.toContain("T0/B0/x");
+    });
+
+    await submit(user, dialog, "Add channel");
+    expect(await screen.findByText("Channel saved")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(attempts).toBe(2);
+    expect(store.posts).toHaveLength(1);
+    expect(store.posts[0]).toMatchObject({ target: SLACK_URL });
+  });
+
+  it("doubleSubmit_sendsOneRequest", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const store = serve();
+    let arrivals = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.post(CHANNELS_PATH, async ({ request }) => {
+        arrivals += 1;
+        const body = (await request.json()) as Record<string, unknown>;
+        await gate;
+        store.posts.push(body);
+        return HttpResponse.json(toResponse("held", body), { status: 201 });
+      }),
+    );
+    renderRoute(ROUTE);
+    const dialog = await openAdd(user);
+    await pickKind(user, dialog, "Slack");
+    await user.type(within(dialog).getByLabelText("Name"), "eng-alerts");
+    await user.type(within(dialog).getByLabelText("Webhook URL"), SLACK_URL);
+
+    await user.dblClick(within(dialog).getByRole("button", { name: "Add channel" }));
+    await user.type(within(dialog).getByLabelText("Name"), "{Enter}");
+    await waitFor(() => expect(arrivals).toBe(1));
+    // Give any second submit time to reach the request.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(arrivals).toBe(1);
+
+    release();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(store.posts).toHaveLength(1);
   });
 
   it("replaceWebhook_validatesTheNewUrl_andSendsIt", async () => {

@@ -51,7 +51,7 @@ const EMAIL_COUNT_MESSAGE = "Use at most 10 addresses.";
 const EMAIL_REQUIRED = "Enter at least one email address.";
 const WEBHOOK_REQUIRED = "Enter the webhook URL.";
 
-/** The address list as the server stores it: trimmed, joined with commas, no empty parts. */
+/** The address list as the server stores it: each part trimmed and the parts joined with commas. Empty parts are left for the address check to refuse. */
 function normaliseEmails(target: string): string {
   return target
     .split(",")
@@ -66,35 +66,38 @@ function emailProblem(target: string): string | null {
 }
 
 /**
- * The server's webhook rule: https on the exact host, with no user info or port, under the path prefix and with
- * something after it, and no "." or ".." segment. The raw text is checked as well as the parsed URL, because the
- * parser drops a default port and resolves dot segments, which the server does not do.
+ * The server's webhook rule: https on the exact host, with no user info or port, under the path prefix with something
+ * after it, and no "." or ".." segment. The server checks the decoded path, so an encoded slash cannot hide a segment.
+ * Non-ASCII is refused before any case folding, because toLowerCase maps some characters (the Kelvin sign) onto ASCII.
  */
 function isWebhookUrl(text: string, host: string, prefix: string): boolean {
+  if (!/^[\x21-\x7e]+$/.test(text)) return false;
   let url: URL;
   try {
     url = new URL(text);
   } catch {
     return false;
   }
+  // The raw authority is checked too: the parser drops a default port, and it would hide user info in the host.
   const authority = /^https:\/\/([^/?#]*)/i.exec(text)?.[1] ?? "";
   if (url.protocol !== "https:" || authority.toLowerCase() !== host) return false;
   const rest = text.slice("https://".length + authority.length);
-  if (!WEBHOOK_TEXT.test(rest) || /%(?![0-9A-Fa-f]{2})/.test(rest)) return false;
-  const path = rest.split("?")[0] ?? "";
-  if (!path.startsWith(prefix) || path.length === prefix.length) return false;
-  return path.split("/").every((segment) => {
-    const decoded = decodeSegment(segment);
-    return decoded !== null && decoded !== "." && decoded !== "..";
-  });
+  if (!WEBHOOK_TEXT.test(rest)) return false;
+  const path = decodePath(rest.split("?")[0] ?? "");
+  if (path === null || !path.startsWith(prefix) || path.length === prefix.length) return false;
+  return path.split("/").every((segment) => segment !== "." && segment !== "..");
 }
 
-function decodeSegment(segment: string): string | null {
+/** The path with its percent-encoding removed, or null when the encoding is malformed or holds a control character. */
+function decodePath(path: string): string | null {
+  let decoded: string;
   try {
-    return decodeURIComponent(segment);
+    decoded = decodeURIComponent(path);
   } catch {
     return null;
   }
+  const hasControl = [...decoded].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f);
+  return hasControl ? null : decoded;
 }
 
 /** The message for a target that is empty or wrong for its kind, or null when it is fine. */

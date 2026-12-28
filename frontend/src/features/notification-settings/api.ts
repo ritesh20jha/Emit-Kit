@@ -66,8 +66,9 @@ export function useTestChannel(orgId: string) {
 }
 
 /**
- * Creates a channel. The body holds a webhook URL, a secret, so the mutation is dropped once it settles (gcTime 0,
- * and the dialog resets it). The list is read again before the promise settles, so the dialog closes onto it.
+ * Creates a channel. The body holds a webhook URL, a secret. gcTime only applies once nothing observes the mutation,
+ * and the dialog observes it until it is reset, so the dialog resets it on success and on failure. The list is read
+ * again before the promise settles, so the dialog closes onto it.
  */
 export function useCreateChannel(orgId: string) {
   const queryClient = useQueryClient();
@@ -90,7 +91,10 @@ export function useCreateChannel(orgId: string) {
   });
 }
 
-/** Changes a channel. The body holds only the fields that changed, and a webhook URL only when one was typed. Same gcTime and refresh as create. */
+/**
+ * Changes a channel. The body holds only the fields that changed, and a webhook URL only when one was typed. Reset and
+ * refreshed as create is.
+ */
 export function useUpdateChannel(orgId: string, cid: string) {
   const queryClient = useQueryClient();
   return useMutation({
