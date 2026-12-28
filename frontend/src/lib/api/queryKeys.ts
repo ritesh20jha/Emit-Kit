@@ -27,6 +27,11 @@ export const qk = {
     /** Every loaded page of audit rows for these filters. The filters are the key, so each view caches on its own; the cursor is not. */
     audit: (orgId: string, filters: Record<string, unknown>) => ["orgs", orgId, "audit", filters],
   },
+  /** The org's notification channels and rules. Rules cascade with their channel, so a channel change refreshes both. */
+  notifications: {
+    channels: (orgId: string) => ["orgs", orgId, "notification-channels"],
+    rules: (orgId: string) => ["orgs", orgId, "notification-rules"],
+  },
   vcsRepos: (orgId: string, q: string) => ["orgs", orgId, "vcs-repos", q],
   specCheck: (orgId: string, repo: string, path: string, branch: string) => [
     "orgs",

@@ -35,6 +35,7 @@ import { Route as AppRunsRunIdLogsRouteImport } from './routes/_app/runs/$runId/
 import { Route as AppOrgsOrgIdProjectsNewRouteImport } from './routes/_app/orgs/$orgId/projects/new'
 import { Route as AppOrgsOrgIdSettingsIndexRouteImport } from './routes/_app/orgs/$orgId/settings/index'
 import { Route as AppOrgsOrgIdSettingsInvitesRouteImport } from './routes/_app/orgs/$orgId/settings/invites'
+import { Route as AppOrgsOrgIdSettingsNotificationsRouteImport } from './routes/_app/orgs/$orgId/settings/notifications'
 import { Route as AppOrgsOrgIdSettingsTokensRouteImport } from './routes/_app/orgs/$orgId/settings/tokens'
 import { Route as AppProjectsIdSettingsIndexRouteImport } from './routes/_app/projects/$id/settings/index'
 import { Route as AppProjectsIdSettingsSourcesRouteImport } from './routes/_app/projects/$id/settings/sources'
@@ -170,6 +171,12 @@ const AppOrgsOrgIdSettingsInvitesRoute =
     path: '/invites',
     getParentRoute: () => AppOrgsOrgIdSettingsRoute,
   } as any)
+const AppOrgsOrgIdSettingsNotificationsRoute =
+  AppOrgsOrgIdSettingsNotificationsRouteImport.update({
+    id: '/notifications',
+    path: '/notifications',
+    getParentRoute: () => AppOrgsOrgIdSettingsRoute,
+  } as any)
 const AppOrgsOrgIdSettingsTokensRoute =
   AppOrgsOrgIdSettingsTokensRouteImport.update({
     id: '/tokens',
@@ -214,6 +221,7 @@ export interface FileRoutesByFullPath {
   '/runs/$runId/': typeof AppRunsRunIdIndexRoute
   '/orgs/$orgId/projects/new': typeof AppOrgsOrgIdProjectsNewRoute
   '/orgs/$orgId/settings/invites': typeof AppOrgsOrgIdSettingsInvitesRoute
+  '/orgs/$orgId/settings/notifications': typeof AppOrgsOrgIdSettingsNotificationsRoute
   '/orgs/$orgId/settings/tokens': typeof AppOrgsOrgIdSettingsTokensRoute
   '/projects/$id/settings/sources': typeof AppProjectsIdSettingsSourcesRoute
   '/orgs/$orgId/settings/': typeof AppOrgsOrgIdSettingsIndexRoute
@@ -240,6 +248,7 @@ export interface FileRoutesByTo {
   '/runs/$runId': typeof AppRunsRunIdIndexRoute
   '/orgs/$orgId/projects/new': typeof AppOrgsOrgIdProjectsNewRoute
   '/orgs/$orgId/settings/invites': typeof AppOrgsOrgIdSettingsInvitesRoute
+  '/orgs/$orgId/settings/notifications': typeof AppOrgsOrgIdSettingsNotificationsRoute
   '/orgs/$orgId/settings/tokens': typeof AppOrgsOrgIdSettingsTokensRoute
   '/projects/$id/settings/sources': typeof AppProjectsIdSettingsSourcesRoute
   '/orgs/$orgId/settings': typeof AppOrgsOrgIdSettingsIndexRoute
@@ -272,6 +281,7 @@ export interface FileRoutesById {
   '/_app/runs/$runId/': typeof AppRunsRunIdIndexRoute
   '/_app/orgs/$orgId/projects/new': typeof AppOrgsOrgIdProjectsNewRoute
   '/_app/orgs/$orgId/settings/invites': typeof AppOrgsOrgIdSettingsInvitesRoute
+  '/_app/orgs/$orgId/settings/notifications': typeof AppOrgsOrgIdSettingsNotificationsRoute
   '/_app/orgs/$orgId/settings/tokens': typeof AppOrgsOrgIdSettingsTokensRoute
   '/_app/projects/$id/settings/sources': typeof AppProjectsIdSettingsSourcesRoute
   '/_app/orgs/$orgId/settings/': typeof AppOrgsOrgIdSettingsIndexRoute
@@ -304,6 +314,7 @@ export interface FileRouteTypes {
     | '/runs/$runId/'
     | '/orgs/$orgId/projects/new'
     | '/orgs/$orgId/settings/invites'
+    | '/orgs/$orgId/settings/notifications'
     | '/orgs/$orgId/settings/tokens'
     | '/projects/$id/settings/sources'
     | '/orgs/$orgId/settings/'
@@ -330,6 +341,7 @@ export interface FileRouteTypes {
     | '/runs/$runId'
     | '/orgs/$orgId/projects/new'
     | '/orgs/$orgId/settings/invites'
+    | '/orgs/$orgId/settings/notifications'
     | '/orgs/$orgId/settings/tokens'
     | '/projects/$id/settings/sources'
     | '/orgs/$orgId/settings'
@@ -361,6 +373,7 @@ export interface FileRouteTypes {
     | '/_app/runs/$runId/'
     | '/_app/orgs/$orgId/projects/new'
     | '/_app/orgs/$orgId/settings/invites'
+    | '/_app/orgs/$orgId/settings/notifications'
     | '/_app/orgs/$orgId/settings/tokens'
     | '/_app/projects/$id/settings/sources'
     | '/_app/orgs/$orgId/settings/'
@@ -557,6 +570,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgsOrgIdSettingsInvitesRouteImport
       parentRoute: typeof AppOrgsOrgIdSettingsRoute
     }
+    '/_app/orgs/$orgId/settings/notifications': {
+      id: '/_app/orgs/$orgId/settings/notifications'
+      path: '/notifications'
+      fullPath: '/orgs/$orgId/settings/notifications'
+      preLoaderRoute: typeof AppOrgsOrgIdSettingsNotificationsRouteImport
+      parentRoute: typeof AppOrgsOrgIdSettingsRoute
+    }
     '/_app/orgs/$orgId/settings/tokens': {
       id: '/_app/orgs/$orgId/settings/tokens'
       path: '/tokens'
@@ -642,12 +662,15 @@ const AppRunsRunIdRouteWithChildren = AppRunsRunIdRoute._addFileChildren(
 
 interface AppOrgsOrgIdSettingsRouteChildren {
   AppOrgsOrgIdSettingsInvitesRoute: typeof AppOrgsOrgIdSettingsInvitesRoute
+  AppOrgsOrgIdSettingsNotificationsRoute: typeof AppOrgsOrgIdSettingsNotificationsRoute
   AppOrgsOrgIdSettingsTokensRoute: typeof AppOrgsOrgIdSettingsTokensRoute
   AppOrgsOrgIdSettingsIndexRoute: typeof AppOrgsOrgIdSettingsIndexRoute
 }
 
 const AppOrgsOrgIdSettingsRouteChildren: AppOrgsOrgIdSettingsRouteChildren = {
   AppOrgsOrgIdSettingsInvitesRoute: AppOrgsOrgIdSettingsInvitesRoute,
+  AppOrgsOrgIdSettingsNotificationsRoute:
+    AppOrgsOrgIdSettingsNotificationsRoute,
   AppOrgsOrgIdSettingsTokensRoute: AppOrgsOrgIdSettingsTokensRoute,
   AppOrgsOrgIdSettingsIndexRoute: AppOrgsOrgIdSettingsIndexRoute,
 }
