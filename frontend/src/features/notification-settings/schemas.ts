@@ -51,7 +51,10 @@ const EMAIL_COUNT_MESSAGE = "Use at most 10 addresses.";
 const EMAIL_REQUIRED = "Enter at least one email address.";
 const WEBHOOK_REQUIRED = "Enter the webhook URL.";
 
-/** The address list as the server stores it: each part trimmed and the parts joined with commas. Empty parts are left for the address check to refuse. */
+/**
+ * The address list as the server stores it: each part trimmed and the parts joined with commas. Empty parts are left
+ * for the address check to refuse.
+ */
 function normaliseEmails(target: string): string {
   return target
     .split(",")
@@ -82,7 +85,8 @@ function isWebhookUrl(text: string, host: string, prefix: string): boolean {
   const authority = /^https:\/\/([^/?#]*)/i.exec(text)?.[1] ?? "";
   if (url.protocol !== "https:" || authority.toLowerCase() !== host) return false;
   const rest = text.slice("https://".length + authority.length);
-  if (!WEBHOOK_TEXT.test(rest)) return false;
+  // java.net.URI refuses a % that is not two hex digits anywhere in the URL, so the query is checked too.
+  if (!WEBHOOK_TEXT.test(rest) || /%(?![0-9A-Fa-f]{2})/.test(rest)) return false;
   const path = decodePath(rest.split("?")[0] ?? "");
   if (path === null || !path.startsWith(prefix) || path.length === prefix.length) return false;
   return path.split("/").every((segment) => segment !== "." && segment !== "..");

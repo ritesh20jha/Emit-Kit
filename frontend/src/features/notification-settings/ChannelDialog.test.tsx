@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -368,6 +368,10 @@ describe("channel dialog rules and state", () => {
       "https://hooks.slack.com/services/%2e%2e%2Fb",
       "https://hooks.slack.com/services/%zz/x",
       "https://hoo\u212As.slack.com/services/x",
+      "https://hooks.slack.com/services/a?x=%zz",
+      "https://hooks.slack.com/services/a?x=%",
+      "https://hooks.slack.com/services/a?%2",
+      "https://hooks.slack.com/services/a#frag",
     ];
     for (const url of refused) {
       await user.clear(within(dialog).getByLabelText("Webhook URL"));
@@ -615,6 +619,40 @@ describe("channel dialog rules and state", () => {
     expect(store.posts[0]).toMatchObject({ target: SLACK_URL });
   });
 
+  it("failedEdit_replacingTheWebhook_dropsTheUrlFromTheCache", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const store = serve();
+    const replaced = "https://hooks.slack.com/services/T9/B9/replaced";
+    let attempts = 0;
+    // The first PATCH is refused. Returning nothing passes the retry to the store above.
+    server.use(
+      http.patch(CHANNEL_PATH, () => {
+        attempts += 1;
+        return attempts === 1 ? HttpResponse.json(SLACK_REJECTED, { status: 400 }) : undefined;
+      }),
+    );
+    const router = renderRoute(ROUTE);
+    const client = router.options.context.queryClient;
+    const dialog = await openEdit(user, "eng-alerts");
+    await user.click(within(dialog).getByRole("button", { name: "Replace" }));
+    await user.type(within(dialog).getByLabelText("Webhook URL"), replaced);
+    await submit(user, dialog, "Save");
+
+    expect(await screen.findByText(SLACK_REJECTED.detail)).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Webhook URL")).toHaveValue(replaced);
+    await waitFor(() => {
+      const held = JSON.stringify(client.getMutationCache().getAll().map((mutation) => mutation.state.variables ?? null));
+      expect(held).not.toContain("T9/B9/replaced");
+    });
+
+    await submit(user, dialog, "Save");
+    expect(await screen.findByText("Channel saved")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(store.patches).toHaveLength(1);
+    expect(store.patches[0]).toEqual({ cid: "c2", body: { target: replaced } });
+  });
+
   it("doubleSubmit_sendsOneRequest", async () => {
     const user = userEvent.setup();
     signedIn();
@@ -639,8 +677,12 @@ describe("channel dialog rules and state", () => {
     await user.type(within(dialog).getByLabelText("Name"), "eng-alerts");
     await user.type(within(dialog).getByLabelText("Webhook URL"), SLACK_URL);
 
+    // Two clicks on Save, then a submit of the form itself. The submit button sits in the footer, outside the form,
+    // so Enter in a field would not reach it; the form's own submit event is what a second save looks like.
     await user.dblClick(within(dialog).getByRole("button", { name: "Add channel" }));
-    await user.type(within(dialog).getByLabelText("Name"), "{Enter}");
+    const form = dialog.querySelector("form");
+    if (form === null) throw new Error("the dialog has no form");
+    fireEvent.submit(form);
     await waitFor(() => expect(arrivals).toBe(1));
     // Give any second submit time to reach the request.
     await new Promise((resolve) => setTimeout(resolve, 100));
