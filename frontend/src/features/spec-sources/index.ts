@@ -5,7 +5,6 @@ export {
   DEFAULT_SOURCE,
   parseSourceSearch,
   selectedSourceSlug,
-  sourceSearchSchema,
   switchSource,
   withSource,
 } from "./source-param";
