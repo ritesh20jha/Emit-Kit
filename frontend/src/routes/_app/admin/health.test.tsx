@@ -2,6 +2,7 @@ import { screen } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { beforeEach, expect, it } from "vitest";
 import type { components } from "@/lib/api/generated/schema";
+import { adminHealthHandler } from "@/test/msw/handlers/admin";
 import { defaultMe } from "@/test/msw/handlers/me";
 import { server } from "@/test/msw/server";
 import { renderRoute, stubViewport } from "@/test/renderRoute";
@@ -29,6 +30,7 @@ it.each([
 
 it("renders the page for a platform admin with OPS_HEALTH on", async () => {
   signedIn(true, ["OPS_HEALTH"]);
+  server.use(adminHealthHandler);
   renderRoute("/admin/health");
 
   expect(await screen.findByRole("heading", { name: "Health" })).toBeInTheDocument();
