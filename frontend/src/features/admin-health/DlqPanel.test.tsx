@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { onlineManager } from "@tanstack/react-query";
 import { errorMessages } from "@/lib/api/errorMessages";
 import type { components } from "@/lib/api/generated/schema";
 import {
@@ -75,6 +76,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  onlineManager.setOnline(true);
 });
 
 it("lists a dead-lettered message with its run link, death reason and count", async () => {
@@ -118,9 +120,9 @@ it("requeue asks first, then posts the message id and says so", async () => {
   await userEvent.click(await screen.findByRole("button", { name: "Requeue message 3f9c0a1b" }));
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText("Requeue this job?")).toBeInTheDocument();
-  expect(
-    within(dialog).getByText("It goes back on the generation queue with its original payload."),
-  ).toBeInTheDocument();
+  expect(dialog).toHaveAccessibleDescription(
+    "It goes back on the generation queue with its original payload. Message 3f9c0a1b, run 01JXRUN1.",
+  );
   expect(bodies).toHaveLength(0);
 
   await userEvent.click(within(dialog).getByRole("button", { name: "Requeue" }));
@@ -148,9 +150,9 @@ it("discard confirms first, then posts to the discard route", async () => {
   await userEvent.click(await screen.findByRole("button", { name: "Discard message 3f9c0a1b" }));
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText("Discard this job?")).toBeInTheDocument();
-  expect(
-    within(dialog).getByText("It is removed from the queue and not run again. This cannot be undone."),
-  ).toBeInTheDocument();
+  expect(dialog).toHaveAccessibleDescription(
+    "It is removed from the queue and not run again. This cannot be undone. Message 3f9c0a1b, run 01JXRUN1.",
+  );
 
   await userEvent.click(within(dialog).getByRole("button", { name: "Discard" }));
   expect(await screen.findByText("Message discarded.")).toBeInTheDocument();
@@ -396,3 +398,71 @@ it("when a poll drops the row and the user then cancels, focus lands on the pane
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Dead-letter queue" })).toHaveFocus());
 });
+
+it("a dialog for a message with no run names only the message", async () => {
+  serveAction(DISCARD_PATH);
+  renderRoute("/admin/health");
+
+  await userEvent.click(await screen.findByRole("button", { name: "Discard message b71d2e4f" }));
+  expect(await screen.findByRole("dialog")).toHaveAccessibleDescription(
+    "It is removed from the queue and not run again. This cannot be undone. Message b71d2e4f.",
+  );
+});
+
+it("the list asks for the generation dead-letter queue", async () => {
+  const queues: (string | null)[] = [];
+  server.use(
+    http.get(DLQ_PATH, ({ request }) => {
+      queues.push(new URL(request.url).searchParams.get("queue"));
+      return HttpResponse.json(dlqFixture);
+    }),
+  );
+  renderRoute("/admin/health");
+
+  await screen.findByRole("row", { name: /3f9c0a1b/ });
+  expect(queues[0]).toBe("generation.dlq");
+});
+
+it("a discard made offline fails at once and is not sent again after reconnecting", async () => {
+  const bodies: unknown[] = [];
+  server.use(
+    http.post(DISCARD_PATH, async ({ request }) => {
+      bodies.push(await request.json());
+      return HttpResponse.error();
+    }),
+  );
+  renderRoute("/admin/health");
+
+  await userEvent.click(await screen.findByRole("button", { name: "Discard message 3f9c0a1b" }));
+  onlineManager.setOnline(false);
+  await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Discard" }));
+
+  expect(await screen.findByText("Something went wrong. Try again.")).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(bodies).toHaveLength(1);
+
+  onlineManager.setOnline(true);
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  expect(bodies).toHaveLength(1);
+});
+
+it("a poll made offline shows the refresh line rather than old numbers passing as current", async () => {
+  let offline = false;
+  server.use(
+    http.get(DLQ_PATH, () => (offline ? HttpResponse.error() : HttpResponse.json(dlqFixture))),
+  );
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  renderRoute("/admin/health");
+  await screen.findByRole("row", { name: /3f9c0a1b/ });
+
+  offline = true;
+  onlineManager.setOnline(false);
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+
+  const section = await dlqSection();
+  expect(await within(section).findByRole("alert")).toHaveTextContent(
+    "Could not refresh. Showing the last data received.",
+  );
+  expect(within(section).getByRole("row", { name: /3f9c0a1b/ })).toBeInTheDocument();
+});
+

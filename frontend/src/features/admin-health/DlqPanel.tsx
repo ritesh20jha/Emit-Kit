@@ -10,6 +10,9 @@ import { usePolledQuery } from "./usePolledQuery";
 
 type ActionKind = "requeue" | "discard";
 
+/** The first 8 characters of a message id: what the list and the dialogs name the message by. */
+const shortId = (messageId: string) => messageId.slice(0, 8);
+
 /** The action being confirmed. The message is copied in, so a poll that drops its row does not break the dialog. */
 interface DlqAction {
   kind: ActionKind;
@@ -93,7 +96,21 @@ export function DlqPanel() {
           open
           onOpenChange={closeDialog}
           title={COPY[action.kind].title}
-          description={COPY[action.kind].description}
+          description={
+            // Phrasing content only: Radix renders the description as a <p>.
+            <>
+              {COPY[action.kind].description}{" "}
+              <span>
+                Message <code className="font-mono text-xs">{shortId(action.message.messageId)}</code>
+                {action.message.runId && (
+                  <>
+                    , run <code className="font-mono text-xs">{action.message.runId}</code>
+                  </>
+                )}
+                .
+              </span>
+            </>
+          }
           confirmLabel={COPY[action.kind].confirm}
           tone={action.kind === "discard" ? "danger" : "default"}
           onConfirm={() => confirm(action)}
@@ -132,8 +149,8 @@ function MessagesTable({ messages, onAction }: MessagesTableProps) {
 }
 
 function MessageRow({ message, onAction }: { message: DlqMessageView } & Pick<MessagesTableProps, "onAction">) {
-  // The first 8 characters are what the row shows, so the button labels name the same message.
-  const short = message.messageId.slice(0, 8);
+  // The button labels name the message by the same 8 characters the row shows.
+  const short = shortId(message.messageId);
   return (
     <Tr>
       <Td className="font-mono text-xs whitespace-nowrap">{short}</Td>

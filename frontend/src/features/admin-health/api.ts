@@ -16,7 +16,9 @@ export const DLQ_QUEUE = "generation.dlq";
  * Both operator queries refresh every 10 s while the tab is visible, and stop in the background so an idle operator
  * tab does not poll.
  */
-const POLLING = { refetchInterval: 10_000, refetchIntervalInBackground: false } as const;
+// Sent even while the browser is offline. A paused poll reports no error, so an offline page would keep old numbers
+// on screen without the refresh line.
+const POLLING = { refetchInterval: 10_000, refetchIntervalInBackground: false, networkMode: "always" } as const;
 
 /** The platform health snapshot that feeds every panel. */
 export const healthQuery = queryOptions({
@@ -53,6 +55,9 @@ interface DlqActionInput {
  */
 function dlqOutcome(queryClient: QueryClient, success: string) {
   return {
+    // Sent even while offline. A paused mutation would leave the dialog pending, then send the action on reconnect
+    // after the operator had moved on.
+    networkMode: "always" as const,
     onSuccess: () => {
       toast.success(success);
     },
