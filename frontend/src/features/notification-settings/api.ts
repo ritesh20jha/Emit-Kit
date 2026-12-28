@@ -6,6 +6,8 @@ import { qk } from "@/lib/api/queryKeys";
 import { toast } from "@/ui";
 
 export type Channel = components["schemas"]["ChannelResponse"];
+export type ChannelRequest = components["schemas"]["ChannelRequest"];
+export type ChannelPatchRequest = components["schemas"]["ChannelPatchRequest"];
 
 export function channelsQuery(orgId: string) {
   return queryOptions({
@@ -59,6 +61,53 @@ export function useTestChannel(orgId: string) {
     onSuccess: () => {
       toast.success("Test sent");
       void queryClient.invalidateQueries({ queryKey: qk.notifications.channels(orgId) });
+    },
+  });
+}
+
+/**
+ * Creates a channel. The body holds a webhook URL, a secret, so the mutation is dropped once it settles (gcTime 0,
+ * and the dialog resets it). The list is read again before the promise settles, so the dialog closes onto it.
+ */
+export function useCreateChannel(orgId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: ChannelRequest): Promise<Channel> => {
+      const { data, error, response } = await api.POST("/orgs/{orgId}/notification-channels", {
+        params: { path: { orgId } },
+        body,
+      });
+      if (!response.ok) throw toAppError(response, error);
+      return data as Channel;
+    },
+    gcTime: 0,
+    onError: (error) => {
+      toast.error(failureFeedback(error));
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: qk.notifications.channels(orgId) });
+    },
+  });
+}
+
+/** Changes a channel. The body holds only the fields that changed, and a webhook URL only when one was typed. Same gcTime and refresh as create. */
+export function useUpdateChannel(orgId: string, cid: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: ChannelPatchRequest): Promise<Channel> => {
+      const { data, error, response } = await api.PATCH("/orgs/{orgId}/notification-channels/{cid}", {
+        params: { path: { orgId, cid } },
+        body,
+      });
+      if (!response.ok) throw toAppError(response, error);
+      return data as Channel;
+    },
+    gcTime: 0,
+    onError: (error) => {
+      toast.error(failureFeedback(error));
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: qk.notifications.channels(orgId) });
     },
   });
 }

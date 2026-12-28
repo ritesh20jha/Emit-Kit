@@ -21,8 +21,9 @@ import { CHANNEL_KIND_LABEL } from "./schemas";
 
 export interface ChannelListProps {
   orgId: string;
-  onAdd: () => void;
-  onEdit: (channel: Channel) => void;
+  /** Each opener is passed with the action, so the dialog can return focus to it. */
+  onAdd: (opener: HTMLElement) => void;
+  onEdit: (channel: Channel, opener: HTMLElement) => void;
   /** Where focus goes after a confirmed delete. The row is gone by then; the heading is always there. */
   headingRef: RefObject<HTMLHeadingElement | null>;
 }
@@ -38,7 +39,7 @@ export function ChannelList({ orgId, onAdd, onEdit, headingRef }: ChannelListPro
   const [deleting, setDeleting] = useState<Channel | null>(null);
   // Where focus goes when the delete dialog closes: the opener on cancel, the heading after a confirm.
   const returnFocus = useRef<HTMLElement | null>(null);
-  const addButton = <Button onClick={onAdd}>Add channel</Button>;
+  const addButton = <Button onClick={(event) => onAdd(event.currentTarget)}>Add channel</Button>;
 
   function openDelete(channel: Channel, opener: HTMLButtonElement) {
     returnFocus.current = opener;
@@ -127,7 +128,7 @@ export function ChannelListSkeleton() {
 interface ChannelTableProps {
   channels: Channel[];
   orgId: string;
-  onEdit: (channel: Channel) => void;
+  onEdit: (channel: Channel, opener: HTMLElement) => void;
   onDelete: (channel: Channel, opener: HTMLButtonElement) => void;
 }
 
@@ -184,7 +185,7 @@ function ChannelTable({ channels, orgId, onEdit, onDelete }: ChannelTableProps) 
 interface ChannelActionsProps {
   orgId: string;
   channel: Channel;
-  onEdit: (channel: Channel) => void;
+  onEdit: (channel: Channel, opener: HTMLElement) => void;
   onDelete: (channel: Channel, opener: HTMLButtonElement) => void;
 }
 
@@ -193,7 +194,7 @@ function ChannelActions({ orgId, channel, onEdit, onDelete }: ChannelActionsProp
   const test = useTestChannel(orgId);
   return (
     <span className="inline-flex flex-wrap justify-end gap-1">
-      <Button variant="ghost" size="sm" aria-label={`Edit ${channel.name}`} onClick={() => onEdit(channel)}>
+      <Button variant="ghost" size="sm" aria-label={`Edit ${channel.name}`} onClick={(event) => onEdit(channel, event.currentTarget)}>
         Edit
       </Button>
       <Button

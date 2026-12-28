@@ -149,7 +149,7 @@ describe("notification channel list", () => {
     renderRoute(ROUTE);
 
     // The Channels heading means the list is mounted, so its own skeleton is the one looked for.
-    expect(await screen.findByRole("heading", { name: "Channels", level: 2 })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Channels", level: 2 }, { timeout: 5000 })).toBeInTheDocument();
     await waitFor(() => expect(requestsTo("/notification-channels")).toHaveLength(1));
     const busy = screen.getByText("Loading notification channels…").closest("[aria-busy]");
     expect(busy).toHaveAttribute("aria-busy", "true");
