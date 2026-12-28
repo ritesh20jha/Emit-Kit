@@ -1,3 +1,4 @@
+// Keep zod out of this file: the route file loads it up front, and zod is outside the initial bundle budget.
 /** The slug of the project's default source. It never appears in the URL. */
 export const DEFAULT_SOURCE = "default";
 
@@ -5,8 +6,8 @@ const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
 /**
  * Reads the source from the URL for a route's `validateSearch`. The router reads each search value as JSON, so
- * `?source=2024` arrives as a number; numbers and booleans are read as text first. An invalid value becomes undefined,
- * which means the default source. The key is always there, so the router replaces an invalid value in the URL.
+ * `?source=2024` arrives as a number. Numbers and booleans are read as text first. An invalid value becomes
+ * undefined, which means the default source. The key is always there, so the router replaces an invalid value.
  */
 export function parseSourceSearch(search: Record<string, unknown>): { source?: string } {
   const value = search.source;

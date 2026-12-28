@@ -18,3 +18,8 @@ export function relativeTime(iso: string, now = Date.now()): string {
 export function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString("en", { dateStyle: "medium" });
 }
+
+/** A calendar date and local time, such as "Nov 10, 2026, 3:30 PM". The reader's zone, not the stored UTC instant. */
+export function formatDateTime(iso: string): string {
+  return new Date(iso).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" });
+}

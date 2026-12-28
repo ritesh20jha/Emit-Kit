@@ -74,6 +74,12 @@ export const qk = {
     /** One day-by-day report. projectId is "all" when the report covers every project. */
     report: (orgId: string, projectId: string, from: string, to: string) => ["orgs", orgId, "analytics", projectId, from, to],
   },
+  /** The operator health page: queues, workers, sandbox slots and GitHub quota. */
+  admin: {
+    health: ["admin", "health"],
+    /** One dead-letter queue's messages. The queue is the key, so each queue caches on its own. */
+    dlq: (queue: string) => ["admin", "dlq", queue],
+  },
   /** Lint issues for one text. The text is the key, so an unchanged text is linted once. */
   lint: (content: string) => ["lint", content],
   /** Browser-side validation findings for one text. */

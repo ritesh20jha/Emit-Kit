@@ -1,3 +1,4 @@
+// Keep zod out of this file: the route file loads it up front, and zod is outside the initial bundle budget.
 /** The config page's URL search. `welcome=1` comes from the new-project wizard and shows the outputs prompt. */
 export interface ConfigSearch {
   welcome?: 1;
