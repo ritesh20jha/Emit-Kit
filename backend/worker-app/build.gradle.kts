@@ -67,6 +67,8 @@ dependencies {
 tasks.named("bootJar") { enabled = true }
 
 tasks.withType<Test>().configureEach {
+    // SandboxPropertiesTest reads the toolchain VERSION file, so a bump must rerun the test.
+    inputs.file(rootProject.file("../deploy/docker/toolchain/VERSION"))
     providers.systemProperty("sandbox.runtime").orNull?.let { systemProperty("sandbox.runtime", it) }
     providers.systemProperty("sandbox.docker-host").orNull?.let { systemProperty("sandbox.docker-host", it) }
     providers.systemProperty("e2e.required").orNull?.let { systemProperty("e2e.required", it) }

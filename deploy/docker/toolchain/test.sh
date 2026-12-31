@@ -5,7 +5,10 @@
 # 2. Go and .NET are locked offline (GOPROXY=off, NuGet source is only /opt/nuget/feed).
 # 3. The baseline ruff config is active: UP-style code passes, correctness errors fail.
 # 4. The real check.sh contract passes on TypeScript, Python, Java, Go, C# and Kotlin fixtures, all offline.
-# 5. dotnet restore of a package the local feed lacks fails at once with NU1101 (no network lookup).
+# 5. dotnet restore of a package the local feed lacks (Serilog 4.0.0) fails at once with NU1101 (no network lookup).
+# 6. GEN-29: generated SDK tests run offline under the worker's real limits (--network none --read-only, 1 CPU,
+#    1 GiB, 256 pids, tmpfs /work). Every check and test entry exits 0, all six test tools are present, and a failing
+#    pytest test fails its entry with the test name in the output. RUNTIME=runsc runs section 6 under gVisor.
 set -eu
 
 IMAGE=${IMAGE:-emitkit/toolchain:test}
@@ -166,11 +169,238 @@ jq -e '(.results | length == 13) and all(.results[]; .exitCode == 0)' "$WORK/rep
 }
 jq -r '.results[] | "\(.tool) \(.dir) exit=\(.exitCode)"' "$WORK/report.json"
 
+echo "== generated SDK tests: six runners pass offline under the worker's limits"
+# put PATH: writes stdin to PATH, creating its directory. The fixtures mirror the generated layout (GEN-26..GEN-28).
+put() { mkdir -p "$(dirname "$1")" && cat > "$1"; }
+# py_sdk ROOT WANT: the python fixture under ROOT/src, asserting one() == WANT (WANT=2 is the failing case).
+py_sdk() {
+  put "$1/src/sdk/python/pyproject.toml" <<'EOF'
+[project]
+name = "emitkit-demo"
+version = "0.1.0"
+EOF
+  put "$1/src/sdk/python/emitkit_demo/__init__.py" <<'EOF'
+def one() -> int:
+    return 1
+EOF
+  put "$1/src/sdk/python/tests/test_one.py" <<EOF
+from emitkit_demo import one
+
+
+def test_one() -> None:
+    assert one() == $2
+EOF
+}
+# run_worker DIR : runs check.sh on DIR/in.tar under the worker's real limits and prints report.json on stdout.
+# RUNTIME (optional) selects the container runtime, e.g. RUNTIME=runsc; the default is runc.
+run_worker() {
+  docker run --rm ${RUNTIME:+--runtime="$RUNTIME"} --network none --read-only --user 10001 \
+    --tmpfs /work:rw,exec,size=512m,uid=10001 --cpus 1 --memory 1g --memory-swap 1g --pids-limit 256 \
+    -v "$1:/input:ro" --entrypoint sh "$IMAGE" \
+    -c 'cp /input/in.tar /work/in.tar && check.sh; rc=$?; cat /work/report.json 2>/dev/null; exit $rc'
+}
+
+GEN=$WORK/gen
+mkdir -p "$GEN/stage"
+put "$GEN/stage/src/sdk/typescript/package.json" <<'EOF'
+{"type": "module"}
+EOF
+put "$GEN/stage/src/sdk/typescript/tsconfig.json" <<'EOF'
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "noEmit": true
+  },
+  "include": ["."]
+}
+EOF
+put "$GEN/stage/src/sdk/typescript/index.ts" <<'EOF'
+export const one = 1;
+EOF
+put "$GEN/stage/src/sdk/typescript/test/one.test.ts" <<'EOF'
+import { it, expect } from "vitest";
+import { one } from "../index.js";
+
+it("returns one", () => {
+  expect(one).toBe(1);
+});
+EOF
+py_sdk "$GEN/stage" 1
+put "$GEN/stage/src/sdk/java/pom.xml" <<'EOF'
+<project/>
+EOF
+put "$GEN/stage/src/sdk/java/src/main/java/demo/Foo.java" <<'EOF'
+package demo;
+
+public final class Foo {
+  private Foo() {}
+
+  public static int one() {
+    return 1;
+  }
+}
+EOF
+put "$GEN/stage/src/sdk/java/src/test/java/demo/FooTest.java" <<'EOF'
+package demo;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import org.junit.jupiter.api.Test;
+
+class FooTest {
+  @Test
+  void one() {
+    assertEquals(1, Foo.one());
+  }
+}
+EOF
+put "$GEN/stage/src/sdk/go/go.mod" <<'EOF'
+module example.com/demo
+
+go 1.23
+EOF
+put "$GEN/stage/src/sdk/go/one.go" <<'EOF'
+package demo
+
+// One returns 1.
+func One() int {
+	return 1
+}
+EOF
+put "$GEN/stage/src/sdk/go/one_test.go" <<'EOF'
+package demo
+
+import "testing"
+
+func TestOne(t *testing.T) {
+	if One() != 1 {
+		t.Fatal("One() != 1")
+	}
+}
+EOF
+put "$GEN/stage/src/sdk/csharp/Demo.csproj" <<'EOF'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="tests/**" />
+  </ItemGroup>
+</Project>
+EOF
+put "$GEN/stage/src/sdk/csharp/One.cs" <<'EOF'
+namespace Demo;
+
+public static class One
+{
+    public static int Value() => 1;
+}
+EOF
+put "$GEN/stage/src/sdk/csharp/tests/X.Tests/X.Tests.csproj" <<'EOF'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Demo.csproj" />
+  </ItemGroup>
+</Project>
+EOF
+put "$GEN/stage/src/sdk/csharp/tests/X.Tests/OneTests.cs" <<'EOF'
+using Demo;
+using Xunit;
+
+public class OneTests
+{
+    [Fact]
+    public void ReturnsOne() => Assert.Equal(1, One.Value());
+}
+EOF
+put "$GEN/stage/src/sdk/kotlin/build.gradle.kts" <<'EOF'
+plugins { kotlin("jvm") version "2.1.0" }
+EOF
+put "$GEN/stage/src/sdk/kotlin/src/main/kotlin/demo/Demo.kt" <<'EOF'
+package demo
+
+fun one(): Int = 1
+EOF
+put "$GEN/stage/src/sdk/kotlin/src/test/kotlin/demo/DemoTest.kt" <<'EOF'
+package demo
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.request.get
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.headersOf
+import kotlinx.coroutines.runBlocking
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class DemoTest {
+    @Test
+    fun mockEngineServesTheBody() = runBlocking {
+        val client = HttpClient(MockEngine { respond("one", headers = headersOf("Content-Type", "text/plain")) })
+        assertEquals("one", client.get("http://localhost/").bodyAsText())
+        assertEquals(1, one())
+    }
+}
+EOF
+printf 'typescript\npython\njava\ngo\ncsharp\nkotlin\n' > "$GEN/stage/languages.txt"
+printf 'typescript\npython\njava\ngo\ncsharp\nkotlin\n' > "$GEN/stage/tests.txt"
+tar -cf "$GEN/in.tar" -C "$GEN/stage" src languages.txt tests.txt
+chmod -R a+rX "$GEN"
+
+start=$(date +%s)
+rc=0
+out=$(run_worker "$GEN") || rc=$?
+echo "run took $(( $(date +%s) - start ))s (check.sh exit $rc)"
+want='["vitest","pytest","junit","go test","dotnet test","kotlin test"]'
+if ! printf '%s' "$out" | jq -e --argjson want "$want" '
+      . as $r
+      | (.results | length > 0) and all(.results[]; .exitCode == 0)
+      and all($want[]; . as $t | any($r.results[]; .tool == $t))' >/dev/null || [ "$rc" -ne 0 ]; then
+  printf '%s\n' "$out" | jq . >&2 2>/dev/null || printf '%s\n' "$out" >&2
+  echo "FAIL: not every generated-test check and test entry exited 0, or a test tool is missing (check.sh exit $rc)" >&2
+  exit 1
+fi
+printf '%s' "$out" | jq -r '.results[] | "\(.tool) \(.dir) exit=\(.exitCode)"'
+
+echo "== a failing generated pytest test fails its entry with the test name in the output"
+mkdir -p "$WORK/fail/stage"
+py_sdk "$WORK/fail/stage" 2
+printf 'python\n' > "$WORK/fail/stage/languages.txt"
+printf 'python\n' > "$WORK/fail/stage/tests.txt"
+tar -cf "$WORK/fail/in.tar" -C "$WORK/fail/stage" src languages.txt tests.txt
+chmod -R a+rX "$WORK/fail"
+rc=0
+out=$(run_worker "$WORK/fail") || rc=$?
+if ! printf '%s' "$out" | jq -e '
+      ([.results[] | select(.tool == "pytest")] | length == 1 and .[0].exitCode == 1 and (.[0].output | contains("test_one")))
+      and all(.results[] | select(.tool != "pytest"); .exitCode == 0)' >/dev/null || [ "$rc" -ne 0 ]; then
+  printf '%s\n' "$out" | jq . >&2 2>/dev/null || printf '%s\n' "$out" >&2
+  echo "FAIL: the failing pytest test did not fail its entry (check.sh exit $rc)" >&2
+  exit 1
+fi
+printf '%s' "$out" | jq -r '.results[] | "\(.tool) \(.dir) exit=\(.exitCode)"'
+
 echo "== dotnet restore never reaches for the network"
 mkdir -p "$WORK/nuget-neg" && chmod 777 "$WORK/nuget-neg"
-printf '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Newtonsoft.Json" Version="13.0.3" /></ItemGroup></Project>\n' > "$WORK/nuget-neg/Neg.csproj"
+# Serilog 4.0.0 is not in the feed: Microsoft.NET.Test.Sdk pulls Newtonsoft.Json into it, so that package would restore.
+printf '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Serilog" Version="4.0.0" /></ItemGroup></Project>\n' > "$WORK/nuget-neg/Neg.csproj"
 out=$(docker run --rm --network none --read-only --user 10001 -v "$WORK/nuget-neg:/w" --tmpfs /tmp --entrypoint sh "$IMAGE" \
   -c 'cd /w && NUGET_PACKAGES=/tmp/nuget DOTNET_CLI_HOME=/tmp/dotnet XDG_RUNTIME_DIR=/tmp timeout 60 dotnet restore --configfile /opt/nuget/nuget.config' 2>&1) && {
   echo "FAIL: restore of a missing package succeeded" >&2; exit 1; }
-echo "$out" | grep -q NU1101 || { echo "$out" >&2; echo "FAIL: expected NU1101 from the empty local feed" >&2; exit 1; }
+echo "$out" | grep -q NU1101 || { echo "$out" >&2; echo "FAIL: expected NU1101 from the local feed" >&2; exit 1; }
 echo "PASS"

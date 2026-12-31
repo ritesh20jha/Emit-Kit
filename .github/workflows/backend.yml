@@ -10,6 +10,7 @@ on:
       - 'frontend/package.json'
       - 'frontend/pnpm-lock.yaml'
       - 'frontend/src/lib/api/generated/**'
+      - 'deploy/docker/toolchain/VERSION'
       - '.github/workflows/backend.yml'
   push:
     branches: [main]
@@ -21,6 +22,7 @@ on:
       - 'frontend/package.json'
       - 'frontend/pnpm-lock.yaml'
       - 'frontend/src/lib/api/generated/**'
+      - 'deploy/docker/toolchain/VERSION'
       - '.github/workflows/backend.yml'
 
 permissions:
