@@ -98,7 +98,11 @@ final class KotlinTypeRenderer {
   /** The name of each inline schema that contains itself, so that it is named once. */
   private final Map<Schema, String> recursiveNames = new HashMap<>();
 
+  /** The most inline types one run may name, so that a runaway expansion fails fast. */
+  private static final int MAX_INLINE_TYPES = 10_000;
+
   private int next;
+  private int inlineTypes;
 
   /**
    * Names every top-level schema before any inline type is named. {@code taken} starts with the
@@ -249,6 +253,10 @@ final class KotlinTypeRenderer {
       return modelRef(recursiveNames.get(schema), use);
     }
     String name = claim(Objects.requireNonNull(hint, "hint"));
+    if (++inlineTypes > MAX_INLINE_TYPES) {
+      throw new IllegalStateException(
+          "more than " + MAX_INLINE_TYPES + " inline types; the last one claimed was " + name);
+    }
     if (recursive) {
       recursiveNames.put(schema, name);
     }
@@ -278,42 +286,21 @@ final class KotlinTypeRenderer {
   }
 
   /**
-   * The inline schemas that rendering {@code schema} expands into: its property values, its items,
-   * its additional values, and the content of the allOf parts it merges. A ref that names another
-   * type is left out, but the ref of an allOf that merges is followed to the object it names.
+   * The schemas that rendering {@code schema} expands into. The properties come from {@link
+   * #propsOf}, the same merge that {@link #renderDataClass} renders, so the walk and the rendering
+   * cannot disagree. A ref is followed only where {@code propsOf} merges it, and otherwise ends the
+   * walk, since it names a top-level type that is rendered on its own.
    */
   private List<Schema> expansion(Schema schema) {
-    List<Schema> out = new ArrayList<>();
-    switch (schema) {
-      case ObjectSchema o when o.properties().isEmpty() -> addInline(out, o.additionalProperties());
-      case ObjectSchema o -> o.properties().values().forEach(p -> addInline(out, p));
-      case ArraySchema a -> addInline(out, a.items());
-      case AllOfSchema a when a.parts().size() == 1 -> addInline(out, a.parts().get(0));
-      case AllOfSchema a -> {
-        for (Schema part : a.parts()) {
-          if (part instanceof RefSchema r) {
-            Schema target = target(r.name());
-            if (target instanceof ObjectSchema || target instanceof AllOfSchema) {
-              out.add(target);
-            }
-          } else {
-            out.add(part);
-          }
-        }
-      }
-      default -> {}
-    }
-    return out;
-  }
-
-  /**
-   * Adds {@code schema} unless it is absent or a ref, since a ref names a type rather than
-   * expanding.
-   */
-  private static void addInline(List<Schema> out, Schema schema) {
-    if (schema != null && !(schema instanceof RefSchema)) {
-      out.add(schema);
-    }
+    return switch (schema) {
+      case ArraySchema a -> List.of(a.items());
+      case AllOfSchema a when a.parts().size() == 1 -> List.of(a.parts().get(0));
+      case ObjectSchema o when o.properties().isEmpty() ->
+          o.additionalProperties() == null ? List.of() : List.of(o.additionalProperties());
+      case ObjectSchema o -> List.copyOf(propsOf(o).properties().values());
+      case AllOfSchema a -> List.copyOf(propsOf(a).properties().values());
+      default -> List.of();
+    };
   }
 
   /**

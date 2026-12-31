@@ -390,6 +390,65 @@ class KotlinSdkGeneratorTest {
   }
 
   @Test
+  @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void recursionThroughARefToAWrapperIsFoundAndNamedOnce() {
+    ApiModel model =
+        model(
+            named(
+                "Node",
+                object(
+                    named("child", allOf(ref("OptionalNode"), object(named("extra", string()))))),
+                "OptionalNode",
+                new AllOfSchema(List.of(ref("Node")), true, null)));
+
+    var files = generator.generate(model, ctx());
+    assertThat(content(files, SRC + "model/NodeChild.kt"))
+        .contains("data class NodeChild(", "val child: NodeChild? = null,");
+    assertThat(relativePaths(model))
+        .filteredOn(path -> path.startsWith("model/"))
+        .containsExactlyInAnyOrder("model/Node.kt", "model/OptionalNode.kt", "model/NodeChild.kt");
+  }
+
+  @Test
+  @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void recursionThroughARefToAnAliasIsFoundAndNamedOnce() {
+    ApiModel model =
+        model(
+            named(
+                "Node",
+                object(named("child", allOf(ref("Alias"), object(named("extra", string()))))),
+                "Alias",
+                ref("Node")));
+
+    var files = generator.generate(model, ctx());
+    assertThat(content(files, SRC + "model/NodeChild.kt"))
+        .contains("data class NodeChild(", "val child: NodeChild? = null,");
+    assertThat(relativePaths(model))
+        .filteredOn(path -> path.startsWith("model/"))
+        .containsExactlyInAnyOrder("model/Node.kt", "model/Alias.kt", "model/NodeChild.kt");
+  }
+
+  @Test
+  @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void nonRecursiveCompositionPastTheInlineTypeLimitFailsWithAMessage() {
+    Map<String, Schema> schemas = new LinkedHashMap<>();
+    for (int i = 0; i < 15; i++) {
+      schemas.put(
+          "L" + i,
+          object(
+              named(
+                  "a", allOf(ref("L" + (i + 1)), object(named("x", string()))),
+                  "b", allOf(ref("L" + (i + 1)), object(named("y", string()))))));
+    }
+    schemas.put("L15", object(named("x", string())));
+    ApiModel model = model(schemas);
+
+    assertThatThrownBy(() -> generator.generate(model, ctx()))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("10000 inline types");
+  }
+
+  @Test
   void wrappedStringEnumIsAnEnumClassNamedAfterTheAlias() {
     ApiModel model = model(named("Shade", allOf(enumOf(PrimitiveType.STRING, "a", "b"))));
 
