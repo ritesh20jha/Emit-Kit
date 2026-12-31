@@ -4,6 +4,7 @@ package petssdk
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
@@ -26,37 +27,37 @@ type Author struct {
 }
 
 type BookInput struct {
-	Title     string     `json:"title"`
-	Subtitle  *string    `json:"subtitle,omitempty"`
-	AuthorIds []int64    `json:"authorIds"`
-	Genre     Genre      `json:"genre"`
-	Isbn      *string    `json:"isbn,omitempty"`
-	PageCount *int64     `json:"pageCount,omitempty"`
-	Price     *float64   `json:"price,omitempty"`
-	Keywords  []string   `json:"keywords,omitempty"`
-	Class     *string    `json:"class,omitempty"`
-	Default   *bool      `json:"default,omitempty"`
-	Import    *bool      `json:"import,omitempty"`
-	Format    BookFormat `json:"format,omitempty"`
+	Title     string      `json:"title"`
+	Subtitle  *string     `json:"subtitle,omitempty"`
+	AuthorIds []int64     `json:"authorIds"`
+	Genre     Genre       `json:"genre"`
+	Isbn      *string     `json:"isbn,omitempty"`
+	PageCount *int64      `json:"pageCount,omitempty"`
+	Price     *float64    `json:"price,omitempty"`
+	Keywords  []string    `json:"keywords,omitempty"`
+	Class     *string     `json:"class,omitempty"`
+	Default   *bool       `json:"default,omitempty"`
+	Import    *bool       `json:"import,omitempty"`
+	Format    *BookFormat `json:"format,omitempty"`
 }
 
 type Book struct {
-	Title     string     `json:"title"`
-	Subtitle  *string    `json:"subtitle,omitempty"`
-	AuthorIds []int64    `json:"authorIds"`
-	Genre     Genre      `json:"genre"`
-	Isbn      *string    `json:"isbn,omitempty"`
-	PageCount *int64     `json:"pageCount,omitempty"`
-	Price     *float64   `json:"price,omitempty"`
-	Keywords  []string   `json:"keywords,omitempty"`
-	Class     *string    `json:"class,omitempty"`
-	Default   *bool      `json:"default,omitempty"`
-	Import    *bool      `json:"import,omitempty"`
-	Format    BookFormat `json:"format,omitempty"`
-	Id        string     `json:"id"`
-	CreatedAt time.Time  `json:"createdAt"`
-	Copies    BookCopies `json:"copies"`
-	Authors   []Author   `json:"authors,omitempty"`
+	Title     string      `json:"title"`
+	Subtitle  *string     `json:"subtitle,omitempty"`
+	AuthorIds []int64     `json:"authorIds"`
+	Genre     Genre       `json:"genre"`
+	Isbn      *string     `json:"isbn,omitempty"`
+	PageCount *int64      `json:"pageCount,omitempty"`
+	Price     *float64    `json:"price,omitempty"`
+	Keywords  []string    `json:"keywords,omitempty"`
+	Class     *string     `json:"class,omitempty"`
+	Default   *bool       `json:"default,omitempty"`
+	Import    *bool       `json:"import,omitempty"`
+	Format    *BookFormat `json:"format,omitempty"`
+	Id        string      `json:"id"`
+	CreatedAt time.Time   `json:"createdAt"`
+	Copies    BookCopies  `json:"copies"`
+	Authors   []Author    `json:"authors,omitempty"`
 }
 
 type BookCopies struct {
@@ -77,7 +78,57 @@ type BookPage struct {
 }
 
 // BookFormat: Physical or digital form of the book.
-type BookFormat = json.RawMessage
+type BookFormat struct {
+	PrintFormat *PrintFormat
+	EbookFormat *EbookFormat
+	AudioFormat *AudioFormat
+}
+
+func (v *BookFormat) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		return nil
+	}
+	*v = BookFormat{}
+	var probe struct {
+		D string `json:"kind"`
+	}
+	if err := json.Unmarshal(data, &probe); err != nil {
+		return err
+	}
+	switch probe.D {
+	case "print":
+		v.PrintFormat = new(PrintFormat)
+		return json.Unmarshal(data, v.PrintFormat)
+	case "ebook":
+		v.EbookFormat = new(EbookFormat)
+		return json.Unmarshal(data, v.EbookFormat)
+	case "audio":
+		v.AudioFormat = new(AudioFormat)
+		return json.Unmarshal(data, v.AudioFormat)
+	}
+	return fmt.Errorf("unknown BookFormat type %q", probe.D)
+}
+
+func (v BookFormat) MarshalJSON() ([]byte, error) {
+	var value any
+	set := 0
+	if v.PrintFormat != nil {
+		value = v.PrintFormat
+		set++
+	}
+	if v.EbookFormat != nil {
+		value = v.EbookFormat
+		set++
+	}
+	if v.AudioFormat != nil {
+		value = v.AudioFormat
+		set++
+	}
+	if set != 1 {
+		return nil, fmt.Errorf("BookFormat has %d options set, want exactly one", set)
+	}
+	return json.Marshal(value)
+}
 
 type PrintFormat struct {
 	Kind    PrintFormatKind    `json:"kind"`

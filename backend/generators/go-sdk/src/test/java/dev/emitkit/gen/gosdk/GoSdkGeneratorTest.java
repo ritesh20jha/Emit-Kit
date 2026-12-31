@@ -16,6 +16,7 @@ import dev.emitkit.spec.model.ArraySchema;
 import dev.emitkit.spec.model.EnumSchema;
 import dev.emitkit.spec.model.Info;
 import dev.emitkit.spec.model.ObjectSchema;
+import dev.emitkit.spec.model.OneOfSchema;
 import dev.emitkit.spec.model.PrimitiveSchema;
 import dev.emitkit.spec.model.PrimitiveType;
 import dev.emitkit.spec.model.RefSchema;
@@ -453,9 +454,225 @@ class GoSdkGeneratorTest {
   }
 
   @Test
+  void discriminatedUnionIsAWrapperWithJsonMethods() {
+    assertThat(content("polymorphism", ROOT + "models.go"))
+        .contains(
+            "type Pet struct {",
+            "\tCat *Cat",
+            "func (v *Pet) UnmarshalJSON(data []byte) error {",
+            "func (v Pet) MarshalJSON() ([]byte, error) {");
+  }
+
+  @Test
+  void unknownDiscriminatorValueIsAnError() {
+    assertThat(content("polymorphism", ROOT + "models.go"))
+        .contains("fmt.Errorf(\"unknown Pet type %q\"");
+  }
+
+  @Test
+  void undiscriminatedUnionIsRawJson() {
+    assertThat(content("polymorphism", ROOT + "models.go")).contains("json.RawMessage");
+  }
+
+  @Test
+  void discriminatorSubtypeNamesFollowTheMapping() {
+    // bookshelf: mapping value "print" selects PrintFormat, "ebook" selects EbookFormat
+    assertThat(content("bookshelf", ROOT + "models.go"))
+        .contains("case \"print\":", "case \"ebook\":", "case \"audio\":");
+  }
+
+  @Test
+  void discriminatedUnionWrapperCarriesTheDiscriminatorInItsTag() {
+    assertThat(content("polymorphism", ROOT + "models.go"))
+        .containsPattern("\\tD\\s+string\\s+`json:\"petType\"`");
+  }
+
+  @Test
+  void repeatedOptionIsOneField() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Cat", object(ordered("kind", string()), "kind"),
+                "Pet", union("kind", Map.of(), ref("Cat"), ref("Cat"))));
+    assertThat(contentOf(model, ROOT + "models.go")).containsOnlyOnce("\tCat *Cat");
+  }
+
+  @Test
+  void optionWithoutMappingUsesTheSingleEnumValueOfTheDiscriminator() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Cat",
+                    object(
+                        ordered(
+                            "kind",
+                            new EnumSchema(PrimitiveType.STRING, List.of("cat"), false, null)),
+                        "kind"),
+                "Pet", union("kind", Map.of(), ref("Cat"))));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("case \"cat\":")
+        .doesNotContain("case \"Cat\":");
+  }
+
+  @Test
+  void optionWithoutMappingFallsBackToItsSchemaName() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Dog", object(ordered("kind", string()), "kind"),
+                "Pet", union("kind", Map.of(), ref("Dog"))));
+    assertThat(contentOf(model, ROOT + "models.go")).contains("case \"Dog\":");
+  }
+
+  @Test
+  void duplicateCaseValueIsClaimedByTheMappedOptionOnly() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Cat", object(ordered("kind", string()), "kind"),
+                "Kitten",
+                    object(
+                        ordered(
+                            "kind",
+                            new EnumSchema(PrimitiveType.STRING, List.of("cat"), false, null)),
+                        "kind"),
+                "Pet", union("kind", mapping("cat", "Cat"), ref("Cat"), ref("Kitten"))));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .containsOnlyOnce("case \"cat\":")
+        .containsOnlyOnce("\tKitten *Kitten");
+  }
+
+  @Test
+  void inlineDiscriminatedUnionIsANamedWrapperInTheProperty() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Cat", object(ordered("kind", string()), "kind"),
+                "Owner", object(ordered("pet", union("kind", mapping("cat", "Cat"), ref("Cat"))))));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("type OwnerPet struct {")
+        .containsPattern("\\n\\tPet\\s+\\*OwnerPet\\s+`json:\"pet,omitempty\"`");
+  }
+
+  @Test
+  void arrayOfUnionsHoldsWrappers() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Cat", object(ordered("kind", string()), "kind"),
+                "Owner",
+                    object(
+                        ordered(
+                            "pets",
+                            new ArraySchema(
+                                union("kind", mapping("cat", "Cat"), ref("Cat")), false, null)),
+                        "pets")));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("type OwnerPets struct {")
+        .containsPattern("\\n\\tPets\\s+\\[\\]OwnerPets\\s+`json:\"pets\"`");
+  }
+
+  @Test
+  void optionalUnionPropertyIsAPointerAndRequiredOneIsAValue() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Cat", object(ordered("kind", string()), "kind"),
+                "Pet", union("kind", Map.of(), ref("Cat")),
+                "Owner",
+                    object(ordered("optional", ref("Pet"), "required", ref("Pet")), "required")));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .containsPattern("\\n\\tOptional\\s+\\*Pet\\s+`json:\"optional,omitempty\"`")
+        .containsPattern("\\n\\tRequired\\s+Pet\\s+`json:\"required\"`");
+  }
+
+  @Test
+  void discriminatedUnionWithAnInlineOptionIsRawJson() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Cat", object(ordered("kind", string()), "kind"),
+                "Pet",
+                    union(
+                        "kind", Map.of(), ref("Cat"), object(ordered("kind", string()), "kind"))));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("type Pet = json.RawMessage")
+        .doesNotContain("type Pet struct");
+  }
+
+  @Test
+  void unionOptionThatIsNotAStructIsRawJson() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Label", string(),
+                "Pet", union("kind", Map.of(), ref("Label"))));
+    assertThat(contentOf(model, ROOT + "models.go")).contains("type Pet = json.RawMessage");
+  }
+
+  @Test
+  void allOfChainToAUnionUsesThePartsType() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Cat", object(ordered("kind", string()), "kind"),
+                "Pet", union("kind", mapping("cat", "Cat"), ref("Cat")),
+                "Alias", new AllOfSchema(List.of(ref("Pet")), false, null),
+                "Owner",
+                    object(
+                        ordered(
+                            "optional", new AllOfSchema(List.of(ref("Alias")), false, null),
+                            "required", new AllOfSchema(List.of(ref("Pet")), false, null)),
+                        "required")));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("type Alias = Pet")
+        .containsPattern("\\n\\tOptional\\s+\\*Alias\\s+`json:\"optional,omitempty\"`")
+        .containsPattern("\\n\\tRequired\\s+Pet\\s+`json:\"required\"`");
+  }
+
+  @Test
+  void unionThatReachesItsOwnerKeepsTheReferenceAsAValue() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Cat", object(ordered("kind", string()), "kind"),
+                "Owner", object(ordered("pet", ref("Pet")), "pet"),
+                "Pet", union("kind", mapping("owner", "Owner"), ref("Owner"), ref("Cat"))));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .containsPattern("\\n\\tPet\\s+Pet\\s+`json:\"pet\"`")
+        .containsPattern("\\n\\tOwner \\*Owner\\n");
+  }
+
+  @Test
+  void discriminatorNameThatJsonTagsCannotHoldFailsWithItsStruct() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Cat", object(ordered("kind", string()), "kind"),
+                "Pet", union("a,b", Map.of(), ref("Cat"))));
+    assertThatThrownBy(() -> generator.generate(model, ctx()))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Pet.a,b");
+  }
+
+  @Test
   void modelsFileHasOnlyTheHeaderWhenThereAreNoSchemas() {
     assertThat(contentOf(modelOf(Map.of()), ROOT + "models.go"))
         .isEqualTo("// Code generated by EmitKit. DO NOT EDIT.\n\npackage petssdk\n");
+  }
+
+  private static OneOfSchema union(
+      String discriminator, Map<String, String> mapping, Schema... options) {
+    return new OneOfSchema(List.of(options), discriminator, false, null, mapping);
+  }
+
+  /** A mapping that keeps the order of the given value and schema name pairs. */
+  private static Map<String, String> mapping(String... pairs) {
+    Map<String, String> out = new LinkedHashMap<>();
+    for (int i = 0; i < pairs.length; i += 2) {
+      out.put(pairs[i], pairs[i + 1]);
+    }
+    return out;
   }
 
   private static ApiModel nodeWithParent(Schema parent, boolean required) {

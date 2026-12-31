@@ -27,14 +27,15 @@ import java.util.stream.Collectors;
 
 /**
  * Go types for an API's schemas, and the declarations of models.go. Every top-level schema is
- * declared under its Go name: a struct, a typed enum, or an alias. An inline object or enum is
- * declared under a name built from its owner, right after the owner. Services reuse {@link
- * #goType}, {@link #fieldType} and {@link #claimName} for the types they declare, so models.go must
- * be rendered before they claim names.
+ * declared under its Go name: a struct, a typed enum, a union wrapper, or an alias. An inline
+ * object, enum or union is declared under a name built from its owner, right after the owner.
+ * Services reuse {@link #goType}, {@link #fieldType} and {@link #claimName} for the types they
+ * declare, so models.go must be rendered before they claim names.
  */
 final class GoTypeRenderer {
 
   private static final String ENCODING_JSON = "encoding/json";
+  private static final String FMT = "fmt";
   private static final String TIME = "time";
   private static final String MODEL = "Model";
 
@@ -47,8 +48,9 @@ final class GoTypeRenderer {
     ENUM,
     ARRAY,
     MAP,
+    /** A struct, or the wrapper of a discriminated union. */
     STRUCT,
-    /** {@code json.RawMessage}: a free-form object or a oneOf. */
+    /** {@code json.RawMessage}: a free-form object or a oneOf that is not a wrapper. */
     RAW
   }
 
@@ -158,7 +160,10 @@ final class GoTypeRenderer {
               : "map[string]" + goType(o.additionalProperties(), hint, scope);
       case AllOfSchema a ->
           a.parts().size() == 1 ? goType(a.parts().get(0), hint, scope) : raw(scope);
-      case OneOfSchema u -> raw(scope);
+      case OneOfSchema u ->
+          isWrapper(u)
+              ? inline(hint, scope, (name, child) -> unionText(name, u, child))
+              : raw(scope);
     };
   }
 
@@ -183,7 +188,7 @@ final class GoTypeRenderer {
       case ObjectSchema o ->
           isRecord(o) ? Shape.STRUCT : o.additionalProperties() == null ? Shape.RAW : Shape.MAP;
       case AllOfSchema a -> isRecord(a) ? Shape.STRUCT : Shape.RAW;
-      case OneOfSchema u -> Shape.RAW;
+      case OneOfSchema u -> isWrapper(u) ? Shape.STRUCT : Shape.RAW;
       case RefSchema r -> throw new IllegalStateException("unresolved reference " + r.name());
     };
   }
@@ -217,6 +222,9 @@ final class GoTypeRenderer {
     }
     if (isRecord(schema)) {
       return structText(name, schema, scope);
+    }
+    if (schema instanceof OneOfSchema u && isWrapper(u)) {
+      return unionText(name, u, scope);
     }
     chain(schema); // throws on a reference cycle, which would alias a name to itself
     String type = goType(schema, name + "Item", scope);
@@ -285,6 +293,114 @@ final class GoTypeRenderer {
       rows.add(new String[] {constant, name + " = " + literal(e.type(), raw)});
     }
     return text + "\n\nconst (\n" + indented(align(rows)) + "\n)";
+  }
+
+  /**
+   * A discriminated union: a struct with one pointer per option, and the two JSON methods. The
+   * methods read the discriminator and decode the option it names; marshalling writes the one
+   * option that is set.
+   */
+  private String unionText(String name, OneOfSchema union, Scope scope) {
+    scope.imports.add(ENCODING_JSON);
+    scope.imports.add(FMT);
+    List<String> refs =
+        union.options().stream().map(option -> ((RefSchema) option).name()).distinct().toList();
+    Set<String> claimed = new HashSet<>();
+    refs.forEach(ref -> claimed.addAll(mappedValues(union, ref)));
+    List<Branch> branches = new ArrayList<>();
+    List<String[]> rows = new ArrayList<>();
+    for (String ref : refs) {
+      List<String> mapped = mappedValues(union, ref);
+      List<String> values = mapped.isEmpty() ? fallbackValues(union, ref, claimed) : mapped;
+      String type = typeName(ref);
+      branches.add(new Branch(type, values));
+      rows.add(new String[] {type, "*" + type});
+    }
+    String struct =
+        doc(name, union.description())
+            + "type "
+            + name
+            + " struct {\n"
+            + indented(align(rows))
+            + "\n}";
+    String tag = "`json:\"" + jsonTag(name, union.discriminator(), false) + "\"`";
+    return struct + "\n\n" + unionMethods(name, tag, branches);
+  }
+
+  /**
+   * One option of a union, its field named by its Go type, and the discriminator values it takes.
+   */
+  private record Branch(String type, List<String> values) {}
+
+  /** The discriminator values that name an option, in mapping order. */
+  private static List<String> mappedValues(OneOfSchema union, String ref) {
+    return union.mapping().entrySet().stream()
+        .filter(entry -> entry.getValue().equals(ref))
+        .map(Map.Entry::getKey)
+        .toList();
+  }
+
+  /**
+   * The values an option takes when it has no mapping: the single value its discriminator property
+   * allows, else its schema name, as Java does. A value already in {@code claimed} is left out, so
+   * that a case value appears once; the mapped values claimed first.
+   */
+  private List<String> fallbackValues(OneOfSchema union, String ref, Set<String> claimed) {
+    Schema property = propsOf(target(ref)).properties().get(union.discriminator());
+    String value =
+        property instanceof EnumSchema e && e.values().size() == 1 ? e.values().get(0) : ref;
+    return claimed.add(value) ? List.of(value) : List.of();
+  }
+
+  /**
+   * The UnmarshalJSON and MarshalJSON methods of a wrapper. {@code tag} is the discriminator's
+   * struct tag, and {@code cases} and {@code sets} the switch cases and the checks that count the
+   * options set; each is already indented.
+   */
+  private static String unionMethods(String name, String tag, List<Branch> branches) {
+    String cases =
+        branches.stream()
+            .flatMap(branch ->
+                branch.values().stream()
+                    .map(value ->
+                        ("\tcase %1$s:\n"
+                                + "\t\tv.%2$s = new(%2$s)\n"
+                                + "\t\treturn json.Unmarshal(data, v.%2$s)\n")
+                            .formatted(GoClientView.goString(value), branch.type())))
+            .collect(Collectors.joining());
+    String sets =
+        branches.stream()
+            .map(branch ->
+                "\tif v.%1$s != nil {\n\t\tvalue = v.%1$s\n\t\tset++\n\t}\n"
+                    .formatted(branch.type()))
+            .collect(Collectors.joining());
+    return ("func (v *%1$s) UnmarshalJSON(data []byte) error {\n"
+            + "\tif string(data) == \"null\" {\n"
+            + "\t\treturn nil\n"
+            + "\t}\n"
+            + "\t*v = %1$s{}\n"
+            + "\tvar probe struct {\n"
+            + "\t\tD string %2$s\n"
+            + "\t}\n"
+            + "\tif err := json.Unmarshal(data, &probe); err != nil {\n"
+            + "\t\treturn err\n"
+            + "\t}\n"
+            + "\tswitch probe.D {\n"
+            + "%3$s"
+            + "\t}\n"
+            + "\treturn fmt.Errorf(\"unknown %1$s type %%q\", probe.D)\n"
+            + "}\n"
+            + "\n"
+            + "func (v %1$s) MarshalJSON() ([]byte, error) {\n"
+            + "\tvar value any\n"
+            + "\tset := 0\n"
+            + "%4$s"
+            + "\tif set != 1 {\n"
+            + "\t\treturn nil, fmt.Errorf(\"%1$s has %%d options set, want exactly one\", set)\n"
+            + "\t}\n"
+            + "\treturn json.Marshal(value)\n"
+            + "}")
+        .formatted(name, tag, cases, sets);
   }
 
   /** The Go literal of an enum value of {@code type}. */
@@ -473,6 +589,17 @@ final class GoTypeRenderer {
       case NUMBER -> "float64";
       case BOOLEAN -> "bool";
     };
+  }
+
+  /**
+   * Whether a oneOf is a wrapper: it has a discriminator, and every option is a reference to a
+   * struct. Any other oneOf is raw JSON.
+   */
+  private boolean isWrapper(OneOfSchema union) {
+    return union.discriminator() != null
+        && !union.options().isEmpty()
+        && union.options().stream()
+            .allMatch(option -> option instanceof RefSchema r && isRecord(chain(r).getLast()));
   }
 
   private static String raw(Scope scope) {

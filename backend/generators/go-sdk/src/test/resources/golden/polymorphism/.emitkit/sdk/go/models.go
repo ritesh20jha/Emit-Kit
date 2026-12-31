@@ -4,9 +4,52 @@ package petssdk
 
 import (
 	"encoding/json"
+	"fmt"
 )
 
-type Pet = json.RawMessage
+type Pet struct {
+	Cat *Cat
+	Dog *Dog
+}
+
+func (v *Pet) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		return nil
+	}
+	*v = Pet{}
+	var probe struct {
+		D string `json:"petType"`
+	}
+	if err := json.Unmarshal(data, &probe); err != nil {
+		return err
+	}
+	switch probe.D {
+	case "cat":
+		v.Cat = new(Cat)
+		return json.Unmarshal(data, v.Cat)
+	case "dog":
+		v.Dog = new(Dog)
+		return json.Unmarshal(data, v.Dog)
+	}
+	return fmt.Errorf("unknown Pet type %q", probe.D)
+}
+
+func (v Pet) MarshalJSON() ([]byte, error) {
+	var value any
+	set := 0
+	if v.Cat != nil {
+		value = v.Cat
+		set++
+	}
+	if v.Dog != nil {
+		value = v.Dog
+		set++
+	}
+	if set != 1 {
+		return nil, fmt.Errorf("Pet has %d options set, want exactly one", set)
+	}
+	return json.Marshal(value)
+}
 
 type Cat struct {
 	PetType string `json:"petType"`
