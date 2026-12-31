@@ -2,6 +2,7 @@ package dev.emitkit.gen.gosdk;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import dev.emitkit.gen.core.FileKind;
 import dev.emitkit.gen.core.GeneratedFile;
@@ -10,11 +11,24 @@ import dev.emitkit.gen.core.GeneratorId;
 import dev.emitkit.gen.core.PackageNames;
 import dev.emitkit.gen.core.fixtures.FixtureSpecs;
 import dev.emitkit.gen.core.golden.GoldenFiles;
+import dev.emitkit.spec.model.AllOfSchema;
 import dev.emitkit.spec.model.ApiModel;
+import dev.emitkit.spec.model.ArraySchema;
+import dev.emitkit.spec.model.EnumSchema;
 import dev.emitkit.spec.model.Info;
+import dev.emitkit.spec.model.ObjectSchema;
+import dev.emitkit.spec.model.OneOfSchema;
+import dev.emitkit.spec.model.PrimitiveSchema;
+import dev.emitkit.spec.model.PrimitiveType;
+import dev.emitkit.spec.model.RefSchema;
+import dev.emitkit.spec.model.Schema;
 import dev.emitkit.spec.model.Server;
+import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -38,7 +52,8 @@ class GoSdkGeneratorTest {
         "reserved-words",
         "deep-nesting",
         "multi-tag",
-        "bookshelf"
+        "bookshelf",
+        "params"
       })
   void matchesGolden(String fixture) {
     GoldenFiles.assertMatches(fixture, generator.generate(FixtureSpecs.load(fixture), ctx()));
@@ -147,6 +162,745 @@ class GoSdkGeneratorTest {
         .hasMessage("goModulePath is required for go");
   }
 
+  @Test
+  void requiredPropertyIsAValueAndOptionalIsAPointer() {
+    assertThat(content("petstore", ROOT + "models.go"))
+        .contains("type Pet struct {")
+        .containsPattern("\\n\\tName\\s+string\\s+`json:\"name\"`")
+        .containsPattern("\\n\\tTag\\s+\\*string\\s+`json:\"tag,omitempty\"`");
+  }
+
+  @Test
+  void stringEnumsAreTypedStringConstants() {
+    assertThat(content("enums", ROOT + "models.go"))
+        .contains("type Color string")
+        .containsPattern("ColorRed\\s+Color = \"red\"");
+  }
+
+  @Test
+  void integerEnumsAreTypedInt64Constants() {
+    assertThat(content("enums", ROOT + "models.go"))
+        .contains("type Priority int64")
+        .containsPattern("PriorityX1\\s+Priority = 1");
+  }
+
+  @Test
+  void dateTimeIsTimeTimeAndDateIsAString() {
+    String models = content("bookshelf", ROOT + "models.go");
+    assertThat(models).contains("time.Time").contains("\t\"time\"\n");
+    assertThat(models).containsPattern("\\n\\tBorn\\s+\\*?string\\s+`json:\"born");
+  }
+
+  @Test
+  void unusedImportsAreNeverEmitted() {
+    assertThat(content("enums", ROOT + "models.go"))
+        .doesNotContain("\"time\"", "\"fmt\"", "\"encoding/json\"");
+  }
+
+  @Test
+  void schemaNamesThatClashWithClaimedNamesGetAModelSuffix() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Option", object(ordered("value", string())),
+                "APIError", object(ordered("code", integer())),
+                "ThingsClient", object(ordered("id", string()))));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains(
+            "type OptionModel struct {",
+            "type ApiError struct {",
+            "type ThingsClientModel struct {")
+        .doesNotContain("type Option struct", "type ThingsClient struct");
+  }
+
+  @Test
+  void clashingEnumConstantsAndFieldsGetNumberedNames() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Sort",
+                new EnumSchema(PrimitiveType.INTEGER, List.of("1", "-1"), false, null),
+                "Pair",
+                object(ordered("a_b", string(), "aB", string()), "a_b", "aB")));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .containsPattern("SortX1\\s+Sort = 1")
+        .containsPattern("SortX1_2\\s+Sort = -1")
+        .containsPattern("\\n\\tAB\\s+string\\s+`json:\"a_b\"`")
+        .containsPattern("\\n\\tAB_2\\s+string\\s+`json:\"aB\"`");
+  }
+
+  @Test
+  void objectsWithoutPropertiesAreMapsOrRawJson() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Labels", new ObjectSchema(Map.of(), Set.of(), string(), false, null),
+                "Blob", new ObjectSchema(Map.of(), Set.of(), null, false, null),
+                "Mixed",
+                    new ObjectSchema(ordered("id", string()), Set.of(), string(), false, null)));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("type Labels map[string]string", "type Blob = json.RawMessage")
+        .containsPattern(
+            "type Mixed struct \\{\\n\\tId\\s+\\*string\\s+`json:\"id,omitempty\"`\\n\\}")
+        .doesNotContain("Mixed map");
+  }
+
+  @Test
+  void allOfWithoutPropertiesIsItsOnlyPartOrRawJson() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Tags",
+                    new AllOfSchema(List.of(new ArraySchema(string(), false, null)), false, null),
+                "Num", new AllOfSchema(List.of(integer()), false, null),
+                "Blob", new AllOfSchema(List.of(string(), integer()), false, null)));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("type Tags []string", "type Num = int64", "type Blob = json.RawMessage");
+  }
+
+  @Test
+  void nullabilityAndNilabilityFollowTheReferenceChain() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Nick", new PrimitiveSchema(PrimitiveType.STRING, null, true, null),
+                "Tags", new ArraySchema(string(), false, null),
+                "Pet",
+                    object(
+                        ordered("nick", ref("Nick"), "tags", ref("Tags"), "extra", ref("Tags")),
+                        "nick",
+                        "tags")));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .containsPattern("\\n\\tNick\\s+\\*Nick\\s+`json:\"nick\"`")
+        .containsPattern("\\n\\tTags\\s+Tags\\s+`json:\"tags\"`")
+        .containsPattern("\\n\\tExtra\\s+Tags\\s+`json:\"extra,omitempty\"`");
+  }
+
+  @Test
+  void requiredReferencesThatLoopBackByValueArePointers() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Tree", object(ordered("left", ref("Tree")), "left"),
+                "Node", object(ordered("leaf", ref("Leaf")), "leaf"),
+                "Leaf",
+                    object(
+                        ordered(
+                            "node", ref("Node"),
+                            "children", new ArraySchema(ref("Leaf"), false, null),
+                            "pet", ref("Pet")),
+                        "node",
+                        "children",
+                        "pet"),
+                "Pet", object(ordered("name", string()), "name")));
+    String models = contentOf(model, ROOT + "models.go");
+    assertThat(models)
+        .containsPattern("\\n\\tLeft\\s+\\*Tree\\s+`json:\"left\"`")
+        .containsPattern("\\n\\tLeaf\\s+\\*Leaf\\s+`json:\"leaf\"`")
+        .containsPattern("\\n\\tNode\\s+\\*Node\\s+`json:\"node\"`")
+        .containsPattern("\\n\\tChildren\\s+\\[\\]Leaf\\s+`json:\"children\"`")
+        .containsPattern("\\n\\tPet\\s+Pet\\s+`json:\"pet\"`");
+  }
+
+  @Test
+  void dashPropertyNamesAreWrittenAsDashComma() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Dash", object(ordered("-", string()), "-"),
+                "DashOpt", object(ordered("-", string()))));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .containsPattern("\\n\\tValue\\s+string\\s+`json:\"-,\"`")
+        .containsPattern("\\n\\tValue\\s+\\*string\\s+`json:\"-,omitempty\"`");
+  }
+
+  @Test
+  void propertyNameThatJsonTagsCannotHoldFailsWithItsStructAndProperty() {
+    ApiModel model = modelOf(ordered("Bad", object(ordered("a,b", string()), "a,b")));
+    assertThatThrownBy(() -> generator.generate(model, ctx()))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Bad.a,b");
+  }
+
+  @Test
+  void numberEnumsAreTypedFloat64ConstantsWithLowerCaseExponents() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Rate",
+                new EnumSchema(PrimitiveType.NUMBER, List.of("0.0001", "0.5"), false, null)));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("type Rate float64")
+        .containsPattern("\\s+Rate = 1\\.0e-4\\n")
+        .containsPattern("\\s+Rate = 0\\.5\\n")
+        .doesNotContain("E-4");
+  }
+
+  @Test
+  void booleanEnumsAreTypedBoolConstants() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Flag",
+                new EnumSchema(PrimitiveType.BOOLEAN, List.of("true", "false"), false, null)));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("type Flag bool")
+        .containsPattern("FlagTrue\\s+Flag = true")
+        .containsPattern("FlagFalse\\s+Flag = false");
+  }
+
+  @Test
+  void typeDocCommentIsTheDescriptionOnOneLine() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Pet",
+                new ObjectSchema(
+                    ordered("name", string()),
+                    Set.of("name"),
+                    null,
+                    false,
+                    "A pet.\n  Kept short.")));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("// Pet: A pet. Kept short.\ntype Pet struct {");
+  }
+
+  @Test
+  void docCommentsDoNotKeepRunsOfQuotesOrBackticksThatGofmtRewrites() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Note",
+                new ObjectSchema(
+                    ordered("body", string()), Set.of(), null, false, "Say ''hi'' and ``x``.")));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("// Note: Say 'hi' and `x`.\ntype Note struct {")
+        .doesNotContain("''", "``");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"o'clock", "price\u20ac", "a\u00b0", "a\"b", "a`b", ""})
+  void jsonNamesOutsideGoAllowlistFail(String name) {
+    ApiModel model = modelOf(ordered("Bad", object(ordered(name, string()), name)));
+    assertThatThrownBy(() -> generator.generate(model, ctx()))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Bad." + name);
+  }
+
+  @Test
+  void jsonNamesMayHoldSpacesAndGoPunctuation() {
+    ApiModel model =
+        modelOf(ordered("Names", object(ordered("x y", string(), "a-b", string()), "x y")));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .containsPattern("\\n\\tXY\\s+string\\s+`json:\"x y\"`")
+        .containsPattern("\\n\\tAB\\s+\\*string\\s+`json:\"a-b,omitempty\"`");
+  }
+
+  @Test
+  void inlineElementsOfTopLevelArraysAreNamedFromTheItemHint() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Pets",
+                new ArraySchema(object(ordered("id", string()), "id"), false, null),
+                "Owner",
+                object(
+                    ordered(
+                        "tags",
+                        new ArraySchema(
+                            new EnumSchema(PrimitiveType.STRING, List.of("a"), false, null),
+                            false,
+                            null)),
+                    "tags")));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("type Pets []PetsItem", "type PetsItem struct {", "type OwnerTags string")
+        .containsPattern("\\n\\tTags\\s+\\[\\]OwnerTags\\s+`json:\"tags\"`");
+  }
+
+  @Test
+  void inlineTypeWhoseNameIsTakenGetsTheModelSuffix() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "ItemSize", string(),
+                "Item",
+                    object(
+                        ordered(
+                            "size",
+                            new EnumSchema(PrimitiveType.STRING, List.of("small"), false, null))),
+                "Holder", object(ordered("item", ref("Item")), "item")));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("type ItemSize = string", "type ItemSizeModel string")
+        .containsPattern("\\n\\tSize\\s+\\*ItemSizeModel\\s+`json:\"size,omitempty\"`");
+  }
+
+  @Test
+  void singlePartAllOfIsItsPartsTypeEvenWhenItRefersBackToItsOwner() {
+    Schema parent = new AllOfSchema(List.of(ref("Node")), false, "The parent.");
+    assertThat(contentOf(nodeWithParent(parent, false), ROOT + "models.go"))
+        .containsPattern("\\n\\tParent\\s+\\*Node\\s+`json:\"parent,omitempty\"`");
+    assertThat(contentOf(nodeWithParent(parent, true), ROOT + "models.go"))
+        .containsPattern("\\n\\tParent\\s+\\*Node\\s+`json:\"parent\"`");
+  }
+
+  @Test
+  void multiPartAllOfThatMergesItsOwnerTerminatesAndPointsBackAtItself() {
+    Schema parent =
+        new AllOfSchema(List.of(ref("Node"), object(ordered("extra", string()))), false, null);
+    assertThat(contentOf(nodeWithParent(parent, false), ROOT + "models.go"))
+        .containsPattern(
+            "type NodeParent struct \\{[^}]*\\n\\tParent\\s+\\*NodeParent\\s+`json:\"parent,omitempty\"`");
+    assertThat(contentOf(nodeWithParent(parent, true), ROOT + "models.go"))
+        .containsPattern("\\n\\tParent\\s+NodeParent\\s+`json:\"parent\"`")
+        .containsPattern(
+            "type NodeParent struct \\{[^}]*\\n\\tParent\\s+\\*NodeParent\\s+`json:\"parent\"`");
+  }
+
+  @Test
+  void eachInlineRecordThatMergesItsOwnerIsDeclaredOnce() {
+    Map<String, Schema> props = new LinkedHashMap<>();
+    for (int i = 1; i <= 8; i++) {
+      props.put("p" + i, mergesRef("Person"));
+    }
+    String models =
+        modelsWithin(
+            modelOf(ordered("Person", object(props, props.keySet().toArray(String[]::new)))),
+            Duration.ofSeconds(10));
+    assertThat(models.length()).isLessThan(100_000);
+    assertThat(count(models, "type PersonP")).isEqualTo(8);
+    assertThat(models).containsPattern("\\n\\tP8\\s+PersonP1P2P3P4P5P6P7P8\\s+`json:\"p8\"`");
+  }
+
+  @Test
+  void inlineRecordsOfAFourteenLevelChainAreDeclaredOnce() {
+    Map<String, Schema> schemas = new LinkedHashMap<>();
+    for (int level = 0; level < 14; level++) {
+      schemas.put(
+          "Level" + level,
+          object(
+              ordered(
+                  "left", mergesRef("Level" + (level + 1)),
+                  "right", mergesRef("Level" + (level + 1))),
+              "left",
+              "right"));
+    }
+    schemas.put("Level14", object(ordered("name", string()), "name"));
+    String models = modelsWithin(modelOf(schemas), Duration.ofSeconds(10));
+    assertThat(models.length()).isLessThan(100_000);
+    // 15 schemas, and one record for each of the 28 left and right properties.
+    assertThat(count(models, " struct {")).isEqualTo(43);
+  }
+
+  @Test
+  void sharedInlineRecordKeepsItsNameAndIsAPointerWhereItsCycleCloses() {
+    Schema shared = mergesRef("Node");
+    String models =
+        contentOf(
+            modelOf(ordered("Node", object(ordered("a", shared, "b", shared), "a", "b"))),
+            ROOT + "models.go");
+    assertThat(count(models, "type NodeA struct")).isEqualTo(1);
+    assertThat(models)
+        .containsPattern("type NodeA struct \\{[^}]*\\n\\tB\\s+\\*NodeA\\s+`json:\"b\"`")
+        .containsPattern("\\n\\tA\\s+NodeA\\s+`json:\"a\"`")
+        .containsPattern("\\n\\tB\\s+NodeA\\s+`json:\"b\"`");
+  }
+
+  @Test
+  void sharedInlineRecordThatReachesItsOwnerByValueHoldsAPointerToIt() {
+    Schema shared = object(ordered("back", ref("Owner"), "n", string()), "back");
+    String models =
+        contentOf(
+            modelOf(
+                ordered(
+                    "Owner",
+                    object(ordered("first", shared, "second", shared), "first", "second"))),
+            ROOT + "models.go");
+    assertThat(count(models, "type OwnerFirst struct")).isEqualTo(1);
+    assertThat(models).containsPattern("\\n\\tBack\\s+\\*Owner\\s+`json:\"back\"`");
+  }
+
+  @Test
+  void twoHundredSchemasWithAHundredRequiredReferencesEachAreGeneratedQuickly() {
+    Map<String, Schema> schemas = new LinkedHashMap<>();
+    for (int i = 0; i < 200; i++) {
+      Map<String, Schema> props = new LinkedHashMap<>();
+      for (int j = 0; j < 100; j++) {
+        props.put("r" + j, ref("Thing" + ((i + j + 1) % 200)));
+      }
+      schemas.put("Thing" + i, object(props, props.keySet().toArray(String[]::new)));
+    }
+    assertThat(modelsWithin(modelOf(schemas), Duration.ofSeconds(30)))
+        .contains("type Thing0 struct");
+  }
+
+  @Test
+  void chainOfFiveThousandRequiredReferencesDoesNotOverflowTheStack() {
+    Map<String, Schema> schemas = new LinkedHashMap<>();
+    for (int i = 0; i < 5000; i++) {
+      schemas.put(
+          "Link" + i,
+          i == 4999
+              ? object(ordered("name", string()), "name")
+              : object(ordered("next", ref("Link" + (i + 1))), "next"));
+    }
+    assertThat(modelsWithin(modelOf(schemas), Duration.ofSeconds(30)))
+        .contains("type Link4999 struct")
+        .containsPattern("\\n\\tNext\\s+Link1\\s+`json:\"next\"`");
+  }
+
+  @Test
+  void discriminatedUnionIsAWrapperWithJsonMethods() {
+    assertThat(content("polymorphism", ROOT + "models.go"))
+        .contains(
+            "type Pet struct {",
+            "\tCat *Cat",
+            "func (v *Pet) UnmarshalJSON(data []byte) error {",
+            "func (v Pet) MarshalJSON() ([]byte, error) {");
+  }
+
+  @Test
+  void unknownDiscriminatorValueIsAnError() {
+    assertThat(content("polymorphism", ROOT + "models.go"))
+        .contains("fmt.Errorf(\"unknown Pet type %q\"");
+  }
+
+  @Test
+  void undiscriminatedUnionIsRawJson() {
+    assertThat(content("polymorphism", ROOT + "models.go"))
+        .contains("type Shape = json.RawMessage");
+  }
+
+  @Test
+  void discriminatorSubtypeNamesFollowTheMapping() {
+    // bookshelf: mapping value "print" selects PrintFormat, "ebook" selects EbookFormat
+    assertThat(content("bookshelf", ROOT + "models.go"))
+        .contains(
+            "case \"print\":\n\t\tv.PrintFormat = new(PrintFormat)",
+            "case \"ebook\":\n\t\tv.EbookFormat = new(EbookFormat)",
+            "case \"audio\":\n\t\tv.AudioFormat = new(AudioFormat)");
+  }
+
+  @Test
+  void discriminatedUnionWrapperCarriesTheDiscriminatorInItsTag() {
+    assertThat(content("polymorphism", ROOT + "models.go"))
+        .containsPattern("\\tD\\s+string\\s+`json:\"petType\"`");
+  }
+
+  @Test
+  void discriminatorPropertyThatIsARefToAOneValueEnumGivesItsValue() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "CatKind", new EnumSchema(PrimitiveType.STRING, List.of("cat"), false, null),
+                "Cat", object(ordered("kind", ref("CatKind")), "kind"),
+                "Pet", union("kind", Map.of(), ref("Cat"))));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("case \"cat\":")
+        .doesNotContain("case \"Cat\":");
+  }
+
+  @Test
+  void repeatedOptionIsOneField() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Cat", object(ordered("kind", string()), "kind"),
+                "Pet", union("kind", Map.of(), ref("Cat"), ref("Cat"))));
+    assertThat(contentOf(model, ROOT + "models.go")).containsOnlyOnce("\tCat *Cat");
+  }
+
+  @Test
+  void optionWithoutMappingUsesTheSingleEnumValueOfTheDiscriminator() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Cat",
+                    object(
+                        ordered(
+                            "kind",
+                            new EnumSchema(PrimitiveType.STRING, List.of("cat"), false, null)),
+                        "kind"),
+                "Pet", union("kind", Map.of(), ref("Cat"))));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("case \"cat\":")
+        .doesNotContain("case \"Cat\":");
+  }
+
+  @Test
+  void optionWithoutMappingFallsBackToItsSchemaName() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Dog", object(ordered("kind", string()), "kind"),
+                "Pet", union("kind", Map.of(), ref("Dog"))));
+    assertThat(contentOf(model, ROOT + "models.go")).contains("case \"Dog\":");
+  }
+
+  @Test
+  void duplicateCaseValueIsClaimedByTheMappedOptionOnly() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Cat", object(ordered("kind", string()), "kind"),
+                "Kitten",
+                    object(
+                        ordered(
+                            "kind",
+                            new EnumSchema(PrimitiveType.STRING, List.of("cat"), false, null)),
+                        "kind"),
+                "Pet", union("kind", mapping("cat", "Cat"), ref("Cat"), ref("Kitten"))));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .containsOnlyOnce("case \"cat\":")
+        .containsOnlyOnce("\tKitten *Kitten");
+  }
+
+  @Test
+  void inlineDiscriminatedUnionIsANamedWrapperInTheProperty() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Cat", object(ordered("kind", string()), "kind"),
+                "Owner", object(ordered("pet", union("kind", mapping("cat", "Cat"), ref("Cat"))))));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("type OwnerPet struct {")
+        .containsPattern("\\n\\tPet\\s+\\*OwnerPet\\s+`json:\"pet,omitempty\"`");
+  }
+
+  @Test
+  void arrayOfUnionsHoldsWrappers() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Cat", object(ordered("kind", string()), "kind"),
+                "Owner",
+                    object(
+                        ordered(
+                            "pets",
+                            new ArraySchema(
+                                union("kind", mapping("cat", "Cat"), ref("Cat")), false, null)),
+                        "pets")));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("type OwnerPets struct {")
+        .containsPattern("\\n\\tPets\\s+\\[\\]OwnerPets\\s+`json:\"pets\"`");
+  }
+
+  @Test
+  void optionalUnionPropertyIsAPointerAndRequiredOneIsAValue() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Cat", object(ordered("kind", string()), "kind"),
+                "Pet", union("kind", Map.of(), ref("Cat")),
+                "Owner",
+                    object(ordered("optional", ref("Pet"), "required", ref("Pet")), "required")));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .containsPattern("\\n\\tOptional\\s+\\*Pet\\s+`json:\"optional,omitempty\"`")
+        .containsPattern("\\n\\tRequired\\s+Pet\\s+`json:\"required\"`");
+  }
+
+  @Test
+  void discriminatedUnionWithAnInlineOptionIsRawJson() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Cat", object(ordered("kind", string()), "kind"),
+                "Pet",
+                    union(
+                        "kind", Map.of(), ref("Cat"), object(ordered("kind", string()), "kind"))));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("type Pet = json.RawMessage")
+        .doesNotContain("type Pet struct");
+  }
+
+  @Test
+  void unionOptionThatIsNotAStructIsRawJson() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Label", string(),
+                "Pet", union("kind", Map.of(), ref("Label"))));
+    assertThat(contentOf(model, ROOT + "models.go")).contains("type Pet = json.RawMessage");
+  }
+
+  @Test
+  void allOfChainToAUnionUsesThePartsType() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Cat", object(ordered("kind", string()), "kind"),
+                "Pet", union("kind", mapping("cat", "Cat"), ref("Cat")),
+                "Alias", new AllOfSchema(List.of(ref("Pet")), false, null),
+                "Owner",
+                    object(
+                        ordered(
+                            "optional", new AllOfSchema(List.of(ref("Alias")), false, null),
+                            "required", new AllOfSchema(List.of(ref("Pet")), false, null)),
+                        "required")));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("type Alias = Pet")
+        .containsPattern("\\n\\tOptional\\s+\\*Alias\\s+`json:\"optional,omitempty\"`")
+        .containsPattern("\\n\\tRequired\\s+Pet\\s+`json:\"required\"`");
+  }
+
+  @Test
+  void unionThatReachesItsOwnerKeepsTheReferenceAsAValue() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Cat", object(ordered("kind", string()), "kind"),
+                "Owner", object(ordered("pet", ref("Pet")), "pet"),
+                "Pet", union("kind", mapping("owner", "Owner"), ref("Owner"), ref("Cat"))));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .containsPattern("\\n\\tPet\\s+Pet\\s+`json:\"pet\"`")
+        .containsPattern("\\n\\tOwner \\*Owner\\n");
+  }
+
+  @Test
+  void discriminatorNameThatJsonTagsCannotHoldFailsWithItsStruct() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Cat", object(ordered("kind", string()), "kind"),
+                "Pet", union("a,b", Map.of(), ref("Cat"))));
+    assertThatThrownBy(() -> generator.generate(model, ctx()))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Pet.a,b");
+  }
+
+  @Test
+  void modelsFileHasOnlyTheHeaderWhenThereAreNoSchemas() {
+    assertThat(contentOf(modelOf(Map.of()), ROOT + "models.go"))
+        .isEqualTo("// Code generated by EmitKit. DO NOT EDIT.\n\npackage petssdk\n");
+  }
+
+  @Test
+  void eachFirstTagGetsAServiceFile() {
+    assertThat(relativePaths("multi-tag"))
+        .contains("pets_service.go", "store_service.go", "admin_service.go");
+  }
+
+  @Test
+  void untaggedOperationsShareDefaultService() {
+    assertThat(relativePaths("enums")).contains("default_service.go");
+  }
+
+  @Test
+  void pathParamIsPositionalAndEscaped() {
+    assertThat(content("petstore", ROOT + "pets_service.go"))
+        .contains(
+            "func (s *PetsService) GetPetById(ctx context.Context, petId int64) (Pet, error) {",
+            "url.PathEscape(fmt.Sprint(petId))");
+  }
+
+  @Test
+  void optionalQueryParamGoesInOptions() {
+    assertThat(content("petstore", ROOT + "pets_service.go"))
+        .contains(
+            "func (s *PetsService) ListPets(ctx context.Context, opts *ListPetsOptions) ([]Pet, error) {",
+            "type ListPetsOptions struct {");
+  }
+
+  @Test
+  void operationWithoutResponseSchemaReturnsErrorOnly() {
+    assertThat(content("petstore", ROOT + "pets_service.go"))
+        .contains("func (s *PetsService) CreatePet(ctx context.Context, body Pet) error {");
+  }
+
+  @Test
+  void keywordOperationIdIsSafe() {
+    // user and User share user_service.go: Class, Import and GetItemIn; default has Delete and
+    // Default
+    assertThat(content("reserved-words", ROOT + "user_service.go"))
+        .contains(") Class(", ") Import(", ") GetItemIn(");
+    assertThat(content("reserved-words", ROOT + "default_service.go"))
+        .contains(") Delete(", ") Default(");
+  }
+
+  @Test
+  void clientHasOneFieldPerTag() {
+    assertThat(content("multi-tag", ROOT + "client.go"))
+        .containsPattern("\\n\\tPets\\s+\\*PetsService")
+        .containsPattern("\\n\\tStore\\s+\\*StoreService")
+        .containsPattern("\\n\\tAdmin\\s+\\*AdminService");
+  }
+
+  private static OneOfSchema union(
+      String discriminator, Map<String, String> mapping, Schema... options) {
+    return new OneOfSchema(List.of(options), discriminator, false, null, mapping);
+  }
+
+  /** A mapping that keeps the order of the given value and schema name pairs. */
+  private static Map<String, String> mapping(String... pairs) {
+    Map<String, String> out = new LinkedHashMap<>();
+    for (int i = 0; i < pairs.length; i += 2) {
+      out.put(pairs[i], pairs[i + 1]);
+    }
+    return out;
+  }
+
+  /** An allOf that merges the named schema with a part that adds no properties. */
+  private static Schema mergesRef(String name) {
+    return new AllOfSchema(
+        List.of(ref(name), new ObjectSchema(Map.of(), Set.of(), null, false, "A part.")),
+        false,
+        null);
+  }
+
+  /** The models file of a model, which must be generated within the limit. */
+  private String modelsWithin(ApiModel model, Duration limit) {
+    return assertTimeoutPreemptively(limit, () -> contentOf(model, ROOT + "models.go"));
+  }
+
+  /** How many times {@code needle} occurs in {@code text}. */
+  private static int count(String text, String needle) {
+    return (text.length() - text.replace(needle, "").length()) / needle.length();
+  }
+
+  private static ApiModel nodeWithParent(Schema parent, boolean required) {
+    String[] requiredNames = required ? new String[] {"parent"} : new String[0];
+    return modelOf(
+        ordered("Node", object(ordered("name", string(), "parent", parent), requiredNames)));
+  }
+
+  private static ApiModel modelOf(Map<String, Schema> schemas) {
+    return new ApiModel(
+        new Info("Things", "1.0.0", null, null),
+        List.of(),
+        Map.of(),
+        List.of(),
+        List.of(),
+        schemas);
+  }
+
+  /** A map that keeps the order of the given key and schema pairs. */
+  private static Map<String, Schema> ordered(Object... pairs) {
+    Map<String, Schema> out = new LinkedHashMap<>();
+    for (int i = 0; i < pairs.length; i += 2) {
+      out.put((String) pairs[i], (Schema) pairs[i + 1]);
+    }
+    return out;
+  }
+
+  private static ObjectSchema object(Map<String, Schema> properties, String... required) {
+    return new ObjectSchema(properties, Set.of(required), null, false, null);
+  }
+
+  private static PrimitiveSchema string() {
+    return new PrimitiveSchema(PrimitiveType.STRING, null, false, null);
+  }
+
+  private static PrimitiveSchema integer() {
+    return new PrimitiveSchema(PrimitiveType.INTEGER, null, false, null);
+  }
+
+  private static RefSchema ref(String name) {
+    return new RefSchema(name, false, null);
+  }
+
+  private String contentOf(ApiModel model, String path) {
+    return content(generator.generate(model, ctx()), path);
+  }
+
   private static GeneratorContext ctx() {
     return ctxWithModule(MODULE);
   }
@@ -158,6 +912,15 @@ class GoSdkGeneratorTest {
         new PackageNames(null, "pets", null, null, null, module, null, null, null),
         List.of("go"),
         Optional.empty());
+  }
+
+  /** The paths of the service files and the rest, relative to the SDK root. */
+  private List<String> relativePaths(String fixture) {
+    return generate(fixture, ctx()).stream()
+        .map(GeneratedFile::path)
+        .filter(path -> path.startsWith(ROOT))
+        .map(path -> path.substring(ROOT.length()))
+        .toList();
   }
 
   private List<GeneratedFile> generate(String fixture, GeneratorContext ctx) {

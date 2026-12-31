@@ -43,6 +43,11 @@ class GoClientViewTest {
   }
 
   @Test
+  void goStringEscapesByteOrderMarksThatGoRejectsInsideAFile() {
+    assertThat(GoClientView.goString("a\uFEFFb")).isEqualTo("\"a\\ufeffb\"");
+  }
+
+  @Test
   void clientSuffixIsAddedOnlyWhenMissing() {
     assertThat(GoClientView.clientName("Petstore")).isEqualTo("PetstoreClient");
     assertThat(GoClientView.clientName("PetstoreClient")).isEqualTo("PetstoreClient");
