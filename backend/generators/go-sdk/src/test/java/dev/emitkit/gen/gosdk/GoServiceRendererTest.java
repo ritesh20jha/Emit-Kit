@@ -47,7 +47,7 @@ class GoServiceRendererTest {
                 List.of(
                     path("type", string()),
                     query("url", true, string()),
-                    query("ctx", false, string()),
+                    query("ctx", true, string()),
                     query("string", true, string()),
                     query("body", false, string())),
                 null,
@@ -56,11 +56,37 @@ class GoServiceRendererTest {
     assertThat(service(model, "things_service.go"))
         .contains(
             "func (s *ThingsService) Lookup(ctx context.Context, type_ string, url_ string, "
-                + "string_ string, opts *LookupOptions) (string, error) {",
+                + "ctx_ string, string_ string, opts *LookupOptions) (string, error) {",
             "url.PathEscape(type_)",
             "q.Set(\"url\", url_)",
-            "q.Set(\"ctx\", *opts.Ctx)",
+            "q.Set(\"ctx\", ctx_)",
             "q.Set(\"body\", *opts.Body)");
+  }
+
+  @Test
+  void builtinsThatMethodBodiesCallAreNotParameterNames() {
+    // len guards the optional array, and append adds the required cookie
+    ApiModel model =
+        api(
+            op(
+                "probe",
+                "GET",
+                "/len/{len}",
+                "things",
+                List.of(
+                    path("len", string()),
+                    cookie("append", true, string()),
+                    query("tags", false, arrayOf(string()))),
+                null,
+                null,
+                List.of()));
+    assertThat(service(model, "things_service.go"))
+        .contains(
+            "func (s *ThingsService) Probe(ctx context.Context, len_ string, append_ string, "
+                + "opts *ProbeOptions) error {",
+            "url.PathEscape(len_)",
+            "c = append(c, &http.Cookie{Name: \"append\", Value: append_})",
+            "if len(opts.Tags) > 0 {");
   }
 
   @Test
@@ -166,7 +192,7 @@ class GoServiceRendererTest {
         .contains(
             "func (s *ThingsService) Create(ctx context.Context, body *Pet) error {",
             "func (s *ThingsService) Bulk(ctx context.Context, body []Pet) error {",
-            "r.body = body",
+            "if body != nil {\n\t\tr.body = body\n\t}",
             "return s.client.do(ctx, r, nil)")
         .doesNotContain("body: body");
   }

@@ -72,6 +72,8 @@ final class GoServiceRenderer {
           "nil",
           "any",
           "error",
+          "len",
+          "append",
           "joinValues",
           "item");
 
