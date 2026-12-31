@@ -1,7 +1,9 @@
 #!/bin/sh
 # Stub vitest: logs argv to $STUB_LOG when set (argv[0] name, one arg per line, then ---), records the VITEST_* env
-# into $STUB_VITEST_ENV when set, prints STUB_VITEST_OUTPUT (printf %b escapes), exits STUB_VITEST_EXIT.
+# into $STUB_VITEST_ENV when set, prints STUB_VITEST_OUTPUT (printf %b escapes), exits STUB_VITEST_EXIT. Like vitest
+# it writes its cache, node_modules/.vite/x, in its cwd.
 [ -z "${STUB_LOG:-}" ] || printf '%s\n' "$(basename "$0")" "$@" '---' >> "$STUB_LOG"
 [ -z "${STUB_VITEST_ENV:-}" ] || env | grep '^VITEST_' > "$STUB_VITEST_ENV"
+mkdir -p node_modules/.vite && : > node_modules/.vite/x
 printf '%b' "${STUB_VITEST_OUTPUT:-}"
 exit "${STUB_VITEST_EXIT:-0}"

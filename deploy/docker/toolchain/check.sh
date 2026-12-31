@@ -298,6 +298,7 @@ if [ "$t_ts" -eq 1 ]; then
     while IFS= read -r d; do
       # Node counts the host's CPUs, not the 1-CPU cgroup, so the default pool would start one fork per host core inside 1 GiB.
       run_tool vitest "$d" env VITEST_MAX_FORKS=1 VITEST_MIN_FORKS=1 vitest run --no-color
+      rm -rf "$SRC/$d/node_modules/.vite" # vitest's cache stays out of the 512 MiB /work tmpfs and out of out.tar
     done < "$TMP/tsdirs"
   else
     no_tests vitest typescript
@@ -309,6 +310,7 @@ if [ "$t_py" -eq 1 ]; then
   if [ -s "$TMP/pydirs" ]; then
     while IFS= read -r d; do
       run_tool pytest "$d" env PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p no:cacheprovider --tb=short
+      rm -rf "$SRC/$d/.pytest_cache" # pytest's cache stays out of the 512 MiB /work tmpfs and out of out.tar
     done < "$TMP/pydirs"
   else
     no_tests pytest python

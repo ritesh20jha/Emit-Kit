@@ -311,6 +311,9 @@ bin_outputs_outside_cli() {
   [ "$(calls | grep '^vitest ')" = "vitest run --no-color" ]
   grep -Fxq VITEST_MAX_FORKS=1 "$STUB_VITEST_ENV"
   grep -Fxq VITEST_MIN_FORKS=1 "$STUB_VITEST_ENV"
+  # the stub wrote its cache; the test phase removes it, and out.tar never holds it
+  [ ! -e "$WORK_DIR/src/sdk/typescript/node_modules/.vite" ]
+  [ "$(tar -tf "$WORK_DIR/out.tar" | grep -c 'node_modules/.vite')" -eq 0 ]
 }
 
 @test "typescript tests requested but no test/ dir → failed vitest entry" {
@@ -323,7 +326,7 @@ bin_outputs_outside_cli() {
   export STUB_LOG=$BATS_TEST_TMPDIR/argv.log
   run_full typescript python java go csharp kotlin
   assert_status 0
-  ! calls | grep -Eq '^(vitest|python|java|dotnet test|go test) '
+  [ "$(calls | grep -Ec '^(vitest|python|java|dotnet test|go test) ')" -eq 0 ]
   jq -e '[.results[].tool | select(. == "vitest" or . == "pytest" or . == "junit" or . == "go test" or . == "dotnet test" or . == "kotlin test")] == []' "$WORK_DIR/report.json" >/dev/null
 }
 
@@ -333,13 +336,14 @@ bin_outputs_outside_cli() {
   jq -e '[.results[] | select(.tool == "pytest")] == [{tool: "pytest", dir: ".", exitCode: 1, output: "python tests requested but none under src/"}]' "$WORK_DIR/report.json" >/dev/null
 }
 
-@test "pytest runs in the pyproject dir and its cache stays out of out.tar" {
-  export STUB_LOG=$BATS_TEST_TMPDIR/argv.log
+@test "pytest runs in the pyproject dir, PYTHONDONTWRITEBYTECODE=1 reaches it, and its cache is removed" {
+  export STUB_LOG=$BATS_TEST_TMPDIR/argv.log STUB_PYTHON_ENV=$BATS_TEST_TMPDIR/python.env
   TEST_LANGS=python run_full python
   assert_status 0
   [ "$(calls | grep '^python ')" = "python -m pytest -q -p no:cacheprovider --tb=short" ]
+  grep -Fxq PYTHONDONTWRITEBYTECODE=1 "$STUB_PYTHON_ENV"
   jq -e '[.results[] | select(.tool == "pytest") | {dir, exitCode}] == [{dir: "sdk/python", exitCode: 0}]' "$WORK_DIR/report.json" >/dev/null
-  [ -f "$WORK_DIR/src/sdk/python/.pytest_cache/x" ]
+  [ ! -e "$WORK_DIR/src/sdk/python/.pytest_cache" ]
   [ "$(tar -tf "$WORK_DIR/out.tar" | grep -c pytest_cache)" -eq 0 ]
 }
 
@@ -386,10 +390,15 @@ bin_outputs_outside_cli() {
 }
 
 @test "csharp tests: bin and obj of every csproj stay out of out.tar, cli/bin stays; the test phase frees them" {
-  export STUB_LOG=$BATS_TEST_TMPDIR/argv.log STUB_DOTNET_MAKE_OUTPUT=1
+  export STUB_LOG=$BATS_TEST_TMPDIR/argv.log STUB_DOTNET_MAKE_OUTPUT=1 STUB_DOTNET_TEST_STATE=$BATS_TEST_TMPDIR/dotnet.state
   TEST_LANGS=csharp run_full csharp
   assert_status 0
   calls | grep -q '^dotnet test '
+  # the tests still see the build output and the .NET env that the check phase set up
+  grep -Fxq assets=yes "$STUB_DOTNET_TEST_STATE"
+  grep -Eq "^NUGET_PACKAGES=$WORK_DIR/\.check\.[A-Za-z0-9]+/nuget\$" "$STUB_DOTNET_TEST_STATE"
+  grep -Eq "^DOTNET_CLI_HOME=$WORK_DIR/\.check\.[A-Za-z0-9]+/dotnet\$" "$STUB_DOTNET_TEST_STATE"
+  grep -Eq "^XDG_RUNTIME_DIR=$WORK_DIR/\.check\.[A-Za-z0-9]+/xdg\$" "$STUB_DOTNET_TEST_STATE"
   tar -tf "$WORK_DIR/out.tar" | grep -Fxq src/sdk/csharp/cli/bin/x
   bin_outputs_outside_cli
   [ ! -e "$WORK_DIR/src/sdk/csharp/bin" ]

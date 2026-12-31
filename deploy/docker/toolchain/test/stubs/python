@@ -1,6 +1,7 @@
 #!/bin/sh
 # Stub python: logs argv to $STUB_LOG when set (argv[0] name, one arg per line, then ---). Like pytest it writes
-# .pytest_cache/x in its cwd, then exits STUB_PYTEST_EXIT.
+# .pytest_cache/x in its cwd, and records PYTHONDONTWRITEBYTECODE into $STUB_PYTHON_ENV when set. Exits STUB_PYTEST_EXIT.
 [ -z "${STUB_LOG:-}" ] || printf '%s\n' "$(basename "$0")" "$@" '---' >> "$STUB_LOG"
+[ -z "${STUB_PYTHON_ENV:-}" ] || printf 'PYTHONDONTWRITEBYTECODE=%s\n' "${PYTHONDONTWRITEBYTECODE:-unset}" > "$STUB_PYTHON_ENV"
 mkdir -p .pytest_cache && : > .pytest_cache/x
 exit "${STUB_PYTEST_EXIT:-0}"
