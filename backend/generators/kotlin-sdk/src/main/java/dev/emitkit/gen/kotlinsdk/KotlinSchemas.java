@@ -30,7 +30,7 @@ final class KotlinSchemas {
     return byName.keySet();
   }
 
-  /** The top-level schema named {@code raw}, or null when there is none. */
+  /** The top-level schema named {@code raw}; throws when there is none. */
   Schema find(String raw) {
     Schema schema = byName.get(raw);
     if (schema == null) {

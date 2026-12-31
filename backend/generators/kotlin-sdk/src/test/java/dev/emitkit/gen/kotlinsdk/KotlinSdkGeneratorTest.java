@@ -19,9 +19,13 @@ import dev.emitkit.spec.model.Info;
 import dev.emitkit.spec.model.ObjectSchema;
 import dev.emitkit.spec.model.OneOfSchema;
 import dev.emitkit.spec.model.Operation;
+import dev.emitkit.spec.model.ParamLocation;
+import dev.emitkit.spec.model.Parameter;
 import dev.emitkit.spec.model.PrimitiveSchema;
 import dev.emitkit.spec.model.PrimitiveType;
 import dev.emitkit.spec.model.RefSchema;
+import dev.emitkit.spec.model.RequestBody;
+import dev.emitkit.spec.model.Response;
 import dev.emitkit.spec.model.Schema;
 import dev.emitkit.spec.model.SecurityScheme;
 import dev.emitkit.spec.model.SecurityScheme.Kind;
@@ -516,17 +520,19 @@ class KotlinSdkGeneratorTest {
   }
 
   @Test
-  void valueFallsBackToTheSchemaName() {
+  void valueFallsBackToTheSchemaNameAsWrittenInTheSpec() {
     ApiModel model =
         model(
             named(
                 "Bird",
-                union("kind", Map.of(), ref("Parrot")),
-                "Parrot",
+                union("kind", Map.of(), ref("cat_model")),
+                "cat_model",
                 object(named("kind", string(), "talks", bool()), "kind")));
 
-    assertThat(content(generator.generate(model, ctx()), SRC + "model/Parrot.kt"))
-        .contains("@SerialName(\"Parrot\")", ") : Bird")
+    var files = generator.generate(model, ctx());
+    assertThat(relativePaths(model)).contains("model/CatModel.kt");
+    assertThat(content(files, SRC + "model/CatModel.kt"))
+        .contains("@SerialName(\"cat_model\")", ") : Bird")
         .doesNotContain("kind");
   }
 
@@ -632,6 +638,22 @@ class KotlinSdkGeneratorTest {
 
     assertThat(content(generator.generate(model, ctx()), SRC + "model/Only.kt"))
         .contains("@SerialName(\"Only\")\nclass Only :\n    Bird,\n    Wrapped\n");
+  }
+
+  @Test
+  void optionWithoutMappingIsNamedByTheRefItUses() {
+    ApiModel model =
+        model(
+            named(
+                "Pet",
+                union("kind", Map.of(), ref("CatAlias")),
+                "CatAlias",
+                ref("Cat"),
+                "Cat",
+                object(named("kind", string(), "lives", integer()), "kind", "lives")));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Cat.kt"))
+        .contains("@SerialName(\"CatAlias\")", ") : Pet");
   }
 
   @Test
@@ -1057,6 +1079,152 @@ class KotlinSdkGeneratorTest {
     assertThat(content(files, SRC + "model/Thing.kt"))
         .contains("@SerialName(\"a\\$\\\"b\") val aB: String,");
     assertThat(content(files, SRC + "model/Say.kt")).contains("SayHiX(\"say \\\"hi\\\" \\$x\")");
+  }
+
+  @Test
+  void optionSentAsABodyKeepsItsDiscriminatorAndUnsealsTheUnion() {
+    assertUnsealedPet(List.of(postWithBody(ref("Cat"))), petSchemas());
+  }
+
+  @Test
+  void optionSentAsAListKeepsItsDiscriminatorAndUnsealsTheUnion() {
+    assertUnsealedPet(List.of(postWithBody(array(ref("Cat")))), petSchemas());
+  }
+
+  @Test
+  void optionAsAPropertyOfTheBodyObjectUnsealsTheUnion() {
+    assertUnsealedPet(List.of(postWithBody(object(named("cat", ref("Cat")), "cat"))), petSchemas());
+  }
+
+  @Test
+  void optionReachedThroughAnAliasInTheBodyUnsealsTheUnion() {
+    var schemas = petSchemas();
+    schemas.put("CatAlias", ref("Cat"));
+    assertUnsealedPet(List.of(postWithBody(ref("CatAlias"))), schemas);
+  }
+
+  @Test
+  void optionInANestedObjectOfTheBodyUnsealsTheUnion() {
+    assertUnsealedPet(
+        List.of(postWithBody(object(named("box", object(named("cat", ref("Cat")), "cat")), "box"))),
+        petSchemas());
+  }
+
+  @Test
+  void optionAsAParameterUnsealsTheUnion() {
+    assertUnsealedPet(List.of(getWithParameter(ref("Cat"))), petSchemas());
+  }
+
+  @Test
+  void optionUsedOnlyInAResponseKeepsTheUnionSealed() {
+    assertSealedPet(List.of(getWithResponse(ref("Cat"))), petSchemas());
+  }
+
+  @Test
+  void bodyTypedAsTheUnionKeepsItSealed() {
+    assertSealedPet(List.of(postWithBody(ref("Pet"))), petSchemas());
+  }
+
+  @Test
+  void bodyMergingTheOptionThroughAllOfKeepsTheUnionSealed() {
+    var schemas = petSchemas();
+    schemas.put("Kitten", allOf(ref("Cat"), object(named("age", integer()))));
+    var operations = List.of(postWithBody(ref("Kitten")));
+    assertSealedPet(operations, schemas);
+    assertThat(
+            content(generator.generate(model(operations, schemas), ctx()), SRC + "model/Kitten.kt"))
+        .contains("val kind: String,");
+  }
+
+  @Test
+  @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void recursiveBodyThatReachesNoDirectOptionTerminatesAndKeepsTheUnionSealed() {
+    var schemas = petSchemas();
+    schemas.put("Node", object(named("next", ref("Node"), "pet", ref("Pet")), "pet"));
+    assertSealedPet(List.of(postWithBody(ref("Node"))), schemas);
+  }
+
+  @Test
+  @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void recursiveBodyThatReachesAnOptionDirectlyTerminatesAndUnsealsTheUnion() {
+    var schemas = petSchemas();
+    schemas.put("Loop", object(named("next", ref("Loop"), "cat", ref("Cat")), "cat"));
+    assertUnsealedPet(List.of(postWithBody(ref("Loop"))), schemas);
+  }
+
+  /**
+   * Pet, a union over Cat by mapping, and Cat, which has the discriminator and a lives property.
+   */
+  private static Map<String, Schema> petSchemas() {
+    return named(
+        "Pet",
+        union("kind", mapping("cat", "Cat"), ref("Cat")),
+        "Cat",
+        object(named("kind", string(), "lives", integer()), "kind", "lives"));
+  }
+
+  private void assertUnsealedPet(List<Operation> operations, Map<String, Schema> schemas) {
+    var files = generator.generate(model(operations, schemas), ctx());
+    assertThat(content(files, SRC + "model/Pet.kt")).contains("typealias Pet = JsonElement");
+    assertThat(content(files, SRC + "model/Cat.kt"))
+        .contains("val kind: String,", "val lives: Long,")
+        .doesNotContain("@SerialName", ": Pet");
+  }
+
+  private void assertSealedPet(List<Operation> operations, Map<String, Schema> schemas) {
+    var files = generator.generate(model(operations, schemas), ctx());
+    assertThat(content(files, SRC + "model/Pet.kt")).contains("sealed interface Pet");
+    assertThat(content(files, SRC + "model/Cat.kt"))
+        .contains("@SerialName(\"cat\")", ") : Pet")
+        .doesNotContain("kind");
+  }
+
+  private static Operation postWithBody(Schema body) {
+    return new Operation(
+        "create",
+        false,
+        "post",
+        "/things",
+        "things",
+        null,
+        null,
+        List.of(),
+        new RequestBody(true, "application/json", body),
+        Map.of(),
+        List.of(),
+        false);
+  }
+
+  private static Operation getWithParameter(Schema schema) {
+    return new Operation(
+        "find",
+        false,
+        "get",
+        "/things",
+        "things",
+        null,
+        null,
+        List.of(new Parameter("q", ParamLocation.QUERY, false, schema, null)),
+        null,
+        Map.of(),
+        List.of(),
+        false);
+  }
+
+  private static Operation getWithResponse(Schema schema) {
+    return new Operation(
+        "list",
+        false,
+        "get",
+        "/things",
+        "things",
+        null,
+        null,
+        List.of(),
+        null,
+        Map.of("200", new Response("200", null, schema)),
+        List.of(),
+        false);
   }
 
   private static OneOfSchema union(

@@ -57,8 +57,8 @@ stub is overwritten on each generation run.
 | `hasProperties` | boolean | `dataClass` section: whether the class has any property; without one it is a plain class |
 | `hasSerialName` | boolean | `properties` section: whether the property needs a `@SerialName`, because its wire name differs from its Kotlin name; `dataClass` section: whether the class has a `@SerialName`, which it has when it is an option of a sealed union |
 | `serialName` | string | `properties` section: the wire name as a Kotlin string literal; `dataClass` section: the wire value of a sealed union option as a Kotlin string literal |
-| `supertypes` | string | `dataClass` section: the clause after the header of a data class that names the sealed interfaces it implements, such as ` : Pet` or ` : Pet,` with the next interface on its own indented line; empty when it implements none |
-| `plainSupertypes` | string | `dataClass` section: the same clause for a plain class, which puts its interfaces after a colon on the line after the name; empty when it implements none |
+| `supertypes` | list | `dataClass` section: one item per sealed interface the class implements, in order; empty when it implements none. Inside an item, `name` is the interface's Kotlin name |
+| `multipleSupertypes` | boolean | `dataClass` section: whether `supertypes` has more than one item; a plain class then puts its interfaces on the lines after the colon |
 | `discriminator` | string | `model-union.kt`: the wire name of the discriminator property, as a Kotlin string literal |
 | `type` | string | `properties` section: Kotlin source of the property's type, with `?` when it is optional |
 | `optional` | boolean | `properties` section: whether the property is nullable and defaults to `null` |
@@ -66,4 +66,5 @@ stub is overwritten on each generation run.
 | `entries` | list | `model-enum.kt`: one item per enum constant, in order |
 | `literal` | string | `entries` section: the wire value as a Kotlin string literal |
 | `member` | string | `entries` section: the constant's Kotlin name |
-| `last` | boolean | `entries` section: whether the constant is the last one, which no blank line follows |
+| `first` | boolean | `supertypes` section: whether the interface is the first one, which follows ` : ` on the header line |
+| `last` | boolean | `entries` section: whether the constant is the last one, which no blank line follows; `supertypes` section: whether the interface is the last one, which no comma follows |

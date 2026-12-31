@@ -24,7 +24,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.stream.Collectors;
 
 /**
  * Kotlin types for an API's schemas, and the files under {@code model/} that declare them. Every
@@ -67,16 +66,11 @@ final class KotlinTypeRenderer {
 
   /**
    * The view of a class. It is a data class, or a plain class when no property is left. {@code
-   * serialName} is null unless the class is an option of a sealed union. {@code supertypes} is the
-   * clause after the header of a data class, and {@code plainSupertypes} the clause after the name
-   * of a plain class; both are empty when the class implements no interface.
+   * serialName} is null unless the class is an option of a sealed union, and {@code supertypes}
+   * lists the sealed interfaces it implements, in order, empty when it implements none.
    */
   record DataClass(
-      String name,
-      String serialName,
-      List<Property> properties,
-      String supertypes,
-      String plainSupertypes) {
+      String name, String serialName, List<Property> properties, List<Supertype> supertypes) {
     boolean hasSerialName() {
       return serialName != null;
     }
@@ -84,7 +78,16 @@ final class KotlinTypeRenderer {
     boolean hasProperties() {
       return !properties.isEmpty();
     }
+
+    boolean multipleSupertypes() {
+      return supertypes.size() > 1;
+    }
   }
+
+  /**
+   * A sealed interface that a class implements: its Kotlin name, and whether it is first or last.
+   */
+  record Supertype(String name, boolean first, boolean last) {}
 
   /** The view of a {@code model-union.kt} sealed interface. */
   record UnionView(String packageName, List<String> imports, String name, String discriminator) {}
@@ -137,7 +140,7 @@ final class KotlinTypeRenderer {
    */
   KotlinTypeRenderer(ApiModel model, String packageName, String clientName, Templates templates) {
     this.schemas = new KotlinSchemas(model.schemas());
-    this.unions = new KotlinUnions(schemas);
+    this.unions = new KotlinUnions(schemas, model.operations());
     this.modelPackage = packageName + ".model";
     this.templates = templates;
     taken.add(clientName);
@@ -219,29 +222,24 @@ final class KotlinTypeRenderer {
     if (serialName != null) {
       fileImports.add(SERIAL_NAME);
     }
-    String supertypes = membership.map(m -> supertypes(m, false)).orElse("");
-    String plainSupertypes = membership.map(m -> supertypes(m, true)).orElse("");
+    List<Supertype> supertypes = membership.map(this::supertypes).orElse(List.of());
     var view =
         new ModelView(
             modelPackage,
             importsOf(fileImports),
-            new DataClass(name, serialName, properties, supertypes, plainSupertypes),
+            new DataClass(name, serialName, properties, supertypes),
             null);
     return new ModelFile(name, templates.render("model.kt", view));
   }
 
-  /**
-   * The supertype clause of an option, laid out the way ktlint wants it: on one line for one
-   * interface, and otherwise one interface per line after a colon. A plain class has a one-line
-   * header, so its clause starts on the line after the colon. {@code plain} says which header.
-   */
-  private String supertypes(KotlinUnions.Membership membership, boolean plain) {
+  /** The sealed interfaces that an option implements, in document order. */
+  private List<Supertype> supertypes(KotlinUnions.Membership membership) {
     List<String> names = membership.unions().stream().map(topNames::get).toList();
-    if (names.size() == 1) {
-      return " : " + names.get(0);
+    List<Supertype> out = new ArrayList<>();
+    for (int i = 0; i < names.size(); i++) {
+      out.add(new Supertype(names.get(i), i == 0, i == names.size() - 1));
     }
-    String start = plain ? " :\n    " : " : ";
-    return names.stream().collect(Collectors.joining(",\n    ", start, ""));
+    return out;
   }
 
   /** A sealed interface that reads its options by the discriminator property. */

@@ -2,6 +2,7 @@ package dev.emitkit.gen.kotlinsdk;
 
 import dev.emitkit.spec.model.EnumSchema;
 import dev.emitkit.spec.model.OneOfSchema;
+import dev.emitkit.spec.model.Operation;
 import dev.emitkit.spec.model.PrimitiveType;
 import dev.emitkit.spec.model.RefSchema;
 import dev.emitkit.spec.model.Schema;
@@ -17,9 +18,9 @@ import java.util.Set;
 /**
  * The discriminated oneOf schemas that become sealed interfaces, and for each option class its wire
  * value, the discriminator property it omits and the sealed interfaces it implements. Computed
- * once, in document order: a union is sealed only when every option can take the value and
- * discriminator that the sealed unions before it have given it, since a class has one serial name
- * and omits one property.
+ * once, in document order: a union is sealed only when none of its options is sent on its own, and
+ * each option can take the value and discriminator that the sealed unions before it have given it,
+ * since a class has one serial name and omits one property.
  */
 final class KotlinUnions {
 
@@ -37,14 +38,24 @@ final class KotlinUnions {
   /** The membership of each option class, by schema name. */
   private final Map<String, Membership> memberships = new HashMap<>();
 
-  KotlinUnions(KotlinSchemas schemas) {
+  KotlinUnions(KotlinSchemas schemas, List<Operation> operations) {
     this.schemas = schemas;
+    Map<String, OneOfSchema> discriminated = new LinkedHashMap<>();
+    Set<String> optionClasses = new HashSet<>();
     for (String raw : schemas.names()) {
       if (KotlinSchemas.unwrap(schemas.find(raw)) instanceof OneOfSchema union
           && union.discriminator() != null) {
-        seal(raw, union);
+        discriminated.put(raw, union);
+        for (Schema option : union.options()) {
+          String cls = option instanceof RefSchema ref ? schemas.classOf(ref.name()) : null;
+          if (cls != null) {
+            optionClasses.add(cls);
+          }
+        }
       }
     }
+    Set<String> sentDirectly = DirectUses.of(schemas, optionClasses, operations);
+    discriminated.forEach((raw, union) -> seal(raw, union, sentDirectly));
   }
 
   /** Whether the top-level schema named {@code raw} is a sealed interface. */
@@ -62,9 +73,15 @@ final class KotlinUnions {
     return Optional.ofNullable(memberships.get(raw));
   }
 
-  private void seal(String raw, OneOfSchema union) {
+  /**
+   * Seals the union when its options can take their values, none is sent on its own, and each
+   * option is compatible with the sealed unions before this one.
+   */
+  private void seal(String raw, OneOfSchema union, Set<String> sentDirectly) {
     Map<String, String> values = optionValues(union);
-    if (values == null || !compatible(values, union.discriminator())) {
+    if (values == null
+        || values.keySet().stream().anyMatch(sentDirectly::contains)
+        || !compatible(values, union.discriminator())) {
       return;
     }
     discriminators.put(raw, union.discriminator());
@@ -99,7 +116,7 @@ final class KotlinUnions {
       if (values.containsKey(cls)) {
         continue;
       }
-      String value = valueOf(cls, union);
+      String value = valueOf(cls, ref.name(), union);
       if (value == null) {
         return null;
       }
@@ -123,10 +140,11 @@ final class KotlinUnions {
   }
 
   /**
-   * The wire value of the option class {@code cls}: the mapping key that names it, else the single
-   * value of its discriminator property, else its schema name. Null when two mapping keys name it.
+   * The wire value of the option class {@code cls}, reached by the ref {@code refName}: the mapping
+   * key that names it, else the single value of its discriminator property, else the name the ref
+   * uses, as OpenAPI's implicit mapping does. Null when two mapping keys name it.
    */
-  private String valueOf(String cls, OneOfSchema union) {
+  private String valueOf(String cls, String refName, OneOfSchema union) {
     List<String> keys =
         union.mapping().entrySet().stream()
             .filter(entry -> cls.equals(schemas.classOf(entry.getValue())))
@@ -140,7 +158,7 @@ final class KotlinUnions {
     }
     Schema property = schemas.props(schemas.find(cls)).properties().get(union.discriminator());
     String only = property == null ? null : singleValue(property, new HashSet<>());
-    return only != null ? only : cls;
+    return only != null ? only : refName;
   }
 
   /**
