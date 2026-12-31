@@ -44,6 +44,9 @@ public final class SyntaxCheckStep implements PipelineStep {
 
   private static final Duration TIMEOUT = Duration.ofSeconds(180);
 
+  /** The timeout for a run that also runs generated tests, which take longer than the checks. */
+  private static final Duration TEST_TIMEOUT = Duration.ofSeconds(300);
+
   private static final Duration POLL_INTERVAL = Duration.ofSeconds(1);
   private static final int MAX_LOG_LINES = 200;
   private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -75,6 +78,8 @@ public final class SyntaxCheckStep implements PipelineStep {
       ctx.log().info("no files to check");
       return new StepResult.Continue(new Output(0));
     }
+    Set<String> tests = testLanguagesOf(files, outputDir);
+    Duration timeout = tests.isEmpty() ? TIMEOUT : TEST_TIMEOUT;
     List<String> paths = files.stream().map(WorkDir.Entry::path).toList();
     Path filesDir = workDir.filesDir(runId);
     Path inTar = null;
@@ -82,9 +87,9 @@ public final class SyntaxCheckStep implements PipelineStep {
     SandboxResult result = null;
     try {
       inTar = Files.createTempFile("syntaxcheck-in-", ".tar");
-      Tars.writeInput(inTar, filesDir, paths, languages);
-      result = runSandbox(ctx, inTar);
-      Optional<StepResult.Fail> failure = failureOf(result, ctx.log());
+      Tars.writeInput(inTar, filesDir, paths, languages, tests);
+      result = runSandbox(ctx, inTar, timeout);
+      Optional<StepResult.Fail> failure = failureOf(result, ctx.log(), timeout);
       if (failure.isPresent()) {
         return failure.get();
       }
@@ -118,12 +123,12 @@ public final class SyntaxCheckStep implements PipelineStep {
    * Runs the sandbox with a token that is cancelled when the run is asked to stop. A cancelled
    * sandbox run becomes {@link CancelledException}.
    */
-  private SandboxResult runSandbox(RunContext ctx, Path inTar) {
+  private SandboxResult runSandbox(RunContext ctx, Path inTar, Duration timeout) {
     CancellationToken token = new CancellationToken();
     AtomicBoolean done = new AtomicBoolean();
     Thread poller = Thread.ofVirtual().start(() -> cancelWhenStopped(ctx, token, done));
     try {
-      return sandbox.run(new SandboxRequest(properties.image(), inTar, TIMEOUT), token);
+      return sandbox.run(new SandboxRequest(properties.image(), inTar, timeout), token);
     } catch (CancellationException e) {
       if (token.isCancelled()) {
         throw new CancelledException(ctx.run().getId());
@@ -163,13 +168,17 @@ public final class SyntaxCheckStep implements PipelineStep {
     }
   }
 
-  /** The failure that a sandbox result reports, or empty if every tool passed. */
-  private static Optional<StepResult.Fail> failureOf(SandboxResult result, RunLogger log) {
+  /**
+   * The failure that a sandbox result reports, or empty if every tool passed. {@code timeout} is
+   * the limit the run was given, named in the message when it timed out.
+   */
+  private static Optional<StepResult.Fail> failureOf(
+      SandboxResult result, RunLogger log, Duration timeout) {
     if (result.timedOut()) {
       return Optional.of(
           new StepResult.Fail(
               ErrorCode.SANDBOX_TIMEOUT,
-              "syntax check timed out after " + TIMEOUT.toSeconds() + " s"));
+              "syntax check timed out after " + timeout.toSeconds() + " s"));
     }
     if (result.reportJson() == null) {
       return Optional.of(new StepResult.Fail(ErrorCode.CHECK_FAILED, "sandbox produced no report"));
@@ -219,49 +228,70 @@ public final class SyntaxCheckStep implements PipelineStep {
 
   /**
    * The languages whose checks cover the files. A path under {@code outputDir} maps by its
-   * directory: {@code sdk/typescript}, {@code cli} and {@code mcp} are TypeScript, {@code
-   * sdk/python} is Python, {@code sdk/java} is Java, {@code sdk/go} is Go, {@code sdk/csharp} is C#
-   * and {@code sdk/kotlin} is Kotlin. Other files need no check.
+   * directory (see {@link #languageOf}). Other files need no check.
    */
   private static Set<String> languagesOf(List<WorkDir.Entry> files, String outputDir) {
     String base = outputDir.replaceAll("^/+|/+$", "");
     Set<String> languages = new TreeSet<>();
     for (WorkDir.Entry file : files) {
       String rel = relativeTo(base, file.path());
-      if (rel == null) {
-        continue;
-      }
-      if (rel.startsWith("sdk/typescript/") || rel.startsWith("cli/") || rel.startsWith("mcp/")) {
-        languages.add("typescript");
-      } else if (rel.startsWith("sdk/python/")) {
-        languages.add("python");
-      } else if (rel.startsWith("sdk/java/")) {
-        languages.add("java");
-      } else if (rel.startsWith("sdk/go/")) {
-        languages.add("go");
-      } else if (rel.startsWith("sdk/csharp/")) {
-        languages.add("csharp");
-      } else if (rel.startsWith("sdk/kotlin/")) {
-        languages.add("kotlin");
+      if (rel != null) {
+        languageOf(rel).ifPresent(languages::add);
       }
     }
     return languages;
   }
 
   /**
-   * The files to send to the sandbox. Two kinds stay out. Every directory holding a tsconfig.json
-   * is type-checked once TypeScript is requested, but {@code sdk/typescript-react-query} imports
-   * packages the offline image cannot resolve, so it stays as generated; the compile tests check it
-   * instead. Generated test files are not compiled, linted or formatted here, so {@link
-   * TestPaths#isTestFile} files stay out too.
+   * The languages of the generated test files among the files, which are the ones {@code tests.txt}
+   * lists. A file is a test when {@link TestPaths#isTestFile} says so, and its language comes from
+   * the same mapping as {@link #languagesOf}.
+   */
+  private static Set<String> testLanguagesOf(List<WorkDir.Entry> files, String outputDir) {
+    String base = outputDir.replaceAll("^/+|/+$", "");
+    Set<String> languages = new TreeSet<>();
+    for (WorkDir.Entry file : files) {
+      String rel = relativeTo(base, file.path());
+      if (rel != null && TestPaths.isTestFile(rel)) {
+        languageOf(rel).ifPresent(languages::add);
+      }
+    }
+    return languages;
+  }
+
+  /**
+   * The language of an output-relative path: {@code sdk/typescript}, {@code cli} and {@code mcp}
+   * are TypeScript, {@code sdk/python} is Python, {@code sdk/java} is Java, {@code sdk/go} is Go,
+   * {@code sdk/csharp} is C# and {@code sdk/kotlin} is Kotlin. Empty for any other path.
+   */
+  private static Optional<String> languageOf(String rel) {
+    if (rel.startsWith("sdk/typescript/") || rel.startsWith("cli/") || rel.startsWith("mcp/")) {
+      return Optional.of("typescript");
+    } else if (rel.startsWith("sdk/python/")) {
+      return Optional.of("python");
+    } else if (rel.startsWith("sdk/java/")) {
+      return Optional.of("java");
+    } else if (rel.startsWith("sdk/go/")) {
+      return Optional.of("go");
+    } else if (rel.startsWith("sdk/csharp/")) {
+      return Optional.of("csharp");
+    } else if (rel.startsWith("sdk/kotlin/")) {
+      return Optional.of("kotlin");
+    }
+    return Optional.empty();
+  }
+
+  /**
+   * The files to send to the sandbox. Every generated file goes, test files included, except those
+   * under {@code sdk/typescript-react-query}: that tree imports packages the offline image cannot
+   * resolve, so it stays as generated and the compile tests check it instead.
    */
   private static List<WorkDir.Entry> checkable(List<WorkDir.Entry> files, String outputDir) {
     String base = outputDir.replaceAll("^/+|/+$", "");
     return files.stream()
         .filter(file -> {
           String rel = relativeTo(base, file.path());
-          return rel == null
-              || !(rel.startsWith("sdk/typescript-react-query/") || TestPaths.isTestFile(rel));
+          return rel == null || !rel.startsWith("sdk/typescript-react-query/");
         })
         .toList();
   }
