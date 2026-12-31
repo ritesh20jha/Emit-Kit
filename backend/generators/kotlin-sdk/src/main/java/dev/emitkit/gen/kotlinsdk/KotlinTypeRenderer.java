@@ -12,8 +12,6 @@ import dev.emitkit.spec.model.PrimitiveSchema;
 import dev.emitkit.spec.model.PrimitiveType;
 import dev.emitkit.spec.model.RefSchema;
 import dev.emitkit.spec.model.Schema;
-import dev.emitkit.spec.naming.Language;
-import dev.emitkit.spec.naming.NameStrategy;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -89,9 +87,13 @@ final class KotlinTypeRenderer {
   private final Map<String, Schema> schemas;
   private final String modelPackage;
   private final Templates templates;
-  private final NameStrategy names = NameStrategy.forLanguage(Language.KOTLIN);
   private final Map<String, String> topNames = new LinkedHashMap<>();
-  private final Set<String> taken = new HashSet<>();
+
+  /**
+   * Every type name claimed so far. Names that differ only in case share a file on some systems.
+   */
+  private final Set<String> taken = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+
   private final List<Pending> pending = new ArrayList<>();
   private final List<ModelFile> files = new ArrayList<>();
 
@@ -114,10 +116,10 @@ final class KotlinTypeRenderer {
     this.templates = templates;
     taken.add(clientName);
     for (Operation operation : model.operations()) {
-      taken.add(names.type(operation.tag()) + "Api");
+      taken.add(KotlinNames.typeName(operation.tag()) + "Api");
     }
     for (var entry : schemas.entrySet()) {
-      String name = claim(names.type(entry.getKey()));
+      String name = claim(KotlinNames.typeName(entry.getKey()));
       topNames.put(entry.getKey(), name);
       pending.add(new Pending(entry.getKey(), name, entry.getValue()));
     }
@@ -165,8 +167,9 @@ final class KotlinTypeRenderer {
       String raw = entry.getKey();
       Schema property = entry.getValue();
       boolean optional = !props.required().contains(raw) || nullable(property);
-      String type = typeBody(property, name + names.type(raw), use) + (optional ? "?" : "");
-      String member = unique(names.member(raw), members);
+      String type =
+          typeBody(property, name + KotlinNames.typeName(raw), use) + (optional ? "?" : "");
+      String member = unique(KotlinNames.memberName(raw), members);
       boolean hasSerialName = !member.replace("`", "").equals(raw);
       if (hasSerialName) {
         fileImports.add(SERIAL_NAME);
@@ -193,7 +196,9 @@ final class KotlinTypeRenderer {
       String raw = values.get(i);
       entries.add(
           new EnumEntry(
-              KotlinNames.literal(raw), unique(names.type(raw), used), i == values.size() - 1));
+              KotlinNames.literal(raw),
+              unique(KotlinNames.typeName(raw), used),
+              i == values.size() - 1));
     }
     var view = new EnumView(modelPackage, List.of(SERIAL_NAME, SERIALIZABLE), name, entries);
     return new ModelFile(name, templates.render("model-enum.kt", view));
@@ -248,10 +253,10 @@ final class KotlinTypeRenderer {
    * #files}.
    */
   private String namedType(String hint, Schema schema, Use use) {
-    boolean recursive = containsItself(schema);
-    if (recursive && recursiveNames.containsKey(schema)) {
+    if (recursiveNames.containsKey(schema)) {
       return modelRef(recursiveNames.get(schema), use);
     }
+    boolean recursive = containsItself(schema);
     String name = claim(Objects.requireNonNull(hint, "hint"));
     if (++inlineTypes > MAX_INLINE_TYPES) {
       throw new IllegalStateException(
@@ -444,7 +449,7 @@ final class KotlinTypeRenderer {
     while (!used.add(bare)) {
       bare += "_";
     }
-    return names.isReserved(bare) ? "`" + bare + "`" : bare;
+    return KotlinNames.backtickIfKeyword(bare);
   }
 
   /** The imports of a file, without the models of its own package, which need none. */

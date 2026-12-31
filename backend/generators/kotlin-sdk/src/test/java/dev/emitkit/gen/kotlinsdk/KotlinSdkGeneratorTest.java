@@ -537,6 +537,43 @@ class KotlinSdkGeneratorTest {
   }
 
   @Test
+  void schemaNamesThatDifferOnlyInCaseGetAModelSuffix() {
+    ApiModel model = model(named("PetStore", object(named()), "Petstore", object(named())));
+
+    assertThat(relativePaths(model)).contains("model/PetStore.kt", "model/PetstoreModel.kt");
+  }
+
+  @Test
+  void schemaNamedLikeTheClientInAnotherCaseIsRenamed() {
+    ApiModel model = model(named("thingsclient", object(named())));
+
+    assertThat(relativePaths(model)).contains("model/ThingsclientModel.kt");
+  }
+
+  @Test
+  void namesDropTheCharactersKotlinRejects() {
+    ApiModel model =
+        new ApiModel(
+            new Info("Things m\u00b2", "1.0.0", null, null),
+            List.of(),
+            Map.of(),
+            List.of(),
+            List.of(),
+            named(
+                "Size\u00b2",
+                object(named("m\u00b2", string(), "\u00b2", string()), "m\u00b2", "\u00b2"),
+                "\u00b23d",
+                object(named())));
+
+    var files = generator.generate(model, ctx());
+    assertThat(files)
+        .extracting(GeneratedFile::path)
+        .contains(SRC + "ThingsMClient.kt", SRC + "model/Size.kt", SRC + "model/_3d.kt");
+    assertThat(content(files, SRC + "model/Size.kt"))
+        .contains("val m: String,", "@SerialName(\"\u00b2\") val `value`: String,");
+  }
+
+  @Test
   void collidingMembersGetAnUnderscore() {
     ApiModel model =
         model(named("Thing", object(named("+1", string(), "-1", string()), "+1", "-1")));

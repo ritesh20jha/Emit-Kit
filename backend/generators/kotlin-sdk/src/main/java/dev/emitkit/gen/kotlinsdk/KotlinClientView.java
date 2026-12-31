@@ -5,8 +5,6 @@ import dev.emitkit.spec.model.ApiModel;
 import dev.emitkit.spec.model.SecurityScheme;
 import dev.emitkit.spec.model.SecurityScheme.Kind;
 import dev.emitkit.spec.model.Server;
-import dev.emitkit.spec.naming.Language;
-import dev.emitkit.spec.naming.NameStrategy;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -53,7 +51,7 @@ record KotlinClientView(
     List<Credential> credentials = credentials(model.securitySchemes());
     return new KotlinClientView(
         KotlinNames.packageOf(group, artifact),
-        clientName(NameStrategy.forLanguage(Language.KOTLIN).type(model.info().title())),
+        clientName(KotlinNames.typeName(model.info().title())),
         KotlinNames.oneLine(model.info().title()),
         KotlinNames.oneLine(ctx.version()),
         KotlinNames.oneLine(group + ":" + artifact + ":" + ctx.version()),
