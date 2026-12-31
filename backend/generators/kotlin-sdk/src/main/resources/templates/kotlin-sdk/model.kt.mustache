@@ -10,11 +10,19 @@ import {{{.}}}
 
 {{#dataClass}}
 @Serializable
+{{#hasSerialName}}
+@SerialName({{{serialName}}})
+{{/hasSerialName}}
+{{#hasProperties}}
 data class {{name}}(
 {{#properties}}
     {{#hasSerialName}}@SerialName({{{serialName}}}) {{/hasSerialName}}val {{{name}}}: {{{type}}}{{#optional}} = null{{/optional}},
 {{/properties}}
-)
+){{{supertypes}}}
+{{/hasProperties}}
+{{^hasProperties}}
+class {{name}}{{{plainSupertypes}}}
+{{/hasProperties}}
 {{/dataClass}}
 {{#alias}}
 typealias {{name}} = {{{target}}}

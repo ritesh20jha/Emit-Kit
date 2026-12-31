@@ -458,7 +458,7 @@ class KotlinSdkGeneratorTest {
   }
 
   @Test
-  void wrappedUnionStaysAJsonElementAliasWithoutAnExtraFile() {
+  void wrappedUndiscriminatedUnionStaysAJsonElementAliasWithoutAnExtraFile() {
     ApiModel model =
         model(
             named(
@@ -469,6 +469,283 @@ class KotlinSdkGeneratorTest {
 
     assertThat(content(generator.generate(model, ctx()), SRC + "model/Pick.kt"))
         .contains("typealias Pick = JsonElement");
+    assertThat(relativePaths(model)).doesNotContain("model/PickModel.kt");
+  }
+
+  @Test
+  void discriminatedUnionIsASealedInterfaceWithClassDiscriminator() {
+    assertThat(content("polymorphism", SRC + "model/Pet.kt"))
+        .contains(
+            "@file:OptIn(ExperimentalSerializationApi::class)",
+            "import kotlinx.serialization.json.JsonClassDiscriminator",
+            "@JsonClassDiscriminator(\"petType\")",
+            "sealed interface Pet")
+        .doesNotContain("typealias Pet");
+  }
+
+  @Test
+  void variantIsSerialNamedImplementsTheInterfaceAndOmitsTheDiscriminator() {
+    assertThat(content("polymorphism", SRC + "model/Cat.kt"))
+        .contains("@SerialName(\"cat\")", "data class Cat(", ") : Pet")
+        .doesNotContain("petType");
+  }
+
+  @Test
+  void undiscriminatedUnionIsAJsonElementAlias() {
+    assertThat(content("polymorphism", SRC + "model/Shape.kt"))
+        .contains("typealias Shape = JsonElement");
+    assertThat(content("polymorphism", SRC + "model/Circle.kt")).doesNotContain(": Shape");
+  }
+
+  @Test
+  void valueIsTheOneValueOfTheDiscriminatorWhenThereIsNoMapping() {
+    ApiModel model =
+        model(
+            named(
+                "Animal",
+                union("kind", Map.of(), ref("Dog")),
+                "Dog",
+                object(
+                    named("kind", enumOf(PrimitiveType.STRING, "dog"), "good", bool()), "kind")));
+
+    var files = generator.generate(model, ctx());
+    assertThat(content(files, SRC + "model/Animal.kt")).contains("sealed interface Animal");
+    assertThat(content(files, SRC + "model/Dog.kt"))
+        .contains("@SerialName(\"dog\")", "data class Dog(", ") : Animal")
+        .doesNotContain("kind");
+  }
+
+  @Test
+  void valueFallsBackToTheSchemaName() {
+    ApiModel model =
+        model(
+            named(
+                "Bird",
+                union("kind", Map.of(), ref("Parrot")),
+                "Parrot",
+                object(named("kind", string(), "talks", bool()), "kind")));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Parrot.kt"))
+        .contains("@SerialName(\"Parrot\")", ") : Bird")
+        .doesNotContain("kind");
+  }
+
+  @Test
+  void twoMappingKeysForOneOptionMakeTheUnionJsonElement() {
+    ApiModel model =
+        model(
+            named(
+                "Zoo",
+                union("kind", mapping("cat", "Cat", "feline", "Cat"), ref("Cat")),
+                "Cat",
+                object(named("kind", string()), "kind")));
+
+    var files = generator.generate(model, ctx());
+    assertThat(content(files, SRC + "model/Zoo.kt")).contains("typealias Zoo = JsonElement");
+    assertThat(content(files, SRC + "model/Cat.kt")).doesNotContain(": Zoo", "@SerialName");
+  }
+
+  @Test
+  void twoOptionsWithOneValueMakeTheUnionJsonElement() {
+    ApiModel model =
+        model(
+            named(
+                "Pick",
+                union("kind", Map.of(), ref("Dog"), ref("Cat")),
+                "Dog",
+                object(named("kind", enumOf(PrimitiveType.STRING, "x")), "kind"),
+                "Cat",
+                object(named("kind", enumOf(PrimitiveType.STRING, "x")), "kind")));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Pick.kt"))
+        .contains("typealias Pick = JsonElement");
+  }
+
+  @Test
+  void optionSharedByCompatibleUnionsImplementsBoth() {
+    ApiModel model =
+        model(
+            named(
+                "Pet",
+                union("kind", mapping("cat", "Cat"), ref("Cat")),
+                "Friend",
+                union("kind", mapping("cat", "Cat"), ref("Cat")),
+                "Cat",
+                object(named("kind", string(), "lives", integer()), "kind", "lives")));
+
+    var files = generator.generate(model, ctx());
+    assertThat(content(files, SRC + "model/Cat.kt"))
+        .contains("@SerialName(\"cat\")", ") : Pet,\n    Friend")
+        .doesNotContain("kind");
+    assertThat(content(files, SRC + "model/Friend.kt")).contains("sealed interface Friend");
+  }
+
+  @Test
+  void laterUnionWithADifferentDiscriminatorIsJsonElement() {
+    ApiModel model =
+        model(
+            named(
+                "Pet",
+                union("kind", mapping("cat", "Cat"), ref("Cat")),
+                "Friend",
+                union("type", mapping("cat", "Cat"), ref("Cat")),
+                "Cat",
+                object(named("kind", string(), "type", string()), "kind", "type")));
+
+    var files = generator.generate(model, ctx());
+    assertThat(content(files, SRC + "model/Friend.kt")).contains("typealias Friend = JsonElement");
+    assertThat(content(files, SRC + "model/Cat.kt"))
+        .contains(") : Pet", "val type: String,")
+        .doesNotContain("Friend");
+  }
+
+  @Test
+  void laterUnionWithADifferentValueIsJsonElement() {
+    ApiModel model =
+        model(
+            named(
+                "Pet",
+                union("kind", mapping("cat", "Cat"), ref("Cat")),
+                "Friend",
+                union("kind", mapping("feline", "Cat"), ref("Cat")),
+                "Cat",
+                object(named("kind", string(), "lives", integer()), "kind", "lives")));
+
+    var files = generator.generate(model, ctx());
+    assertThat(content(files, SRC + "model/Friend.kt")).contains("typealias Friend = JsonElement");
+    assertThat(content(files, SRC + "model/Cat.kt"))
+        .contains("@SerialName(\"cat\")", ") : Pet")
+        .doesNotContain("Friend");
+  }
+
+  @Test
+  void plainOptionOfTwoUnionsLaysOutEachInterfaceOnItsOwnLine() {
+    ApiModel model =
+        model(
+            named(
+                "Bird",
+                union("kind", Map.of(), ref("Only")),
+                "Wrapped",
+                allOf(union("kind", Map.of(), ref("Only"))),
+                "Only",
+                object(named("kind", string()), "kind")));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Only.kt"))
+        .contains("@SerialName(\"Only\")\nclass Only :\n    Bird,\n    Wrapped\n");
+  }
+
+  @Test
+  void inlineOptionMakesTheUnionJsonElement() {
+    ApiModel model =
+        model(
+            named(
+                "Mixed",
+                union("kind", Map.of(), object(named("kind", string()), "kind"), ref("Cat")),
+                "Cat",
+                object(named("kind", string(), "lives", integer()), "kind", "lives")));
+
+    var files = generator.generate(model, ctx());
+    assertThat(content(files, SRC + "model/Mixed.kt")).contains("typealias Mixed = JsonElement");
+    assertThat(content(files, SRC + "model/Cat.kt")).doesNotContain(": Mixed");
+  }
+
+  @Test
+  void repeatedOptionCountsOnce() {
+    ApiModel model =
+        model(
+            named(
+                "Pet",
+                union("kind", mapping("cat", "Cat"), ref("Cat"), ref("Cat")),
+                "Cat",
+                object(named("kind", string(), "lives", integer()), "kind", "lives")));
+
+    var files = generator.generate(model, ctx());
+    assertThat(content(files, SRC + "model/Pet.kt")).contains("sealed interface Pet");
+    assertThat(content(files, SRC + "model/Cat.kt")).containsOnlyOnce(") : Pet");
+  }
+
+  @Test
+  void optionLeftWithNoPropertiesIsAPlainClass() {
+    ApiModel model =
+        model(
+            named(
+                "Pet",
+                union("kind", Map.of(), ref("Only")),
+                "Only",
+                object(named("kind", string()), "kind")));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Only.kt"))
+        .contains("@SerialName(\"Only\")\nclass Only : Pet")
+        .doesNotContain("data class");
+  }
+
+  @Test
+  void allOfThatMergesAnOptionKeepsTheDiscriminator() {
+    ApiModel model =
+        model(
+            named(
+                "Pet",
+                union("kind", mapping("cat", "Cat"), ref("Cat")),
+                "Cat",
+                object(named("kind", string(), "lives", integer()), "kind", "lives"),
+                "Kitten",
+                allOf(ref("Cat"), object(named("age", integer())))));
+
+    var files = generator.generate(model, ctx());
+    assertThat(content(files, SRC + "model/Kitten.kt"))
+        .contains("val kind: String,")
+        .doesNotContain(": Pet");
+    assertThat(content(files, SRC + "model/Cat.kt")).doesNotContain("kind");
+  }
+
+  @Test
+  void optionReachedThroughAnAliasOrAWrapperGetsTheSupertype() {
+    ApiModel model =
+        model(
+            named(
+                "Pet",
+                union(
+                    "kind",
+                    mapping("cat", "CatAlias", "dog", "DogWrap"),
+                    ref("CatAlias"),
+                    ref("DogWrap")),
+                "CatAlias",
+                ref("Cat"),
+                "DogWrap",
+                allOf(ref("Dog")),
+                "Cat",
+                object(named("kind", string(), "lives", integer()), "kind", "lives"),
+                "Dog",
+                object(named("kind", string(), "good", bool()), "kind")));
+
+    var files = generator.generate(model, ctx());
+    assertThat(content(files, SRC + "model/Cat.kt")).contains("@SerialName(\"cat\")", ") : Pet");
+    assertThat(content(files, SRC + "model/Dog.kt")).contains("@SerialName(\"dog\")", ") : Pet");
+    assertThat(content(files, SRC + "model/CatAlias.kt")).contains("typealias CatAlias = Cat");
+    assertThat(content(files, SRC + "model/DogWrap.kt")).contains("typealias DogWrap = Dog");
+  }
+
+  @Test
+  void unionWithoutOptionsIsJsonElement() {
+    ApiModel model = model(named("Empty", union("kind", Map.of())));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Empty.kt"))
+        .contains("typealias Empty = JsonElement");
+  }
+
+  @Test
+  void wrappedDiscriminatedUnionIsASealedInterfaceNamedAfterTheWrapper() {
+    ApiModel model =
+        model(
+            named(
+                "Pick",
+                allOf(union("kind", Map.of(), ref("Cat"))),
+                "Cat",
+                object(named("kind", string(), "lives", integer()), "kind", "lives")));
+
+    var files = generator.generate(model, ctx());
+    assertThat(content(files, SRC + "model/Pick.kt")).contains("sealed interface Pick");
+    assertThat(content(files, SRC + "model/Cat.kt")).contains(") : Pick");
     assertThat(relativePaths(model)).doesNotContain("model/PickModel.kt");
   }
 
@@ -780,6 +1057,24 @@ class KotlinSdkGeneratorTest {
     assertThat(content(files, SRC + "model/Thing.kt"))
         .contains("@SerialName(\"a\\$\\\"b\") val aB: String,");
     assertThat(content(files, SRC + "model/Say.kt")).contains("SayHiX(\"say \\\"hi\\\" \\$x\")");
+  }
+
+  private static OneOfSchema union(
+      String discriminator, Map<String, String> mapping, Schema... options) {
+    return new OneOfSchema(List.of(options), discriminator, false, null, mapping);
+  }
+
+  /** A discriminator mapping from alternating keys and schema names, in the order given. */
+  private static Map<String, String> mapping(String... keysAndNames) {
+    Map<String, String> out = new LinkedHashMap<>();
+    for (int i = 0; i < keysAndNames.length; i += 2) {
+      out.put(keysAndNames[i], keysAndNames[i + 1]);
+    }
+    return out;
+  }
+
+  private static PrimitiveSchema bool() {
+    return new PrimitiveSchema(PrimitiveType.BOOLEAN, null, false, null);
   }
 
   private static ApiModel model(Map<String, Schema> schemas) {

@@ -18,25 +18,30 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 /**
  * Kotlin types for an API's schemas, and the files under {@code model/} that declare them. Every
  * top-level schema gets a file: an object or allOf with properties becomes a data class, a string
- * enum an enum class, and anything else a typealias. An inline object with properties or an inline
- * string enum gets a file too, named after its owner and property. A caller asks for each type it
- * needs with {@link #type}, then calls {@link #files} once.
+ * enum an enum class, a sealed union a sealed interface, and anything else a typealias. An inline
+ * object with properties or an inline string enum gets a file too, named after its owner and
+ * property. A caller asks for each type it needs with {@link #type}, then calls {@link #files}
+ * once.
  */
 final class KotlinTypeRenderer {
 
   static final String JSON_ELEMENT = "kotlinx.serialization.json.JsonElement";
   static final String SERIALIZABLE = "kotlinx.serialization.Serializable";
   static final String SERIAL_NAME = "kotlinx.serialization.SerialName";
+  static final String EXPERIMENTAL = "kotlinx.serialization.ExperimentalSerializationApi";
+  static final String JSON_CLASS_DISCRIMINATOR =
+      "kotlinx.serialization.json.JsonClassDiscriminator";
 
   /**
    * The serialization plugin gives each enum class a companion object, so no entry may take this
@@ -53,9 +58,6 @@ final class KotlinTypeRenderer {
   /** Where a type's text lands: the imports its file needs, and the alias being defined, if any. */
   private record Use(Set<String> imports, String alias) {}
 
-  /** The properties of an object or allOf schema, with the parts of an allOf merged in. */
-  private record Props(Map<String, Schema> properties, Set<String> required) {}
-
   /** The view of a {@code model.kt} data class or typealias. */
   record ModelView(String packageName, List<String> imports, DataClass dataClass, Alias alias) {
     boolean hasImports() {
@@ -63,7 +65,29 @@ final class KotlinTypeRenderer {
     }
   }
 
-  record DataClass(String name, List<Property> properties) {}
+  /**
+   * The view of a class. It is a data class, or a plain class when no property is left. {@code
+   * serialName} is null unless the class is an option of a sealed union. {@code supertypes} is the
+   * clause after the header of a data class, and {@code plainSupertypes} the clause after the name
+   * of a plain class; both are empty when the class implements no interface.
+   */
+  record DataClass(
+      String name,
+      String serialName,
+      List<Property> properties,
+      String supertypes,
+      String plainSupertypes) {
+    boolean hasSerialName() {
+      return serialName != null;
+    }
+
+    boolean hasProperties() {
+      return !properties.isEmpty();
+    }
+  }
+
+  /** The view of a {@code model-union.kt} sealed interface. */
+  record UnionView(String packageName, List<String> imports, String name, String discriminator) {}
 
   /** A data class property. {@code optional} properties are nullable and default to null. */
   record Property(
@@ -84,9 +108,10 @@ final class KotlinTypeRenderer {
    */
   record EnumEntry(String literal, String member, boolean last) {}
 
-  private final Map<String, Schema> schemas;
+  private final KotlinSchemas schemas;
   private final String modelPackage;
   private final Templates templates;
+  private final KotlinUnions unions;
   private final Map<String, String> topNames = new LinkedHashMap<>();
 
   /**
@@ -111,14 +136,15 @@ final class KotlinTypeRenderer {
    * client name and the name of each resource class, so that no model takes one of them.
    */
   KotlinTypeRenderer(ApiModel model, String packageName, String clientName, Templates templates) {
-    this.schemas = model.schemas();
+    this.schemas = new KotlinSchemas(model.schemas());
+    this.unions = new KotlinUnions(schemas);
     this.modelPackage = packageName + ".model";
     this.templates = templates;
     taken.add(clientName);
     for (Operation operation : model.operations()) {
       taken.add(KotlinNames.typeName(operation.tag()) + "Api");
     }
-    for (var entry : schemas.entrySet()) {
+    for (var entry : model.schemas().entrySet()) {
       String name = claim(KotlinNames.typeName(entry.getKey()));
       topNames.put(entry.getKey(), name);
       pending.add(new Pending(entry.getKey(), name, entry.getValue()));
@@ -147,24 +173,37 @@ final class KotlinTypeRenderer {
   }
 
   private ModelFile render(Pending p) {
-    if (unwrap(p.schema()) instanceof EnumSchema e && e.type() == PrimitiveType.STRING) {
+    if (KotlinSchemas.unwrap(p.schema()) instanceof EnumSchema e
+        && e.type() == PrimitiveType.STRING) {
       return renderEnum(p.name(), e);
     }
-    if (isRecord(p.schema())) {
-      return renderDataClass(p.name(), p.schema());
+    if (schemas.isRecord(p.schema())) {
+      return renderDataClass(p.name(), p.schema(), unions.membershipOf(p.raw()));
+    }
+    if (unions.isSealed(p.raw())) {
+      return renderUnion(p.name(), unions.discriminator(p.raw()));
     }
     return renderAlias(p.raw(), p.name(), p.schema());
   }
 
-  private ModelFile renderDataClass(String name, Schema schema) {
+  /**
+   * A data class, or a plain class for an option with no property left. An option of a sealed union
+   * takes the union's serial name and supertypes, and omits the discriminator property, which the
+   * sealed interface reads.
+   */
+  private ModelFile renderDataClass(
+      String name, Schema schema, Optional<KotlinUnions.Membership> membership) {
     Set<String> fileImports = new TreeSet<>();
     fileImports.add(SERIALIZABLE);
     Use use = new Use(fileImports, null);
-    Props props = propsOf(schema);
+    KotlinSchemas.Props props = schemas.props(schema);
     Set<String> members = new HashSet<>();
     List<Property> properties = new ArrayList<>();
     for (var entry : props.properties().entrySet()) {
       String raw = entry.getKey();
+      if (membership.isPresent() && raw.equals(membership.get().discriminator())) {
+        continue;
+      }
       Schema property = entry.getValue();
       boolean optional = !props.required().contains(raw) || nullable(property);
       String type =
@@ -176,14 +215,49 @@ final class KotlinTypeRenderer {
       }
       properties.add(new Property(hasSerialName, KotlinNames.literal(raw), member, type, optional));
     }
+    String serialName = membership.map(m -> KotlinNames.literal(m.value())).orElse(null);
+    if (serialName != null) {
+      fileImports.add(SERIAL_NAME);
+    }
+    String supertypes = membership.map(m -> supertypes(m, false)).orElse("");
+    String plainSupertypes = membership.map(m -> supertypes(m, true)).orElse("");
     var view =
-        new ModelView(modelPackage, importsOf(fileImports), new DataClass(name, properties), null);
+        new ModelView(
+            modelPackage,
+            importsOf(fileImports),
+            new DataClass(name, serialName, properties, supertypes, plainSupertypes),
+            null);
     return new ModelFile(name, templates.render("model.kt", view));
+  }
+
+  /**
+   * The supertype clause of an option, laid out the way ktlint wants it: on one line for one
+   * interface, and otherwise one interface per line after a colon. A plain class has a one-line
+   * header, so its clause starts on the line after the colon. {@code plain} says which header.
+   */
+  private String supertypes(KotlinUnions.Membership membership, boolean plain) {
+    List<String> names = membership.unions().stream().map(topNames::get).toList();
+    if (names.size() == 1) {
+      return " : " + names.get(0);
+    }
+    String start = plain ? " :\n    " : " : ";
+    return names.stream().collect(Collectors.joining(",\n    ", start, ""));
+  }
+
+  /** A sealed interface that reads its options by the discriminator property. */
+  private ModelFile renderUnion(String name, String discriminator) {
+    var view =
+        new UnionView(
+            modelPackage,
+            List.of(EXPERIMENTAL, SERIALIZABLE, JSON_CLASS_DISCRIMINATOR),
+            name,
+            KotlinNames.literal(discriminator));
+    return new ModelFile(name, templates.render("model-union.kt", view));
   }
 
   private ModelFile renderAlias(String raw, String name, Schema schema) {
     Set<String> fileImports = new TreeSet<>();
-    String target = aliasBody(unwrap(schema), name, new Use(fileImports, raw));
+    String target = aliasBody(KotlinSchemas.unwrap(schema), name, new Use(fileImports, raw));
     var view = new ModelView(modelPackage, importsOf(fileImports), null, new Alias(name, target));
     return new ModelFile(name, templates.render("model.kt", view));
   }
@@ -229,12 +303,13 @@ final class KotlinTypeRenderer {
           e.type() == PrimitiveType.STRING ? namedType(hint, e, use) : scalar(e.type(), null);
       case RefSchema r -> reference(r.name(), use);
       case ArraySchema a -> "List<" + type(a.items(), hint, use) + ">";
-      case ObjectSchema o -> isRecord(o) ? namedType(hint, o, use) : openObject(o, hint, use);
+      case ObjectSchema o ->
+          schemas.isRecord(o) ? namedType(hint, o, use) : openObject(o, hint, use);
       case AllOfSchema a -> {
         if (a.parts().size() == 1) {
           yield typeBody(a.parts().get(0), hint, use);
         }
-        yield isRecord(a) ? namedType(hint, a, use) : json(use);
+        yield schemas.isRecord(a) ? namedType(hint, a, use) : json(use);
       }
       case OneOfSchema u -> json(use);
     };
@@ -302,8 +377,8 @@ final class KotlinTypeRenderer {
       case AllOfSchema a when a.parts().size() == 1 -> List.of(a.parts().get(0));
       case ObjectSchema o when o.properties().isEmpty() ->
           o.additionalProperties() == null ? List.of() : List.of(o.additionalProperties());
-      case ObjectSchema o -> List.copyOf(propsOf(o).properties().values());
-      case AllOfSchema a -> List.copyOf(propsOf(a).properties().values());
+      case ObjectSchema o -> List.copyOf(schemas.props(o).properties().values());
+      case AllOfSchema a -> List.copyOf(schemas.props(a).properties().values());
       default -> List.of();
     };
   }
@@ -348,7 +423,7 @@ final class KotlinTypeRenderer {
   /** The names that a top-level schema's alias body refers to directly, without a class between. */
   private List<String> aliasRefs(String raw) {
     List<String> out = new ArrayList<>();
-    collectAliasRefs(target(raw), out);
+    collectAliasRefs(schemas.find(raw), out);
     return out;
   }
 
@@ -356,7 +431,7 @@ final class KotlinTypeRenderer {
     switch (schema) {
       case RefSchema r -> out.add(r.name());
       case ArraySchema a -> collectAliasRefs(a.items(), out);
-      case ObjectSchema o when !isRecord(o) && o.additionalProperties() != null ->
+      case ObjectSchema o when !schemas.isRecord(o) && o.additionalProperties() != null ->
           collectAliasRefs(o.additionalProperties(), out);
       case AllOfSchema a when a.parts().size() == 1 -> collectAliasRefs(a.parts().get(0), out);
       default -> {}
@@ -370,67 +445,12 @@ final class KotlinTypeRenderer {
   /** Whether a schema is nullable, or a reference to a nullable schema, through other refs. */
   private boolean nullable(Schema schema, Set<String> seen) {
     return switch (schema) {
-      case RefSchema r -> r.nullable() || (seen.add(r.name()) && nullable(target(r.name()), seen));
+      case RefSchema r ->
+          r.nullable() || (seen.add(r.name()) && nullable(schemas.find(r.name()), seen));
       case AllOfSchema a when a.parts().size() == 1 ->
           a.nullable() || nullable(a.parts().get(0), seen);
       default -> schema.nullable();
     };
-  }
-
-  /** Whether a schema becomes a data class: an object or allOf with at least one property. */
-  private boolean isRecord(Schema schema) {
-    return switch (schema) {
-      case ObjectSchema o -> !o.properties().isEmpty();
-      case AllOfSchema a ->
-          a.parts().size() == 1 ? isRecord(a.parts().get(0)) : !propsOf(a).properties().isEmpty();
-      default -> false;
-    };
-  }
-
-  /** The schema an allOf with one part stands for, through any number of such wrappers. */
-  private static Schema unwrap(Schema schema) {
-    Schema inner = schema;
-    while (inner instanceof AllOfSchema a && a.parts().size() == 1) {
-      inner = a.parts().get(0);
-    }
-    return inner;
-  }
-
-  /** The properties of an object or allOf schema, with the parts of an allOf merged in. */
-  private Props propsOf(Schema schema) {
-    Map<String, Schema> properties = new LinkedHashMap<>();
-    Set<String> required = new LinkedHashSet<>();
-    collect(schema, properties, required, new HashSet<>());
-    return new Props(properties, required);
-  }
-
-  /**
-   * Adds the properties of {@code schema}. {@code seen} holds the refs already merged, so a cycle
-   * ends.
-   */
-  private void collect(
-      Schema schema, Map<String, Schema> properties, Set<String> required, Set<String> seen) {
-    switch (schema) {
-      case ObjectSchema o -> {
-        properties.putAll(o.properties());
-        required.addAll(o.required());
-      }
-      case AllOfSchema a -> a.parts().forEach(part -> collect(part, properties, required, seen));
-      case RefSchema r -> {
-        if (seen.add(r.name())) {
-          collect(target(r.name()), properties, required, seen);
-        }
-      }
-      default -> {}
-    }
-  }
-
-  private Schema target(String raw) {
-    Schema schema = schemas.get(raw);
-    if (schema == null) {
-      throw new IllegalArgumentException("no schema named " + raw);
-    }
-    return schema;
   }
 
   /** Claims a Kotlin type name, made unique, for the rest of the run. */

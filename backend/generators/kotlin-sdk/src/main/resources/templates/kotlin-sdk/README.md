@@ -20,8 +20,9 @@ stub is overwritten on each generation run.
 | `client-config.kt` | `src/main/kotlin/{package}/ClientConfig.kt` |
 | `api-exception.kt` | `src/main/kotlin/{package}/ApiException.kt` |
 | `transport.kt` | `src/main/kotlin/{package}/Transport.kt` |
-| `model.kt` | `src/main/kotlin/{package}/model/{Name}.kt`, one per top-level schema that is not a string enum, and one per inline object with properties: a data class, or a typealias |
+| `model.kt` | `src/main/kotlin/{package}/model/{Name}.kt`, one per top-level schema that is not a string enum or a sealed union, and one per inline object with properties: a data class, a plain class, or a typealias |
 | `model-enum.kt` | `src/main/kotlin/{package}/model/{Name}.kt`, one per string enum, top-level or inline |
+| `model-union.kt` | `src/main/kotlin/{package}/model/{Name}.kt`, one per sealed union: a sealed interface |
 | `custom.kt` | `src/main/kotlin/{package}/custom/CustomExtensions.kt` |
 | `README.md` | `README.md` |
 
@@ -47,14 +48,18 @@ stub is overwritten on each generation run.
 | `setting` | string | `credentials` section: a Markdown code span that names the `ClientConfig` member or `apiKeys` entry that holds the credential; the README writes it as is |
 | `condition` | string | `credentials` section of `transport.kt`: Kotlin source of the expression that is true when the credential is set |
 | `apply` | string | `credentials` section of `transport.kt`: Kotlin source of the statement that sends the credential on `request` |
-| `imports` | list | `model.kt` and `model-enum.kt`: the fully qualified names the file imports, one per `import` line; empty when none |
+| `imports` | list | `model.kt`, `model-enum.kt` and `model-union.kt`: the fully qualified names the file imports, one per `import` line; empty when none |
 | `hasImports` | boolean | `model.kt` and `model-enum.kt`: whether `imports` has any item |
-| `dataClass` | object | `model.kt`: the data class to write; absent for a typealias |
-| `alias` | object | `model.kt`: the typealias to write; absent for a data class |
-| `name` | string | `model.kt` and `model-enum.kt`: the model's Kotlin type name, which is safe as it is; inside a `properties` item, the property's Kotlin name |
-| `properties` | list | `dataClass` section: one item per property, in order |
-| `hasSerialName` | boolean | `properties` section: whether the property needs a `@SerialName`, because its wire name differs from its Kotlin name |
-| `serialName` | string | `properties` section: the wire name as a Kotlin string literal |
+| `dataClass` | object | `model.kt`: the class to write, a data class or a plain class; absent for a typealias |
+| `alias` | object | `model.kt`: the typealias to write; absent for a class |
+| `name` | string | `model.kt`, `model-enum.kt` and `model-union.kt`: the model's Kotlin type name, which is safe as it is; inside a `properties` item, the property's Kotlin name |
+| `properties` | list | `dataClass` section: one item per property, in order; empty for a plain class |
+| `hasProperties` | boolean | `dataClass` section: whether the class has any property; without one it is a plain class |
+| `hasSerialName` | boolean | `properties` section: whether the property needs a `@SerialName`, because its wire name differs from its Kotlin name; `dataClass` section: whether the class has a `@SerialName`, which it has when it is an option of a sealed union |
+| `serialName` | string | `properties` section: the wire name as a Kotlin string literal; `dataClass` section: the wire value of a sealed union option as a Kotlin string literal |
+| `supertypes` | string | `dataClass` section: the clause after the header of a data class that names the sealed interfaces it implements, such as ` : Pet` or ` : Pet,` with the next interface on its own indented line; empty when it implements none |
+| `plainSupertypes` | string | `dataClass` section: the same clause for a plain class, which puts its interfaces after a colon on the line after the name; empty when it implements none |
+| `discriminator` | string | `model-union.kt`: the wire name of the discriminator property, as a Kotlin string literal |
 | `type` | string | `properties` section: Kotlin source of the property's type, with `?` when it is optional |
 | `optional` | boolean | `properties` section: whether the property is nullable and defaults to `null` |
 | `target` | string | `alias` section: Kotlin source of the type that the alias names |
