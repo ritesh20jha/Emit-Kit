@@ -1,7 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell } from "lucide-react";
 import { type ReactNode, type RefObject, useRef, useState } from "react";
 import { failureFeedback } from "@/lib/api/appError";
+import { qk } from "@/lib/api/queryKeys";
 import { relativeTime } from "@/lib/utils/dates";
 import {
   Badge,
@@ -28,6 +29,7 @@ export interface ChannelListProps {
 /** The org's notification channels. The page has already checked that the user may manage them. */
 export function ChannelList({ orgId, onAdd, onEdit, headingRef }: ChannelListProps) {
   const channels = useQuery(channelsQuery(orgId));
+  const queryClient = useQueryClient();
   const remove = useDeleteChannel(orgId);
   /** The channel whose delete is being confirmed, or null. */
   const [deleting, setDeleting] = useState<Channel | null>(null);
@@ -46,7 +48,10 @@ export function ChannelList({ orgId, onAdd, onEdit, headingRef }: ChannelListPro
       // The row is gone once the list is read again, so focus goes to the heading, which stays.
       returnFocus.current = headingRef.current;
     } catch {
-      // The toast reports the failure. The row stays, so focus stays on its Delete button.
+      // The toast reports the failure. The list was read again before this ran: a row that is gone takes focus to the
+      // heading, and a row that stays keeps focus on its Delete button.
+      const rows = queryClient.getQueryData<Channel[]>(qk.notifications.channels(orgId));
+      if (rows && !rows.some((row) => row.id === channel.id)) returnFocus.current = headingRef.current;
     }
   }
 

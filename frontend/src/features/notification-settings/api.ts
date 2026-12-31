@@ -39,8 +39,10 @@ export function useDeleteChannel(orgId: string) {
       });
       if (!response.ok) throw toAppError(response, error);
     },
-    onError: (error) => {
+    // Awaited, so the caller sees the refreshed list: a channel deleted elsewhere leaves it, and focus can follow.
+    onError: async (error) => {
       toast.error(failureFeedback(error));
+      await queryClient.invalidateQueries({ queryKey: qk.notifications.channels(orgId) });
     },
     // The channel's rules go with it. A read that started before the delete could put them back, so it is cancelled
     // first. Returned, so the mutation settles only after both lists are read again.
@@ -69,6 +71,8 @@ export function useTestChannel(orgId: string) {
     },
     onError: (error) => {
       toast.error(failureFeedback(error));
+      // A channel deleted elsewhere leaves the list instead of failing on every click.
+      void queryClient.invalidateQueries({ queryKey: qk.notifications.channels(orgId) });
     },
     onSuccess: () => {
       toast.success("Test sent");
@@ -121,6 +125,8 @@ export function useUpdateChannel(orgId: string, cid: string) {
     gcTime: 0,
     onError: (error) => {
       toast.error(failureFeedback(error));
+      // The dialog stays open on failure; the list is read again so a channel deleted elsewhere leaves it.
+      void queryClient.invalidateQueries({ queryKey: qk.notifications.channels(orgId) });
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: qk.notifications.channels(orgId) });
@@ -156,9 +162,11 @@ export function useSaveRules(orgId: string) {
     },
     onError: (error) => {
       toast.error(failureFeedback(error));
-      // Either list may be stale, so both are read again; the edits stay, so the user can retry.
+      // Any of the three lists may be stale, so each is read again; the edits stay, so the user can retry. A project
+      // another admin deleted leaves the options, and its rule leaves the rules.
       void queryClient.invalidateQueries({ queryKey: qk.notifications.channels(orgId) });
       void queryClient.invalidateQueries({ queryKey: qk.notifications.rules(orgId) });
+      void queryClient.invalidateQueries({ queryKey: qk.projects.options(orgId) });
     },
     onSuccess: async (saved) => {
       // A read that started before the save would put back the list from before it, so it is cancelled first.

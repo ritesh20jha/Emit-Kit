@@ -9,12 +9,13 @@ export interface ProjectMuteToggleProps {
 }
 
 /**
- * Mutes the signed-in user's email for one project. Imported by file path from the overview, which is in the initial
- * bundle, so nothing here may pull in the schemas or zod. A toggle sent while one is in flight is ignored; the switch
- * stays focusable, because a disabled control would drop focus.
+ * Mutes the signed-in user's email for one project. The overview imports it through the barrel, which exports only this
+ * file, so nothing here may pull in the page's schemas or zod. A toggle sent while one is in flight is ignored; the
+ * switch stays focusable, because a disabled control would drop focus.
  */
 export function ProjectMuteToggle({ projectId, muted }: ProjectMuteToggleProps) {
   const labelId = useId();
+  const helpId = useId();
   const mute = useSetMute(projectId);
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-surface p-4 shadow-raised">
@@ -22,10 +23,14 @@ export function ProjectMuteToggle({ projectId, muted }: ProjectMuteToggleProps) 
         <p id={labelId} className="text-sm font-medium text-fg">
           Mute email for this project
         </p>
-        <p className="text-xs text-fg-muted">Stops email alerts for this project for you only.</p>
+        <p id={helpId} className="text-xs text-fg-muted">
+          Stops this project&apos;s alerts to your public GitHub email address. Any other address of yours in a channel
+          still gets them.
+        </p>
       </div>
       <Switch
         aria-labelledby={labelId}
+        aria-describedby={helpId}
         aria-disabled={mute.isPending || undefined}
         checked={muted}
         onCheckedChange={(next) => {

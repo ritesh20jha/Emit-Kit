@@ -128,6 +128,7 @@ function RulesGrid({ orgId, channels }: { orgId: string; channels: Channel[] }) 
             {channels.map((channel) => (
               <Th key={channel.id} className="min-w-32 max-w-48 font-sans text-sm normal-case tracking-normal wrap-anywhere whitespace-normal text-fg">
                 {channel.name}
+                {!channel.enabled && <span className="block text-xs font-normal text-fg-muted">Disabled</span>}
               </Th>
             ))}
           </Tr>

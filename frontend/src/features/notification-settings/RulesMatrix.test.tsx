@@ -330,6 +330,54 @@ describe("notification rules matrix", () => {
     expect(screen.queryByRole("table", { name: "Notification rules" })).not.toBeInTheDocument();
   });
 
+  it("saveRejectedForADeletedProject_reloadsTheOptions_fallsBackToAll_andTheNextSaveSucceeds", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    serveChannels();
+    let list = projects;
+    let projectReads = 0;
+    // The server holds no rule for the deleted project; this page still caches one, and sends it.
+    let serverRules: RuleDto[] = [rule("RUN_FAILED", "p2", "ch1")];
+    const puts: RuleDto[][] = [];
+    server.use(
+      http.get(PROJECTS_PATH, () => {
+        projectReads += 1;
+        return HttpResponse.json({ items: list, nextCursor: null });
+      }),
+      http.get(RULES_PATH, () => HttpResponse.json(serverRules)),
+      http.put(RULES_PATH, async ({ request }) => {
+        const body = (await request.json()) as RuleDto[];
+        puts.push(body);
+        if (body.some((item) => item.projectId !== null && item.projectId !== "p1")) {
+          return HttpResponse.json(
+            { type: "about:blank", title: "Invalid", status: 400, code: "VALIDATION_FAILED", detail: "A project in the rules is unknown." },
+            { status: 400 },
+          );
+        }
+        serverRules = body;
+        return HttpResponse.json(body);
+      }),
+    );
+    renderRoute(ROUTE);
+    await screen.findByRole("table", { name: "Notification rules" });
+
+    await pickScope(user, "acme/payments-sdk");
+    await user.click(cell("Run succeeded", "eng-alerts"));
+    list = projects.slice(0, 1);
+    serverRules = [];
+    await user.click(screen.getByRole("button", { name: "Save rules" }));
+
+    expect(await screen.findByText("A project in the rules is unknown.")).toBeInTheDocument();
+    await waitFor(() => expect(projectReads).toBe(2));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Rules scope" })).toHaveTextContent("All projects"));
+
+    await user.click(cell("Run failed", "eng-alerts"));
+    await user.click(screen.getByRole("button", { name: "Save rules" }));
+    await waitFor(() => expect(puts).toHaveLength(2));
+    expect(asSet(puts[1] ?? [])).toEqual(asSet([rule("RUN_FAILED", null, "ch1")]));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save rules" })).toHaveAttribute("aria-disabled", "true"));
+  });
+
   it("projectListFails_allProjectsStillWorks_andRetryIsOffered", async () => {
     const user = userEvent.setup();
     signedIn();
@@ -643,6 +691,20 @@ describe("notification rules matrix", () => {
 
     release();
     await waitFor(() => expect(save).not.toHaveAttribute("aria-busy"));
+  });
+
+  it("disabledChannel_isMarkedDisabledInItsColumnHeader_andItsCellsKeepTheirNames", async () => {
+    signedIn();
+    serveChannels([eng, { ...release, enabled: false }]);
+    serveRules();
+    renderRoute(ROUTE);
+    const table = await screen.findByRole("table", { name: "Notification rules" });
+
+    const header = within(table).getByRole("columnheader", { name: /Release team/ });
+    expect(within(header).getByText("Disabled")).toBeInTheDocument();
+    expect(within(table).getAllByText("Disabled")).toHaveLength(1);
+    expect(within(table).getByRole("columnheader", { name: /eng-alerts/ })).not.toHaveTextContent("Disabled");
+    expect(cell("Run failed", "Release team")).toBeInTheDocument();
   });
 
   it("eventHeaders_doNotBreakMidWord", async () => {

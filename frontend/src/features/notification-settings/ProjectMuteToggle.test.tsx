@@ -125,6 +125,16 @@ describe("project email mute", () => {
     await waitFor(() => expect(toggle).not.toBeChecked());
   });
 
+  it("switch_describesWhatTheMuteCovers", async () => {
+    signedIn();
+    serveMute(false);
+    renderRoute("/projects/p1");
+
+    expect(await theSwitch()).toHaveAccessibleDescription(
+      "Stops this project's alerts to your public GitHub email address. Any other address of yours in a channel still gets them.",
+    );
+  });
+
   it("overview_flagOff_noToggle", async () => {
     // defaultMe carries no flags, so the org's NOTIFICATIONS flag is off.
     renderRoute("/projects/p1");

@@ -493,6 +493,51 @@ describe("notification channel list", () => {
     expect(requests.some((line) => line.startsWith("DELETE"))).toBe(false);
   });
 
+  it("deleteOfAChannelDeletedElsewhere_rowLeaves_andFocusGoesToTheChannelsHeading", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const rows = [...channels];
+    server.use(
+      http.get(CHANNELS_PATH, () => HttpResponse.json(rows)),
+      http.delete(CHANNEL_PATH, ({ params }) => {
+        // The channel is gone on the server already, so the delete answers 404 and the list no longer has it.
+        const index = rows.findIndex((row) => row.id === params.cid);
+        if (index >= 0) rows.splice(index, 1);
+        return HttpResponse.json({ type: "about:blank", title: "Not found", status: 404, code: "NOT_FOUND", detail: "The channel is gone." }, { status: 404 });
+      }),
+    );
+    renderRoute(ROUTE);
+    const table = await screen.findByRole("table", { name: "Notification channels" });
+
+    await user.click(within(table).getByRole("button", { name: "Delete eng-alerts" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete channel" }));
+
+    expect(await screen.findByText("The channel is gone.")).toBeInTheDocument();
+    await waitFor(() => expect(within(table).queryByText("eng-alerts")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Channels", level: 2 })).toHaveFocus());
+  });
+
+  it("sendTestToAChannelDeletedElsewhere_rowLeaves", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    const rows = [...channels];
+    server.use(
+      http.get(CHANNELS_PATH, () => HttpResponse.json(rows)),
+      http.post(TEST_PATH, ({ params }) => {
+        const index = rows.findIndex((row) => row.id === params.cid);
+        if (index >= 0) rows.splice(index, 1);
+        return HttpResponse.json({ type: "about:blank", title: "Not found", status: 404, code: "NOT_FOUND", detail: "The channel is gone." }, { status: 404 });
+      }),
+    );
+    renderRoute(ROUTE);
+    const table = await screen.findByRole("table", { name: "Notification channels" });
+
+    await user.click(within(table).getByRole("button", { name: "Send test to eng-alerts" }));
+
+    expect(await screen.findByText("The channel is gone.")).toBeInTheDocument();
+    await waitFor(() => expect(within(table).queryByText("eng-alerts")).not.toBeInTheDocument());
+  });
+
   it("deleteFails_focusReturnsToTheRowsDeleteButton_becauseTheRowIsStillThere", async () => {
     const user = userEvent.setup();
     signedIn();
