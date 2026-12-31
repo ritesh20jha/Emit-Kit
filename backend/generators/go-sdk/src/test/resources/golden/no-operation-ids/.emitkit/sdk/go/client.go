@@ -27,6 +27,8 @@ type NoOperationIdsClient struct {
 	header      http.Header // from WithHeader
 	editors     []RequestEditor
 	credentials map[string]func(req *http.Request) // scheme name to the function that applies it
+
+	Default *DefaultService
 }
 
 // NewNoOperationIdsClient returns a client configured by opts.
@@ -38,6 +40,7 @@ func NewNoOperationIdsClient(opts ...Option) *NoOperationIdsClient {
 		header:      http.Header{},
 		credentials: map[string]func(req *http.Request){},
 	}
+	c.Default = &DefaultService{client: c}
 	for _, opt := range opts {
 		opt(c)
 	}
@@ -173,6 +176,15 @@ func (c *NoOperationIdsClient) hasCredentials(alternative []string) bool {
 		}
 	}
 	return true
+}
+
+// joinValues joins the values of an array parameter that is sent as one comma-separated value.
+func joinValues[T any](values []T) string {
+	parts := make([]string, len(values))
+	for i, v := range values {
+		parts[i] = fmt.Sprint(v)
+	}
+	return strings.Join(parts, ",")
 }
 
 // replaceHeader copies src into dst. For each key in src, the values already in dst are replaced by

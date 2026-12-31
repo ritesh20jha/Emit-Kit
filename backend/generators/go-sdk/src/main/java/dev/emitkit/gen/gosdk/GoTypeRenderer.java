@@ -178,9 +178,16 @@ final class GoTypeRenderer {
     return value ? type : "*" + type;
   }
 
+  /**
+   * The schema that {@code schema} resolves to through references and single-part allOf wrappers.
+   */
+  Schema resolve(Schema schema) {
+    return chain(schema).getLast();
+  }
+
   /** How a schema resolves through references and single-part allOf wrappers. */
   Shape shape(Schema schema) {
-    Schema resolved = chain(schema).getLast();
+    Schema resolved = resolve(schema);
     return switch (resolved) {
       case PrimitiveSchema p -> Shape.SCALAR;
       case EnumSchema e -> Shape.ENUM;
@@ -348,7 +355,7 @@ final class GoTypeRenderer {
    */
   private List<String> fallbackValues(OneOfSchema union, String ref, Set<String> claimed) {
     Schema property = propsOf(target(ref)).properties().get(union.discriminator());
-    Schema resolved = property == null ? null : chain(property).getLast();
+    Schema resolved = property == null ? null : resolve(property);
     String value =
         resolved instanceof EnumSchema e && e.values().size() == 1 ? e.values().get(0) : ref;
     return claimed.add(value) ? List.of(value) : List.of();
@@ -610,7 +617,7 @@ final class GoTypeRenderer {
   }
 
   /** Pads every cell but the last of each row to the widest cell in its column, as gofmt does. */
-  private static List<String> align(List<String[]> rows) {
+  static List<String> align(List<String[]> rows) {
     int columns = rows.stream().mapToInt(row -> row.length).max().orElse(0);
     int[] widths = new int[columns];
     for (String[] row : rows) {
@@ -632,12 +639,12 @@ final class GoTypeRenderer {
     return lines;
   }
 
-  private static int width(String text) {
+  static int width(String text) {
     return text.codePointCount(0, text.length());
   }
 
   /** The lines, each indented by one tab, joined by newlines. */
-  private static String indented(List<String> lines) {
+  static String indented(List<String> lines) {
     return lines.stream().map(line -> "\t" + line).collect(Collectors.joining("\n"));
   }
 
