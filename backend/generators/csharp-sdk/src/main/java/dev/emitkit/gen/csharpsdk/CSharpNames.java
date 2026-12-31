@@ -23,10 +23,16 @@ final class CSharpNames {
           "Converter",
           "DateOnly",
           "DateTimeOffset",
+          "Clone",
           "Dictionary",
-          "Enumerable",
           "Encoding",
+          "Enumerable",
+          "EqualityContract",
+          "Equals",
           "Exception",
+          "Finalize",
+          "GetHashCode",
+          "GetType",
           "HttpClient",
           "HttpMethod",
           "JsonArray",
@@ -45,11 +51,15 @@ final class CSharpNames {
           "JsonValueKind",
           "KeyValuePair",
           "List",
+          "MemberwiseClone",
           "Object",
+          "PrintMembers",
+          "ReferenceEquals",
           "StringBuilder",
           "StringContent",
           "String",
           "Task",
+          "ToString",
           "Transport",
           "Type",
           "Uri",
@@ -90,6 +100,41 @@ final class CSharpNames {
       result += "Model";
     }
     return result;
+  }
+
+  /** The C# type name for a spec name, made of identifier characters only. */
+  static String typeName(String raw) {
+    return sanitised(CSHARP.type(raw));
+  }
+
+  /** The C# member name for a spec name, made of identifier characters only. */
+  static String memberName(String raw) {
+    return sanitised(CSHARP.member(raw));
+  }
+
+  /**
+   * {@code name} with only the characters a C# identifier can hold: letters, decimal and letter
+   * digits, and underscores. The NameStrategy keeps other numbers such as superscripts, which C#
+   * rejects. A leading {@code @} is kept, an underscore goes in front of a leading decimal digit,
+   * and a name with nothing left becomes {@code Value}.
+   */
+  private static String sanitised(String name) {
+    boolean escaped = name.startsWith("@");
+    String kept =
+        name.substring(escaped ? 1 : 0)
+            .codePoints()
+            .filter(c ->
+                Character.isLetter(c)
+                    || c == '_'
+                    || Character.getType(c) == Character.LETTER_NUMBER
+                    || Character.getType(c) == Character.DECIMAL_DIGIT_NUMBER)
+            .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
+            .toString();
+    if (kept.isEmpty()) {
+      return "Value";
+    }
+    boolean digitFirst = Character.getType(kept.codePointAt(0)) == Character.DECIMAL_DIGIT_NUMBER;
+    return (escaped ? "@" : "") + (digitFirst ? "_" + kept : kept);
   }
 
   /**

@@ -11,26 +11,25 @@ import dev.emitkit.spec.model.PrimitiveSchema;
 import dev.emitkit.spec.model.PrimitiveType;
 import dev.emitkit.spec.model.RefSchema;
 import dev.emitkit.spec.model.Schema;
-import dev.emitkit.spec.naming.Language;
-import dev.emitkit.spec.naming.NameStrategy;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /**
  * C# types for an API's schemas, and the files under {@code Models/} that declare them. A named
- * schema gets a file: an object or allOf with properties is a record, a string enum is a struct of
- * wire values, and an empty top-level object is an empty record. An inline object, allOf or string
- * enum gets a file named after its owner and property. Aliases (scalars, arrays, refs, maps,
- * numeric and boolean enums) get no file and are inlined where they are used. A oneOf is a {@code
- * JsonNode}.
+ * schema gets a file: an object or allOf with properties is a record, and a string enum is a struct
+ * of wire values. An inline object, allOf or string enum gets a file named after its owner and
+ * property. Aliases (scalars, arrays, refs, maps, propertyless objects, numeric and boolean enums)
+ * get no file and are inlined where they are used. A oneOf is a {@code JsonNode}.
  */
 final class CSharpTypeRenderer {
 
@@ -70,15 +69,13 @@ final class CSharpTypeRenderer {
    */
   record ModelFile(String typeName, String template, Object view) {}
 
-  /** A record, or an empty record when it has no properties. Rendered by {@code model-record}. */
+  /** A record. Rendered by {@code model-record}. */
   record RecordView(
       String namespace,
       String name,
       boolean hasDescription,
       String description,
-      boolean hasProperties,
       boolean usesJsonNode,
-      boolean hasUsings,
       List<PropertyView> properties) {}
 
   /**
@@ -111,14 +108,19 @@ final class CSharpTypeRenderer {
 
   private final Map<String, Schema> schemas;
   private final String namespace;
-  private final NameStrategy csharp = NameStrategy.forLanguage(Language.CSHARP);
   private final Set<String> taken = new HashSet<>();
 
   /** Top-level schema name to the C# type that declares it. Holds the named schemas only. */
   private final Map<String, String> namedTypes = new HashMap<>();
 
+  /** Alias schema name to the C# type it expands to, computed once. */
+  private final Map<String, String> aliasTypes = new HashMap<>();
+
   /** Alias schemas being expanded, so that a self-referential alias stops. */
   private final Set<String> expanding = new HashSet<>();
+
+  /** Inline schema to the name it was given, so that a schema reached again keeps its name. */
+  private final Map<Schema, String> inlineNames = new IdentityHashMap<>();
 
   /** The model files by type name, so that they come out sorted. */
   private final Map<String, ModelFile> files = new TreeMap<>();
@@ -129,19 +131,18 @@ final class CSharpTypeRenderer {
     this.namespace = namespace;
     taken.add(clientName);
     for (Operation operation : model.operations()) {
-      taken.add(csharp.type(operation.tag()) + "Api");
+      taken.add(CSharpNames.typeName(operation.tag()) + "Api");
     }
     for (var entry : schemas.entrySet()) {
       if (isNamed(entry.getValue())) {
-        String name = claim(csharp.type(entry.getKey()));
-        namedTypes.put(entry.getKey(), name);
+        namedTypes.put(entry.getKey(), claim(CSharpNames.typeName(entry.getKey())));
       }
     }
   }
 
   /**
-   * The model files of the API, sorted by type name. Rendering claims the inline names, so call
-   * this once.
+   * The model files of the API, sorted by type name. Rendering the named schemas claims the inline
+   * names, so call this after every {@link #type} call: a file added later is not returned.
    */
   List<ModelFile> files() {
     for (var entry : schemas.entrySet()) {
@@ -163,10 +164,10 @@ final class CSharpTypeRenderer {
    * hint} names an inline object or enum, and the file it gets when it has one.
    */
   String type(Schema schema, String hint) {
-    return switch (schema) {
+    return switch (unwrap(schema)) {
       case PrimitiveSchema p -> scalar(p.type(), p.format());
       case EnumSchema e -> enumType(e, hint);
-      case RefSchema r -> reference(r, hint);
+      case RefSchema r -> reference(r);
       case ArraySchema a -> "List<" + element(a.items(), hint) + ">";
       case ObjectSchema o -> objectType(o, hint);
       case AllOfSchema a -> isRecord(a) ? inlineRecord(hint, a) : "JsonNode";
@@ -182,26 +183,63 @@ final class CSharpTypeRenderer {
   }
 
   private boolean nullable(Schema schema, Set<String> seen) {
-    if (schema.nullable()) {
+    Schema unwrapped = unwrap(schema);
+    if (unwrapped.nullable()) {
       return true;
     }
-    return schema instanceof RefSchema r && seen.add(r.name()) && nullable(target(r.name()), seen);
+    return unwrapped instanceof RefSchema r
+        && seen.add(r.name())
+        && nullable(target(r.name()), seen);
+  }
+
+  /**
+   * {@code schema} with an allOf that only wraps one ref replaced by that ref, so that a
+   * description on the allOf does not make a copy of the ref's type. The other parts must add no
+   * properties, required names or additionalProperties.
+   */
+  private static Schema unwrap(Schema schema) {
+    if (!(schema instanceof AllOfSchema all)) {
+      return schema;
+    }
+    RefSchema only = null;
+    for (Schema part : all.parts()) {
+      if (part instanceof RefSchema r && only == null) {
+        only = r;
+      } else if (!(part instanceof ObjectSchema o) || addsMembers(o)) {
+        return schema;
+      }
+    }
+    if (only == null) {
+      return schema;
+    }
+    return new RefSchema(only.name(), all.nullable() || only.nullable(), only.description());
+  }
+
+  private static boolean addsMembers(ObjectSchema o) {
+    return !o.properties().isEmpty() || !o.required().isEmpty() || o.additionalProperties() != null;
   }
 
   private String element(Schema items, String hint) {
     return type(items, hint) + (nullable(items) ? "?" : "");
   }
 
-  private String reference(RefSchema r, String hint) {
+  private String reference(RefSchema r) {
     String named = namedTypes.get(r.name());
     if (named != null) {
       return named;
+    }
+    String alias = aliasTypes.get(r.name());
+    if (alias != null) {
+      return alias;
     }
     if (!expanding.add(r.name())) {
       return "JsonNode";
     }
     try {
-      return type(target(r.name()), hint);
+      // The alias's own type name is the hint, so that an inline type it holds has one name.
+      String type = type(target(r.name()), CSharpNames.typeName(r.name()));
+      aliasTypes.put(r.name(), type);
+      return type;
     } finally {
       expanding.remove(r.name());
     }
@@ -219,11 +257,7 @@ final class CSharpTypeRenderer {
 
   private String enumType(EnumSchema e, String hint) {
     return switch (e.type()) {
-      case STRING -> {
-        String name = claim(hint);
-        add(enumFile(name, e));
-        yield name;
-      }
+      case STRING -> declareInline(hint, e, name -> enumFile(name, e));
       case INTEGER -> "long";
       case NUMBER -> "double";
       case BOOLEAN -> "bool";
@@ -231,16 +265,29 @@ final class CSharpTypeRenderer {
   }
 
   private String inlineRecord(String hint, Schema schema) {
+    return declareInline(hint, schema, name -> recordFile(name, schema));
+  }
+
+  /**
+   * The name of an inline type: claimed and rendered the first time, and the same name every time
+   * after, including when rendering it reaches it again.
+   */
+  private String declareInline(String hint, Schema schema, Function<String, ModelFile> render) {
+    String known = inlineNames.get(schema);
+    if (known != null) {
+      return known;
+    }
     String name = claim(hint);
-    add(recordFile(name, schema));
+    inlineNames.put(schema, name);
+    add(render.apply(name));
     return name;
   }
 
   /** Whether a top-level schema is declared as a type of its own. */
   private boolean isNamed(Schema schema) {
-    return switch (schema) {
+    return switch (unwrap(schema)) {
       case EnumSchema e -> e.type() == PrimitiveType.STRING;
-      case ObjectSchema o -> isRecord(o) || o.additionalProperties() == null;
+      case ObjectSchema o -> isRecord(o);
       case AllOfSchema a -> isRecord(a);
       default -> false;
     };
@@ -262,12 +309,12 @@ final class CSharpTypeRenderer {
       Schema property = entry.getValue();
       boolean required = props.required().contains(raw);
       boolean nullable = nullable(property);
-      String type = type(property, name + csharp.type(raw));
+      String type = type(property, name + CSharpNames.typeName(raw));
       Comment comment = comment(property.description());
       properties.add(
           new PropertyView(
               CSharpNames.literal(raw),
-              unique(csharp.member(raw), reserved, used),
+              unique(CSharpNames.memberName(raw), reserved, used),
               type + (required && !nullable ? "" : "?"),
               required && !nullable,
               required && nullable,
@@ -280,14 +327,7 @@ final class CSharpTypeRenderer {
         name,
         "model-record.cs",
         new RecordView(
-            namespace,
-            name,
-            comment.present(),
-            comment.text(),
-            !properties.isEmpty(),
-            usesJsonNode,
-            usesJsonNode || !properties.isEmpty(),
-            properties));
+            namespace, name, comment.present(), comment.text(), usesJsonNode, properties));
   }
 
   private ModelFile enumFile(String name, EnumSchema e) {
@@ -296,8 +336,10 @@ final class CSharpTypeRenderer {
     Set<String> used = new HashSet<>();
     List<MemberView> members = new ArrayList<>();
     for (String raw : e.values()) {
+      // A value's member is named as a type is, as the brief has it.
       members.add(
-          new MemberView(unique(csharp.type(raw), reserved, used), CSharpNames.literal(raw)));
+          new MemberView(
+              unique(CSharpNames.typeName(raw), reserved, used), CSharpNames.literal(raw)));
     }
     Comment comment = comment(e.description());
     return new ModelFile(
@@ -310,18 +352,26 @@ final class CSharpTypeRenderer {
   private Props propsOf(Schema schema) {
     Map<String, Schema> properties = new LinkedHashMap<>();
     Set<String> required = new LinkedHashSet<>();
-    collect(schema, properties, required);
+    collect(schema, properties, required, new HashSet<>());
     return new Props(properties, required);
   }
 
-  private void collect(Schema schema, Map<String, Schema> properties, Set<String> required) {
+  /**
+   * Merges the members of {@code schema} into the maps; {@code seen} holds the refs merged already.
+   */
+  private void collect(
+      Schema schema, Map<String, Schema> properties, Set<String> required, Set<String> seen) {
     switch (schema) {
       case ObjectSchema o -> {
         properties.putAll(o.properties());
         required.addAll(o.required());
       }
-      case AllOfSchema a -> a.parts().forEach(part -> collect(part, properties, required));
-      case RefSchema r -> collect(target(r.name()), properties, required);
+      case AllOfSchema a -> a.parts().forEach(part -> collect(part, properties, required, seen));
+      case RefSchema r -> {
+        if (seen.add(r.name())) {
+          collect(target(r.name()), properties, required, seen);
+        }
+      }
       default -> {}
     }
   }

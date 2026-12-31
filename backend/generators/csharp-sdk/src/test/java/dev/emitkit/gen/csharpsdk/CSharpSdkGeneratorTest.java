@@ -10,6 +10,7 @@ import dev.emitkit.gen.core.GeneratorId;
 import dev.emitkit.gen.core.PackageNames;
 import dev.emitkit.gen.core.fixtures.FixtureSpecs;
 import dev.emitkit.gen.core.golden.GoldenFiles;
+import dev.emitkit.spec.model.AllOfSchema;
 import dev.emitkit.spec.model.ApiModel;
 import dev.emitkit.spec.model.ArraySchema;
 import dev.emitkit.spec.model.EnumSchema;
@@ -22,6 +23,7 @@ import dev.emitkit.spec.model.Schema;
 import dev.emitkit.spec.model.SecurityScheme;
 import dev.emitkit.spec.model.SecurityScheme.Kind;
 import dev.emitkit.spec.model.Server;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -306,13 +308,17 @@ class CSharpSdkGeneratorTest {
                         "List", object(Map.of("a", string(false))),
                         "JsonNode", object(Map.of("a", string(false))),
                         "Converter", stringEnum("a"),
-                        "Value", stringEnum("a")))))
+                        "Value", stringEnum("a"),
+                        "ToString", object(Map.of("a", string(false))),
+                        "Clone", object(Map.of("a", string(false)))))))
         .contains(
             "Models/File.cs",
             "Models/ListModel.cs",
             "Models/JsonNodeModel.cs",
             "Models/ConverterModel.cs",
-            "Models/ValueModel.cs");
+            "Models/ValueModel.cs",
+            "Models/ToStringModel.cs",
+            "Models/CloneModel.cs");
   }
 
   @Test
@@ -326,13 +332,15 @@ class CSharpSdkGeneratorTest {
 
   @Test
   void collidingMembersBothSurvive() {
+    Map<String, Schema> pet = new LinkedHashMap<>();
+    pet.put("a-b", string(false));
+    pet.put("a_b", string(false));
     List<GeneratedFile> files =
-        generate(
-            Map.of(
-                "Pet", object(Map.of("a-b", string(false), "a_b", string(false))),
-                "Color", stringEnum("red", "Red")));
+        generate(Map.of("Pet", object(pet), "Color", stringEnum("red", "Red")));
     assertThat(content(files, ROOT + "Models/Pet.cs"))
-        .contains("public string? AB { get; init; }", "public string? AB_ { get; init; }");
+        .contains(
+            "[JsonPropertyName(\"a-b\")] public string? AB { get; init; }",
+            "[JsonPropertyName(\"a_b\")] public string? AB_ { get; init; }");
     assertThat(content(files, ROOT + "Models/Color.cs"))
         .contains("Red = new(\"red\");", "Red_ = new(\"Red\");");
   }
@@ -448,15 +456,15 @@ class CSharpSdkGeneratorTest {
   }
 
   @Test
-  void inlineObjectWithoutPropertiesIsJsonNodeAndEmptyTopLevelObjectIsAnEmptyRecord() {
+  void aPropertylessObjectIsJsonNodeAndGetsNoFile() {
     List<GeneratedFile> files =
         generate(
             Map.of(
                 "Empty", object(Map.of()),
-                "Pet", object(Map.of("meta", object(Map.of())))));
-    assertThat(content(files, ROOT + "Models/Empty.cs")).contains("public sealed record Empty;");
+                "Pet", object(Map.of("empty", ref("Empty"), "meta", object(Map.of())))));
+    assertThat(relativePaths(files)).doesNotContain("Models/Empty.cs");
     assertThat(content(files, ROOT + "Models/Pet.cs"))
-        .contains("public JsonNode? Meta { get; init; }");
+        .contains("public JsonNode? Empty { get; init; }", "public JsonNode? Meta { get; init; }");
   }
 
   @Test
@@ -481,6 +489,154 @@ class CSharpSdkGeneratorTest {
     assertThat(relativePaths("polymorphism")).doesNotContain("Models/Shape.cs");
     assertThat(content("bookshelf", ROOT + "Models/BookInput.cs"))
         .contains("using System.Text.Json.Nodes;", "public JsonNode? Format { get; init; }");
+  }
+
+  @Test
+  void anAllOfThatOnlyWrapsARefIsTheRef() {
+    // The description-only part adds nothing, so the allOf is the ref itself: no copy, no JsonNode.
+    Schema description = new ObjectSchema(Map.of(), Set.of(), null, false, "the owner");
+    List<GeneratedFile> files =
+        generate(
+            Map.of(
+                "Color",
+                stringEnum("red"),
+                "Owner",
+                object(Map.of("nickname", string(false))),
+                "Pet",
+                object(
+                    Map.of(
+                        "color", new AllOfSchema(List.of(ref("Color"), description), false, null),
+                        "owner",
+                            new AllOfSchema(List.of(ref("Owner"), description), false, null)))));
+    assertThat(relativePaths(files)).doesNotContain("Models/PetOwner.cs");
+    assertThat(content(files, ROOT + "Models/Pet.cs"))
+        .contains("public Color? Color { get; init; }", "public Owner? Owner { get; init; }");
+  }
+
+  @Test
+  void anAllOfWithARefAndOnlyRequiredNamesStaysARecord() {
+    List<GeneratedFile> files =
+        generate(
+            Map.of(
+                "Owner",
+                object(Map.of("nickname", string(false))),
+                "Pet",
+                object(
+                    Map.of(
+                        "owner",
+                        new AllOfSchema(
+                            List.of(ref("Owner"), object(Map.of(), "nickname")), false, null)))));
+    assertThat(content(files, ROOT + "Models/PetOwner.cs"))
+        .contains("public required string Nickname { get; init; }");
+  }
+
+  @Test
+  void aTopLevelAllOfWrappingANullableRefIsAnAliasThatIsNullable() {
+    Schema description = new ObjectSchema(Map.of(), Set.of(), null, false, "wrapped");
+    List<GeneratedFile> files =
+        generate(
+            Map.of(
+                "Owner", object(Map.of("nickname", string(false))),
+                "Wrapped", new AllOfSchema(List.of(ref("Owner"), description), true, null),
+                "Pet", object(Map.of("w", ref("Wrapped")), "w")));
+    assertThat(relativePaths(files)).doesNotContain("Models/Wrapped.cs");
+    assertThat(content(files, ROOT + "Models/Pet.cs"))
+        .contains(
+            "[JsonIgnore(Condition = JsonIgnoreCondition.Never)] public Owner? W { get; init; }");
+  }
+
+  @Test
+  void aSchemaThatRefersToItselfThroughAWrappingAllOfTerminates() {
+    Schema description = new ObjectSchema(Map.of(), Set.of(), null, false, "the parent");
+    List<GeneratedFile> files =
+        generate(
+            Map.of(
+                "Category",
+                object(
+                    Map.of(
+                        "name", string(false),
+                        "parent",
+                            new AllOfSchema(List.of(ref("Category"), description), false, null),
+                        "children",
+                            new ArraySchema(
+                                new AllOfSchema(List.of(ref("Category"), description), false, null),
+                                false,
+                                null)))));
+    assertThat(content(files, ROOT + "Models/Category.cs"))
+        .contains(
+            "public Category? Parent { get; init; }",
+            "public List<Category>? Children { get; init; }");
+  }
+
+  @Test
+  void aMergedRecordThatRefersToItselfTerminatesAndNamesItsOwnType() {
+    Schema depth =
+        object(Map.of("depth", new PrimitiveSchema(PrimitiveType.INTEGER, "int32", false, null)));
+    List<GeneratedFile> files =
+        generate(
+            Map.of(
+                "Node",
+                object(
+                    Map.of("parent", new AllOfSchema(List.of(ref("Node"), depth), false, null)))));
+    assertThat(content(files, ROOT + "Models/Node.cs"))
+        .contains("public NodeParent? Parent { get; init; }");
+    assertThat(content(files, ROOT + "Models/NodeParent.cs"))
+        .contains("public NodeParent? Parent { get; init; }", "public int? Depth { get; init; }");
+  }
+
+  @Test
+  void anAllOfThatRefersBackToItselfWithNothingElseTerminates() {
+    List<GeneratedFile> files =
+        generate(
+            Map.of(
+                "Loop",
+                new AllOfSchema(List.of(ref("Loop")), false, null),
+                "Pet",
+                object(Map.of("loop", ref("Loop")))));
+    assertThat(content(files, ROOT + "Models/Pet.cs"))
+        .contains("public JsonNode? Loop { get; init; }");
+  }
+
+  @Test
+  void aSelfMergingAllOfTerminatesAndKeepsItsOwnMembers() {
+    Schema self =
+        new AllOfSchema(List.of(ref("Self"), object(Map.of("x", string(false)))), false, null);
+    List<GeneratedFile> files = generate(Map.of("Self", self));
+    assertThat(content(files, ROOT + "Models/Self.cs")).contains("public string? X { get; init; }");
+  }
+
+  @Test
+  void enumValuesAndTypeNamesKeepOnlyIdentifierCharacters() {
+    List<GeneratedFile> files =
+        generate(
+            Map.of(
+                "Unit", stringEnum("m", "m²"),
+                "m²", object(Map.of("a", string(false)))));
+    assertThat(relativePaths(files)).contains("Models/M.cs");
+    assertThat(content(files, ROOT + "Models/Unit.cs"))
+        .contains(
+            "public static readonly Unit M = new(\"m\");",
+            "public static readonly Unit M_ = new(\"m²\");");
+  }
+
+  @Test
+  void anAliasOfAnInlineTypeIsExpandedOnce() {
+    Schema items =
+        object(
+            Map.of("id", new PrimitiveSchema(PrimitiveType.INTEGER, "int64", false, null)), "id");
+    List<GeneratedFile> files =
+        generate(
+            Map.of(
+                "PetList",
+                new ArraySchema(items, false, null),
+                "Pet",
+                object(Map.of("a", ref("PetList"), "b", ref("PetList")))));
+    assertThat(relativePaths(files))
+        .filteredOn(path -> path.startsWith("Models/"))
+        .containsExactlyInAnyOrder("Models/Pet.cs", "Models/PetList.cs");
+    assertThat(content(files, ROOT + "Models/Pet.cs"))
+        .contains(
+            "public List<PetList>? A { get; init; }", "public List<PetList>? B { get; init; }");
   }
 
   private List<GeneratedFile> generate(Map<String, Schema> schemas) {
