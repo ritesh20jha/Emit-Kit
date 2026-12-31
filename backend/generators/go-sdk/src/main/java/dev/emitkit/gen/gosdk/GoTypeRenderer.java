@@ -342,20 +342,22 @@ final class GoTypeRenderer {
 
   /**
    * The values an option takes when it has no mapping: the single value its discriminator property
-   * allows, else its schema name, as Java does. A value already in {@code claimed} is left out, so
-   * that a case value appears once; the mapped values claimed first.
+   * allows, else its schema name, as Java does. The property is resolved through its references. A
+   * value already in {@code claimed} is left out, so that a case value appears once; the mapped
+   * values claimed first.
    */
   private List<String> fallbackValues(OneOfSchema union, String ref, Set<String> claimed) {
     Schema property = propsOf(target(ref)).properties().get(union.discriminator());
+    Schema resolved = property == null ? null : chain(property).getLast();
     String value =
-        property instanceof EnumSchema e && e.values().size() == 1 ? e.values().get(0) : ref;
+        resolved instanceof EnumSchema e && e.values().size() == 1 ? e.values().get(0) : ref;
     return claimed.add(value) ? List.of(value) : List.of();
   }
 
   /**
    * The UnmarshalJSON and MarshalJSON methods of a wrapper. {@code tag} is the discriminator's
-   * struct tag, and {@code cases} and {@code sets} the switch cases and the checks that count the
-   * options set; each is already indented.
+   * struct tag. {@code branches} gives each option its Go type and the discriminator values that
+   * select it; they become the switch cases and the checks that count the options set.
    */
   private static String unionMethods(String name, String tag, List<Branch> branches) {
     String cases =

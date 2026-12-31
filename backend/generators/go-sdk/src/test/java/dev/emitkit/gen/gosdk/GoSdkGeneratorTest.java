@@ -471,20 +471,37 @@ class GoSdkGeneratorTest {
 
   @Test
   void undiscriminatedUnionIsRawJson() {
-    assertThat(content("polymorphism", ROOT + "models.go")).contains("json.RawMessage");
+    assertThat(content("polymorphism", ROOT + "models.go"))
+        .contains("type Shape = json.RawMessage");
   }
 
   @Test
   void discriminatorSubtypeNamesFollowTheMapping() {
     // bookshelf: mapping value "print" selects PrintFormat, "ebook" selects EbookFormat
     assertThat(content("bookshelf", ROOT + "models.go"))
-        .contains("case \"print\":", "case \"ebook\":", "case \"audio\":");
+        .contains(
+            "case \"print\":\n\t\tv.PrintFormat = new(PrintFormat)",
+            "case \"ebook\":\n\t\tv.EbookFormat = new(EbookFormat)",
+            "case \"audio\":\n\t\tv.AudioFormat = new(AudioFormat)");
   }
 
   @Test
   void discriminatedUnionWrapperCarriesTheDiscriminatorInItsTag() {
     assertThat(content("polymorphism", ROOT + "models.go"))
         .containsPattern("\\tD\\s+string\\s+`json:\"petType\"`");
+  }
+
+  @Test
+  void discriminatorPropertyThatIsARefToAOneValueEnumGivesItsValue() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "CatKind", new EnumSchema(PrimitiveType.STRING, List.of("cat"), false, null),
+                "Cat", object(ordered("kind", ref("CatKind")), "kind"),
+                "Pet", union("kind", Map.of(), ref("Cat"))));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("case \"cat\":")
+        .doesNotContain("case \"Cat\":");
   }
 
   @Test
