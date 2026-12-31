@@ -13,7 +13,9 @@ import dev.emitkit.spec.model.Schema;
 import dev.emitkit.spec.naming.Language;
 import dev.emitkit.spec.naming.NameStrategy;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -21,7 +23,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.BiFunction;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -36,7 +37,9 @@ final class GoTypeRenderer {
   private static final String ENCODING_JSON = "encoding/json";
   private static final String TIME = "time";
   private static final String MODEL = "Model";
-  private static final Pattern BAD_JSON_NAME = Pattern.compile("[,\"\\\\`\\p{Cc}]");
+
+  /** Punctuation that encoding/json accepts in a tag name, besides letters, digits and space. */
+  private static final String JSON_PUNCTUATION = "!#$%&()*+-./:;<=>?@[]^_{|}~ ";
 
   /** What a schema resolves to, which decides its Go type and how a property holds it. */
   enum Shape {
@@ -70,6 +73,9 @@ final class GoTypeRenderer {
 
   /** Schema name to the Go type name it is declared under. */
   private final Map<String, String> typeNames = new LinkedHashMap<>();
+
+  /** Inline records being declared, by identity, with the name each is declared under. */
+  private final Map<Schema, String> declaring = new IdentityHashMap<>();
 
   /** Seeds the names the client file declares, then claims the top-level schema names. */
   GoTypeRenderer(ApiModel model, GoClientView view) {
@@ -127,7 +133,19 @@ final class GoTypeRenderer {
    */
   String goType(Schema schema, String hint, Scope scope) {
     if (isRecord(schema)) {
-      return inline(hint, scope, (name, child) -> structText(name, schema, child));
+      String declared = declaring.get(schema);
+      if (declared != null) {
+        return declared;
+      }
+      return inline(
+          hint,
+          scope,
+          (name, child) -> {
+            declaring.put(schema, name);
+            String text = structText(name, schema, child);
+            declaring.remove(schema);
+            return text;
+          });
     }
     return switch (schema) {
       case PrimitiveSchema p -> scalar(p, scope);
@@ -146,11 +164,12 @@ final class GoTypeRenderer {
 
   /**
    * The Go type of a struct field or optional parameter: a pointer, unless the schema is required
-   * and not nullable, or already nilable (an array, a map or raw JSON).
+   * and not nullable, or already nilable (an array, a map or raw JSON). {@code breakCycle} forces a
+   * pointer where a value would make a type contain itself.
    */
-  String fieldType(Schema schema, boolean required, String hint, Scope scope) {
+  String fieldType(Schema schema, boolean required, String hint, Scope scope, boolean breakCycle) {
     String type = goType(schema, hint, scope);
-    boolean value = (required && !nullable(schema)) || nilable(schema);
+    boolean value = !breakCycle && ((required && !nullable(schema)) || nilable(schema));
     return value ? type : "*" + type;
   }
 
@@ -199,6 +218,7 @@ final class GoTypeRenderer {
     if (isRecord(schema)) {
       return structText(name, schema, scope);
     }
+    chain(schema); // throws on a reference cycle, which would alias a name to itself
     String type = goType(schema, name + "Item", scope);
     boolean composite = type.startsWith("[]") || type.startsWith("map[");
     return doc(name, schema.description()) + "type " + name + (composite ? " " : " = ") + type;
@@ -224,19 +244,19 @@ final class GoTypeRenderer {
     List<String[]> rows = new ArrayList<>();
     for (var entry : props.properties().entrySet()) {
       String raw = entry.getKey();
-      Schema property = entry.getValue();
       boolean required = props.required().contains(raw);
-      String hint = name + go.type(raw);
-      String type = fieldType(property, required, hint, scope);
-      boolean omitEmpty = !(required && !nullable(property));
-      if (!omitEmpty && recursiveRef(property)) {
-        type = "*" + type;
-      }
+      String type =
+          fieldType(
+              entry.getValue(),
+              required,
+              name + go.type(raw),
+              scope,
+              mustBePointer(entry.getValue()));
       rows.add(
           new String[] {
             claimNumbered(go.member(raw), fields),
             type,
-            "`json:\"" + jsonTag(name, raw, omitEmpty) + "\"`"
+            "`json:\"" + jsonTag(name, raw, !required) + "\"`"
           });
     }
     return doc(name, schema.description())
@@ -272,7 +292,7 @@ final class GoTypeRenderer {
     return switch (type) {
       case STRING -> GoClientView.goString(raw);
       case INTEGER -> Long.toString(Long.parseLong(raw));
-      case NUMBER -> Double.toString(Double.parseDouble(raw));
+      case NUMBER -> Double.toString(Double.parseDouble(raw)).replace('E', 'e');
       case BOOLEAN -> {
         if (!"true".equals(raw) && !"false".equals(raw)) {
           throw new IllegalArgumentException("boolean enum value is not true or false: " + raw);
@@ -287,7 +307,7 @@ final class GoTypeRenderer {
    * name rather than an ignored field; a name that a tag cannot hold is an error.
    */
   private static String jsonTag(String struct, String raw, boolean omitEmpty) {
-    if (raw.isEmpty() || BAD_JSON_NAME.matcher(raw).find()) {
+    if (!validJsonName(raw)) {
       throw new IllegalArgumentException(
           struct + "." + raw + " cannot be a JSON name in a Go struct tag");
     }
@@ -299,19 +319,34 @@ final class GoTypeRenderer {
   }
 
   /**
-   * Whether a required, non-nullable reference names a struct that reaches itself through value
-   * fields. Such a field is a pointer, since Go cannot hold a value inside itself.
+   * Whether a field must be a pointer so that its type does not contain itself: an inline schema
+   * that is being declared (M14), or a reference to a struct that reaches itself through value
+   * fields (M8).
    */
+  private boolean mustBePointer(Schema schema) {
+    return declaring.containsKey(unwrapSingle(schema)) || recursiveRef(schema);
+  }
+
   private boolean recursiveRef(Schema schema) {
-    return schema instanceof RefSchema r
-        && shape(schema) == Shape.STRUCT
+    Schema unwrapped = unwrapSingle(schema);
+    return unwrapped instanceof RefSchema r
+        && shape(unwrapped) == Shape.STRUCT
         && reaches(r.name(), r.name(), new HashSet<>());
+  }
+
+  /** The schema under the allOf wrappers that have exactly one part, which are that part (M13). */
+  private static Schema unwrapSingle(Schema schema) {
+    Schema current = schema;
+    while (current instanceof AllOfSchema a && a.parts().size() == 1) {
+      current = a.parts().get(0);
+    }
+    return current;
   }
 
   /** Whether the schema named {@code from} reaches {@code goal} through value fields. */
   private boolean reaches(String from, String goal, Set<String> seen) {
     Set<String> next = new LinkedHashSet<>();
-    valueRefs(target(from), next);
+    valueRefs(target(from), next, identitySet());
     for (String name : next) {
       if (name.equals(goal) || (seen.add(name) && reaches(name, goal, seen))) {
         return true;
@@ -322,22 +357,31 @@ final class GoTypeRenderer {
 
   /**
    * The named schemas that the value fields of {@code schema} hold: required, non-nullable ones.
+   * {@code visiting} holds the inline schemas already walked, so a schema that merges itself ends.
    */
-  private void valueRefs(Schema schema, Set<String> out) {
+  private void valueRefs(Schema schema, Set<String> out, Set<Schema> visiting) {
+    if (!visiting.add(schema)) {
+      return;
+    }
     Props props = propsOf(schema);
     for (var entry : props.properties().entrySet()) {
       if (props.required().contains(entry.getKey()) && !nullable(entry.getValue())) {
-        collectRefs(entry.getValue(), out);
+        collectRefs(entry.getValue(), out, visiting);
       }
     }
   }
 
-  private void collectRefs(Schema schema, Set<String> out) {
-    if (schema instanceof RefSchema r) {
+  private void collectRefs(Schema schema, Set<String> out, Set<Schema> visiting) {
+    Schema unwrapped = unwrapSingle(schema);
+    if (unwrapped instanceof RefSchema r) {
       out.add(r.name());
-    } else if (isRecord(schema)) {
-      valueRefs(schema, out);
+    } else if (isRecord(unwrapped)) {
+      valueRefs(unwrapped, out, visiting);
     }
+  }
+
+  private static Set<Schema> identitySet() {
+    return Collections.newSetFromMap(new IdentityHashMap<>());
   }
 
   /** The schemas a schema passes through to reach its type: references, and single-part allOf. */
@@ -351,7 +395,7 @@ final class GoTypeRenderer {
           throw new IllegalArgumentException("schema " + r.name() + " refers only to itself");
         }
         current = target(r.name());
-      } else if (current instanceof AllOfSchema a && a.parts().size() == 1 && !isRecord(a)) {
+      } else if (current instanceof AllOfSchema a && a.parts().size() == 1) {
         current = a.parts().get(0);
       } else {
         return out;
@@ -364,26 +408,40 @@ final class GoTypeRenderer {
   private Props propsOf(Schema schema) {
     Map<String, Schema> properties = new LinkedHashMap<>();
     Set<String> required = new LinkedHashSet<>();
-    collect(schema, properties, required);
+    collect(schema, properties, required, new HashSet<>());
     return new Props(properties, required);
   }
 
-  private void collect(Schema schema, Map<String, Schema> properties, Set<String> required) {
+  /**
+   * Adds the properties of a schema and of its allOf parts. A reference is merged once, so a schema
+   * that merges itself ends.
+   */
+  private void collect(
+      Schema schema, Map<String, Schema> properties, Set<String> required, Set<String> merged) {
     switch (schema) {
       case ObjectSchema o -> {
         properties.putAll(o.properties());
         required.addAll(o.required());
       }
-      case AllOfSchema a -> a.parts().forEach(part -> collect(part, properties, required));
-      case RefSchema r -> collect(target(r.name()), properties, required);
+      case AllOfSchema a -> a.parts().forEach(part -> collect(part, properties, required, merged));
+      case RefSchema r -> {
+        if (merged.add(r.name())) {
+          collect(target(r.name()), properties, required, merged);
+        }
+      }
       default -> {}
     }
   }
 
-  /** Whether a schema becomes a struct: an object or allOf with at least one property. */
+  /**
+   * Whether a schema becomes a struct: an object, or an allOf with other than one part, with at
+   * least one property.
+   */
   private boolean isRecord(Schema schema) {
-    return (schema instanceof ObjectSchema || schema instanceof AllOfSchema)
-        && !propsOf(schema).properties().isEmpty();
+    boolean structural =
+        schema instanceof ObjectSchema
+            || (schema instanceof AllOfSchema a && a.parts().size() != 1);
+    return structural && !propsOf(schema).properties().isEmpty();
   }
 
   private Schema target(String name) {
@@ -456,7 +514,23 @@ final class GoTypeRenderer {
 
   /** A doc comment for a declaration, or nothing when there is no description. */
   private static String doc(String name, String description) {
-    String text = description == null ? "" : GoClientView.oneLine(description);
+    String text = description == null ? "" : commentText(description);
     return text.isEmpty() ? "" : "// " + name + ": " + text + "\n";
+  }
+
+  /**
+   * {@code description} as comment text: one line, with each run of quotes or backticks cut to one,
+   * since gofmt rewrites a doubled one into a curly quote. Method comments use it too.
+   */
+  static String commentText(String description) {
+    return GoClientView.oneLine(description).replaceAll("(['`])\\1+", "$1");
+  }
+
+  /** Whether encoding/json keeps the name in a tag: letters, digits, space and some punctuation. */
+  private static boolean validJsonName(String name) {
+    return !name.isEmpty()
+        && name.codePoints()
+            .allMatch(c ->
+                Character.isLetter(c) || Character.isDigit(c) || JSON_PUNCTUATION.indexOf(c) >= 0);
   }
 }

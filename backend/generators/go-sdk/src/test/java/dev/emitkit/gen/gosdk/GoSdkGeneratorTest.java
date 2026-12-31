@@ -267,7 +267,7 @@ class GoSdkGeneratorTest {
                         "nick",
                         "tags")));
     assertThat(contentOf(model, ROOT + "models.go"))
-        .containsPattern("\\n\\tNick\\s+\\*Nick\\s+`json:\"nick,omitempty\"`")
+        .containsPattern("\\n\\tNick\\s+\\*Nick\\s+`json:\"nick\"`")
         .containsPattern("\\n\\tTags\\s+Tags\\s+`json:\"tags\"`")
         .containsPattern("\\n\\tExtra\\s+Tags\\s+`json:\"extra,omitempty\"`");
   }
@@ -319,9 +319,149 @@ class GoSdkGeneratorTest {
   }
 
   @Test
+  void numberEnumsAreTypedFloat64ConstantsWithLowerCaseExponents() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Rate",
+                new EnumSchema(PrimitiveType.NUMBER, List.of("0.0001", "0.5"), false, null)));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("type Rate float64")
+        .containsPattern("\\s+Rate = 1\\.0e-4\\n")
+        .containsPattern("\\s+Rate = 0\\.5\\n")
+        .doesNotContain("E-4");
+  }
+
+  @Test
+  void booleanEnumsAreTypedBoolConstants() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Flag",
+                new EnumSchema(PrimitiveType.BOOLEAN, List.of("true", "false"), false, null)));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("type Flag bool")
+        .containsPattern("FlagTrue\\s+Flag = true")
+        .containsPattern("FlagFalse\\s+Flag = false");
+  }
+
+  @Test
+  void typeDocCommentIsTheDescriptionOnOneLine() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Pet",
+                new ObjectSchema(
+                    ordered("name", string()),
+                    Set.of("name"),
+                    null,
+                    false,
+                    "A pet.\n  Kept short.")));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("// Pet: A pet. Kept short.\ntype Pet struct {");
+  }
+
+  @Test
+  void docCommentsDoNotKeepRunsOfQuotesOrBackticksThatGofmtRewrites() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Note",
+                new ObjectSchema(
+                    ordered("body", string()), Set.of(), null, false, "Say ''hi'' and ``x``.")));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("// Note: Say 'hi' and `x`.\ntype Note struct {")
+        .doesNotContain("''", "``");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"o'clock", "price\u20ac", "a\u00b0", "a\"b", "a`b", ""})
+  void jsonNamesOutsideGoAllowlistFail(String name) {
+    ApiModel model = modelOf(ordered("Bad", object(ordered(name, string()), name)));
+    assertThatThrownBy(() -> generator.generate(model, ctx()))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Bad." + name);
+  }
+
+  @Test
+  void jsonNamesMayHoldSpacesAndGoPunctuation() {
+    ApiModel model =
+        modelOf(ordered("Names", object(ordered("x y", string(), "a-b", string()), "x y")));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .containsPattern("\\n\\tXY\\s+string\\s+`json:\"x y\"`")
+        .containsPattern("\\n\\tAB\\s+\\*string\\s+`json:\"a-b,omitempty\"`");
+  }
+
+  @Test
+  void inlineElementsOfTopLevelArraysAreNamedFromTheItemHint() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "Pets",
+                new ArraySchema(object(ordered("id", string()), "id"), false, null),
+                "Owner",
+                object(
+                    ordered(
+                        "tags",
+                        new ArraySchema(
+                            new EnumSchema(PrimitiveType.STRING, List.of("a"), false, null),
+                            false,
+                            null)),
+                    "tags")));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("type Pets []PetsItem", "type PetsItem struct {", "type OwnerTags string")
+        .containsPattern("\\n\\tTags\\s+\\[\\]OwnerTags\\s+`json:\"tags\"`");
+  }
+
+  @Test
+  void inlineTypeWhoseNameIsTakenGetsTheModelSuffix() {
+    ApiModel model =
+        modelOf(
+            ordered(
+                "ItemSize", string(),
+                "Item",
+                    object(
+                        ordered(
+                            "size",
+                            new EnumSchema(PrimitiveType.STRING, List.of("small"), false, null))),
+                "Holder", object(ordered("item", ref("Item")), "item")));
+    assertThat(contentOf(model, ROOT + "models.go"))
+        .contains("type ItemSize = string", "type ItemSizeModel string")
+        .containsPattern("\\n\\tSize\\s+\\*ItemSizeModel\\s+`json:\"size,omitempty\"`");
+  }
+
+  @Test
+  void singlePartAllOfIsItsPartsTypeEvenWhenItRefersBackToItsOwner() {
+    Schema parent = new AllOfSchema(List.of(ref("Node")), false, "The parent.");
+    assertThat(contentOf(nodeWithParent(parent, false), ROOT + "models.go"))
+        .containsPattern("\\n\\tParent\\s+\\*Node\\s+`json:\"parent,omitempty\"`");
+    assertThat(contentOf(nodeWithParent(parent, true), ROOT + "models.go"))
+        .containsPattern("\\n\\tParent\\s+\\*Node\\s+`json:\"parent\"`");
+  }
+
+  @Test
+  void multiPartAllOfThatMergesItsOwnerTerminatesAndPointsBackAtItself() {
+    Schema parent =
+        new AllOfSchema(List.of(ref("Node"), object(ordered("extra", string()))), false, null);
+    assertThat(contentOf(nodeWithParent(parent, false), ROOT + "models.go"))
+        .containsPattern(
+            "type NodeParent struct \\{[^}]*\\n\\tParent\\s+\\*NodeParent\\s+`json:\"parent,omitempty\"`");
+    assertThat(contentOf(nodeWithParent(parent, true), ROOT + "models.go"))
+        .containsPattern("\\n\\tParent\\s+NodeParent\\s+`json:\"parent\"`")
+        .containsPattern(
+            "type NodeParent struct \\{[^}]*\\n\\tParent\\s+\\*NodeParent\\s+`json:\"parent\"`");
+  }
+
+  @Test
   void modelsFileHasOnlyTheHeaderWhenThereAreNoSchemas() {
     assertThat(contentOf(modelOf(Map.of()), ROOT + "models.go"))
         .isEqualTo("// Code generated by EmitKit. DO NOT EDIT.\n\npackage petssdk\n");
+  }
+
+  private static ApiModel nodeWithParent(Schema parent, boolean required) {
+    String[] requiredNames = required ? new String[] {"parent"} : new String[0];
+    return modelOf(
+        ordered("Node", object(ordered("name", string(), "parent", parent), requiredNames)));
   }
 
   private static ApiModel modelOf(Map<String, Schema> schemas) {
