@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace Acme.PetsSdk.Models;
 
-public sealed record EbookFormat
+public sealed record EbookFormat : BookFormat
 {
     [JsonPropertyName("kind")] public required EbookFormatKind Kind { get; init; }
     [JsonPropertyName("fileType")] public required EbookFormatFileType FileType { get; init; }

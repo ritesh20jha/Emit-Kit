@@ -10,7 +10,7 @@ namespace {{{namespace}}}.Models;
 {{#hasDescription}}
 // {{{description}}}
 {{/hasDescription}}
-public sealed record {{{name}}}
+public sealed record {{{name}}}{{#hasBase}} : {{{base}}}{{/hasBase}}
 {
 {{#properties}}
     {{#hasDescription}}

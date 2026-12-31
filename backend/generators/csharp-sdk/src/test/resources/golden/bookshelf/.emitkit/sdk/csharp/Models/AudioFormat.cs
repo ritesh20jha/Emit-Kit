@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace Acme.PetsSdk.Models;
 
-public sealed record AudioFormat
+public sealed record AudioFormat : BookFormat
 {
     [JsonPropertyName("kind")] public required AudioFormatKind Kind { get; init; }
     [JsonPropertyName("durationSeconds")] public required long DurationSeconds { get; init; }

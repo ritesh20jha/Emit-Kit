@@ -5,8 +5,6 @@ import dev.emitkit.spec.model.ApiModel;
 import dev.emitkit.spec.model.SecurityScheme;
 import dev.emitkit.spec.model.SecurityScheme.Kind;
 import dev.emitkit.spec.model.Server;
-import dev.emitkit.spec.naming.Language;
-import dev.emitkit.spec.naming.NameStrategy;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -46,8 +44,7 @@ record CSharpClientView(
     if (packageId == null || packageId.isBlank()) {
       throw new IllegalStateException("nugetPackageId is required for csharp");
     }
-    String clientName =
-        clientName(NameStrategy.forLanguage(Language.CSHARP).type(model.info().title()));
+    String clientName = clientName(CSharpNames.typeName(model.info().title()));
     String defaultUrl = defaultBaseUrl(model.servers());
     return new CSharpClientView(
         packageId,

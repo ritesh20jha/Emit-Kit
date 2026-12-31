@@ -114,9 +114,10 @@ final class CSharpNames {
 
   /**
    * {@code name} with only the characters a C# identifier can hold: letters, decimal and letter
-   * digits, and underscores. The NameStrategy keeps other numbers such as superscripts, which C#
-   * rejects. A leading {@code @} is kept, an underscore goes in front of a leading decimal digit,
-   * and a name with nothing left becomes {@code Value}.
+   * digits, and underscores, all in the basic plane. The NameStrategy keeps other numbers such as
+   * superscripts, and letters above U+FFFF, which C# rejects (CS1056). A leading {@code @} is kept,
+   * an underscore goes in front of a leading decimal digit, and a name with nothing left becomes
+   * {@code Value}.
    */
   private static String sanitised(String name) {
     boolean escaped = name.startsWith("@");
@@ -124,10 +125,11 @@ final class CSharpNames {
         name.substring(escaped ? 1 : 0)
             .codePoints()
             .filter(c ->
-                Character.isLetter(c)
-                    || c == '_'
-                    || Character.getType(c) == Character.LETTER_NUMBER
-                    || Character.getType(c) == Character.DECIMAL_DIGIT_NUMBER)
+                c <= 0xFFFF
+                    && (Character.isLetter(c)
+                        || c == '_'
+                        || Character.getType(c) == Character.LETTER_NUMBER
+                        || Character.getType(c) == Character.DECIMAL_DIGIT_NUMBER))
             .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
             .toString();
     if (kept.isEmpty()) {

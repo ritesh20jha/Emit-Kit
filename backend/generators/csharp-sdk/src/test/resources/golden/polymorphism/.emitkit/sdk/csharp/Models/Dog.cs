@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace Acme.PetsSdk.Models;
 
-public sealed record Dog
+public sealed record Dog : Pet
 {
     [JsonPropertyName("petType")] public required string PetType { get; init; }
     [JsonPropertyName("good")] public bool? Good { get; init; }

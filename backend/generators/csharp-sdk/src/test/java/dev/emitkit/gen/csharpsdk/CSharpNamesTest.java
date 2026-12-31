@@ -45,6 +45,13 @@ class CSharpNamesTest {
   }
 
   @Test
+  void typeAndMemberNamesDropCharactersAboveTheBasicPlane() {
+    // U+1D400 is a letter that C# rejects in an identifier (CS1056).
+    assertThat(CSharpNames.typeName("x\uD835\uDC00")).isEqualTo("X");
+    assertThat(CSharpNames.memberName("x\uD835\uDC00")).isEqualTo("X");
+  }
+
+  @Test
   void memberNameUsesTheSameRules() {
     assertThat(CSharpNames.memberName("m²")).isEqualTo("M");
     assertThat(CSharpNames.memberName("²")).isEqualTo("Value");

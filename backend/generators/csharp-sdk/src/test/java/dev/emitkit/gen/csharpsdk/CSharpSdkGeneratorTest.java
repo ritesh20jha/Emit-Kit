@@ -16,6 +16,7 @@ import dev.emitkit.spec.model.ArraySchema;
 import dev.emitkit.spec.model.EnumSchema;
 import dev.emitkit.spec.model.Info;
 import dev.emitkit.spec.model.ObjectSchema;
+import dev.emitkit.spec.model.OneOfSchema;
 import dev.emitkit.spec.model.PrimitiveSchema;
 import dev.emitkit.spec.model.PrimitiveType;
 import dev.emitkit.spec.model.RefSchema;
@@ -485,10 +486,10 @@ class CSharpSdkGeneratorTest {
   }
 
   @Test
-  void unionsAreJsonNodeUntilTheyArePolymorphic() {
-    assertThat(relativePaths("polymorphism")).doesNotContain("Models/Shape.cs");
+  void aPolymorphicUnionIsReferredToByItsName() {
     assertThat(content("bookshelf", ROOT + "Models/BookInput.cs"))
-        .contains("using System.Text.Json.Nodes;", "public JsonNode? Format { get; init; }");
+        .contains("public BookFormat? Format { get; init; }")
+        .doesNotContain("using System.Text.Json.Nodes;");
   }
 
   @Test
@@ -633,10 +634,223 @@ class CSharpSdkGeneratorTest {
                 object(Map.of("a", ref("PetList"), "b", ref("PetList")))));
     assertThat(relativePaths(files))
         .filteredOn(path -> path.startsWith("Models/"))
-        .containsExactlyInAnyOrder("Models/Pet.cs", "Models/PetList.cs");
+        .containsExactlyInAnyOrder("Models/Pet.cs", "Models/PetListItem.cs");
     assertThat(content(files, ROOT + "Models/Pet.cs"))
         .contains(
-            "public List<PetList>? A { get; init; }", "public List<PetList>? B { get; init; }");
+            "public List<PetListItem>? A { get; init; }",
+            "public List<PetListItem>? B { get; init; }");
+  }
+
+  @Test
+  void aMapAliasOfAnInlineObjectIsNamedAfterTheAliasWithValue() {
+    Schema labels =
+        new ObjectSchema(Map.of(), Set.of(), object(Map.of("x", string(false))), false, null);
+    List<GeneratedFile> files =
+        generate(Map.of("Labels", labels, "Pet", object(Map.of("labels", ref("Labels")))));
+    assertThat(relativePaths(files)).contains("Models/LabelsValue.cs");
+    assertThat(content(files, ROOT + "Models/Pet.cs"))
+        .contains("public Dictionary<string, LabelsValue>? Labels { get; init; }");
+  }
+
+  @Test
+  void clientNameIsBuiltWithTheTypeNameRules() {
+    ApiModel model =
+        new ApiModel(
+            new Info("m²", "1.0.0", null, null),
+            List.of(),
+            Map.of(),
+            List.of(),
+            List.of(),
+            Map.of());
+    assertThat(relativePaths(generator.generate(model, ctx()))).contains("MClient.cs");
+  }
+
+  @Test
+  void discriminatedUnionHasAnOrderIndependentConverter() {
+    assertThat(content("polymorphism", ROOT + "Models/Pet.cs"))
+        .contains(
+            "[JsonConverter(typeof(PetConverter))]",
+            "public abstract record Pet",
+            "class PetConverter : JsonConverter<Pet>",
+            "JsonDocument",
+            "\"petType\"",
+            "case \"cat\":",
+            "unknown Pet type")
+        .doesNotContain("JsonPolymorphic");
+  }
+
+  @Test
+  void variantIsASealedRecordOfTheBase() {
+    assertThat(content("polymorphism", ROOT + "Models/Cat.cs")).contains("sealed record Cat : Pet");
+  }
+
+  @Test
+  void undiscriminatedUnionIsJsonNode() {
+    assertThat(relativePaths("polymorphism")).doesNotContain("Models/Shape.cs");
+  }
+
+  @Test
+  void aVariantWithoutTheDiscriminatorLeavesTheUnionJsonNode() {
+    List<GeneratedFile> files =
+        generate(
+            ordered(
+                "Pet", union("petType", Map.of(), ref("Cat"), ref("Dog")),
+                "Cat", object(Map.of("lives", integer()), "lives"),
+                "Dog", petVariant()));
+    assertThat(relativePaths(files)).doesNotContain("Models/Pet.cs");
+    assertThat(content(files, ROOT + "Models/Cat.cs")).doesNotContain(": Pet");
+  }
+
+  @Test
+  void aVariantSharedByTwoUnionsBelongsToTheFirst() {
+    List<GeneratedFile> files =
+        generate(
+            ordered(
+                "Pet", union("petType", Map.of(), ref("Cat"), ref("Dog")),
+                "Animal", union("petType", Map.of(), ref("Cat")),
+                "Cat", petVariant(),
+                "Dog", petVariant()));
+    assertThat(relativePaths(files)).doesNotContain("Models/Animal.cs");
+    assertThat(content(files, ROOT + "Models/Cat.cs"))
+        .contains("sealed record Cat : Pet")
+        .doesNotContain(": Animal");
+  }
+
+  @Test
+  void aRepeatedOptionIsOneCase() {
+    List<GeneratedFile> files =
+        generate(
+            ordered(
+                "Pet", union("petType", Map.of(), ref("Cat"), ref("Cat"), ref("Dog")),
+                "Cat", petVariant(),
+                "Dog", petVariant()));
+    assertThat(content(files, ROOT + "Models/Pet.cs"))
+        .containsOnlyOnce("case \"Cat\":")
+        .containsOnlyOnce("case \"Dog\":");
+  }
+
+  @Test
+  void everyMappingKeyOfAVariantIsACase() {
+    var mapping = new LinkedHashMap<String, String>();
+    mapping.put("kitty", "Cat");
+    mapping.put("cat", "Cat");
+    mapping.put("dog", "Dog");
+    List<GeneratedFile> files =
+        generate(
+            ordered(
+                "Pet", union("petType", mapping, ref("Cat"), ref("Dog")),
+                "Cat", petVariant(),
+                "Dog", petVariant()));
+    assertThat(content(files, ROOT + "Models/Pet.cs"))
+        .contains("case \"kitty\":", "case \"cat\":", "case \"dog\":")
+        .doesNotContain("case \"Cat\":");
+  }
+
+  @Test
+  void aOneValueEnumDiscriminatorIsTheCaseWithoutAMapping() {
+    List<GeneratedFile> files =
+        generate(
+            ordered(
+                "Pet", union("petType", Map.of(), ref("Cat"), ref("Dog")),
+                "Cat", enumVariant("feline"),
+                "Dog", enumVariant("canine")));
+    assertThat(content(files, ROOT + "Models/Pet.cs"))
+        .contains("case \"feline\":", "case \"canine\":")
+        .doesNotContain("case \"Cat\":");
+  }
+
+  @Test
+  void withoutAMappingOrAOneValueEnumTheCaseIsTheSchemaName() {
+    List<GeneratedFile> files =
+        generate(
+            ordered(
+                "Pet", union("petType", Map.of(), ref("Cat"), ref("Dog")),
+                "Cat", object(Map.of("petType", stringEnum("a", "b")), "petType"),
+                "Dog", petVariant()));
+    assertThat(content(files, ROOT + "Models/Pet.cs")).contains("case \"Cat\":", "case \"Dog\":");
+  }
+
+  @Test
+  void aCaseValueUsedByAnEarlierCaseIsSkipped() {
+    List<GeneratedFile> files =
+        generate(
+            ordered(
+                "Pet", union("petType", Map.of(), ref("Cat"), ref("Dog")),
+                "Cat", enumVariant("cat"),
+                "Dog", enumVariant("cat")));
+    assertThat(content(files, ROOT + "Models/Pet.cs"))
+        .containsOnlyOnce("case \"cat\":")
+        .doesNotContain("typeof(Dog)");
+  }
+
+  @Test
+  void aSchemaNamedLikeTheConverterGetsASuffixedConverter() {
+    List<GeneratedFile> files =
+        generate(
+            ordered(
+                "Pet", union("petType", Map.of(), ref("Cat"), ref("Dog")),
+                "PetConverter", petVariant(),
+                "Cat", petVariant(),
+                "Dog", petVariant()));
+    assertThat(relativePaths(files)).contains("Models/PetConverter.cs");
+    assertThat(content(files, ROOT + "Models/Pet.cs"))
+        .contains(
+            "[JsonConverter(typeof(PetConverterModel))]",
+            "class PetConverterModel : JsonConverter<Pet>");
+  }
+
+  @Test
+  void aUnionWithAnInlineOptionIsJsonNode() {
+    List<GeneratedFile> files =
+        generate(
+            ordered(
+                "Pet", union("petType", Map.of(), ref("Cat"), string(false)),
+                "Cat", petVariant()));
+    assertThat(relativePaths(files)).doesNotContain("Models/Pet.cs");
+    assertThat(content(files, ROOT + "Models/Cat.cs")).doesNotContain(": Pet");
+  }
+
+  @Test
+  void anInlineUnionIsJsonNodeAndGetsNoFile() {
+    List<GeneratedFile> files =
+        generate(
+            ordered(
+                "Owner",
+                object(Map.of("pet", union("petType", Map.of(), ref("Cat"), ref("Dog")))),
+                "Cat",
+                petVariant(),
+                "Dog",
+                petVariant()));
+    assertThat(relativePaths(files)).doesNotContain("Models/OwnerPet.cs");
+    assertThat(content(files, ROOT + "Models/Owner.cs")).contains("public JsonNode? Pet");
+  }
+
+  /** The schemas in the order given, which a discriminated union reads as document order. */
+  private static Map<String, Schema> ordered(Object... nameAndSchema) {
+    var schemas = new LinkedHashMap<String, Schema>();
+    for (int i = 0; i < nameAndSchema.length; i += 2) {
+      schemas.put((String) nameAndSchema[i], (Schema) nameAndSchema[i + 1]);
+    }
+    return schemas;
+  }
+
+  private static Schema union(
+      String discriminator, Map<String, String> mapping, Schema... options) {
+    return new OneOfSchema(List.of(options), discriminator, false, null, mapping);
+  }
+
+  private static Schema integer() {
+    return new PrimitiveSchema(PrimitiveType.INTEGER, null, false, null);
+  }
+
+  /** A variant whose discriminator is a string with no enum, so its case is its schema name. */
+  private static Schema petVariant() {
+    return object(Map.of("petType", string(false)), "petType");
+  }
+
+  /** A variant whose discriminator is a one-value enum. */
+  private static Schema enumVariant(String value) {
+    return object(Map.of("petType", stringEnum(value)), "petType");
   }
 
   private List<GeneratedFile> generate(Map<String, Schema> schemas) {

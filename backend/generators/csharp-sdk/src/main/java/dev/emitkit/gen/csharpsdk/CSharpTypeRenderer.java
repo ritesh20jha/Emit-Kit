@@ -19,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
@@ -27,9 +28,11 @@ import java.util.regex.Pattern;
 /**
  * C# types for an API's schemas, and the files under {@code Models/} that declare them. A named
  * schema gets a file: an object or allOf with properties is a record, and a string enum is a struct
- * of wire values. An inline object, allOf or string enum gets a file named after its owner and
+ * of wire values. A top-level discriminated oneOf whose options are all records is an abstract
+ * record that the options derive from, with a converter that picks the variant by its
+ * discriminator. An inline object, allOf or string enum gets a file named after its owner and
  * property. Aliases (scalars, arrays, refs, maps, propertyless objects, numeric and boolean enums)
- * get no file and are inlined where they are used. A oneOf is a {@code JsonNode}.
+ * get no file and are inlined where they are used. Any other oneOf is a {@code JsonNode}.
  */
 final class CSharpTypeRenderer {
 
@@ -73,6 +76,8 @@ final class CSharpTypeRenderer {
   record RecordView(
       String namespace,
       String name,
+      boolean hasBase,
+      String base,
       boolean hasDescription,
       String description,
       boolean usesJsonNode,
@@ -92,6 +97,22 @@ final class CSharpTypeRenderer {
       boolean hasDescription,
       String description) {}
 
+  /**
+   * A polymorphic union, rendered by {@code model-union}. {@code discriminator} is the property
+   * name as a C# literal, and {@code cases} the values that select each variant, in order.
+   */
+  record UnionView(
+      String namespace,
+      String name,
+      String converter,
+      boolean hasDescription,
+      String description,
+      String discriminator,
+      List<CaseView> cases) {}
+
+  /** One discriminator value, as a C# literal, and the C# type of the variant it selects. */
+  record CaseView(String value, String type) {}
+
   /** A string enum, rendered by {@code model-enum}. */
   record EnumView(
       String namespace,
@@ -106,12 +127,27 @@ final class CSharpTypeRenderer {
   /** Properties of an object or allOf schema, with the parts of an allOf merged in. */
   private record Props(Map<String, Schema> properties, Set<String> required) {}
 
+  /** A discriminator value and the variant it selects. */
+  private record Case(String value, String variant) {}
+
+  /** A polymorphic union: its discriminator property, its cases, and the variants it lists. */
+  private record Union(String discriminator, List<Case> cases, List<String> variants) {}
+
   private final Map<String, Schema> schemas;
   private final String namespace;
   private final Set<String> taken = new HashSet<>();
 
   /** Top-level schema name to the C# type that declares it. Holds the named schemas only. */
   private final Map<String, String> namedTypes = new HashMap<>();
+
+  /** Top-level name of each polymorphic union, in document order. */
+  private final Map<String, Union> unions = new LinkedHashMap<>();
+
+  /** Variant schema name to the name of the polymorphic union it derives from. */
+  private final Map<String, String> unionOf = new HashMap<>();
+
+  /** Top-level name of each polymorphic union to the C# name of its converter. */
+  private final Map<String, String> converterNames = new HashMap<>();
 
   /** Alias schema name to the C# type it expands to, computed once. */
   private final Map<String, String> aliasTypes = new HashMap<>();
@@ -125,7 +161,11 @@ final class CSharpTypeRenderer {
   /** The model files by type name, so that they come out sorted. */
   private final Map<String, ModelFile> files = new TreeMap<>();
 
-  /** Claims the names of the named schemas first, so that inline types never take them. */
+  /**
+   * Finds the polymorphic unions first, so that every variant knows its base before any file is
+   * rendered. Then claims the names of the named schemas, so that inline types never take them, and
+   * the converters' names after those.
+   */
   CSharpTypeRenderer(ApiModel model, String namespace, String clientName) {
     this.schemas = model.schemas();
     this.namespace = namespace;
@@ -134,9 +174,23 @@ final class CSharpTypeRenderer {
       taken.add(CSharpNames.typeName(operation.tag()) + "Api");
     }
     for (var entry : schemas.entrySet()) {
-      if (isNamed(entry.getValue())) {
+      if (entry.getValue() instanceof OneOfSchema u) {
+        polymorphic(u)
+            .ifPresent(union -> {
+              unions.put(entry.getKey(), union);
+              for (String variant : union.variants()) {
+                unionOf.put(variant, entry.getKey());
+              }
+            });
+      }
+    }
+    for (var entry : schemas.entrySet()) {
+      if (unions.containsKey(entry.getKey()) || isNamed(entry.getValue())) {
         namedTypes.put(entry.getKey(), claim(CSharpNames.typeName(entry.getKey())));
       }
+    }
+    for (String union : unions.keySet()) {
+      converterNames.put(union, claim(namedTypes.get(union) + "Converter"));
     }
   }
 
@@ -150,10 +204,14 @@ final class CSharpTypeRenderer {
       if (name == null) {
         continue;
       }
-      if (entry.getValue() instanceof EnumSchema e) {
+      Schema schema = entry.getValue();
+      if (unions.containsKey(entry.getKey())) {
+        add(unionFile(name, entry.getKey(), (OneOfSchema) schema));
+      } else if (schema instanceof EnumSchema e) {
         add(enumFile(name, e));
       } else {
-        add(recordFile(name, entry.getValue()));
+        String unionName = unionOf.get(entry.getKey());
+        add(recordFile(name, schema, unionName == null ? null : namedTypes.get(unionName)));
       }
     }
     return List.copyOf(files.values());
@@ -236,13 +294,26 @@ final class CSharpTypeRenderer {
       return "JsonNode";
     }
     try {
-      // The alias's own type name is the hint, so that an inline type it holds has one name.
-      String type = type(target(r.name()), CSharpNames.typeName(r.name()));
+      String type = type(target(r.name()), aliasHint(r.name()));
       aliasTypes.put(r.name(), type);
       return type;
     } finally {
       expanding.remove(r.name());
     }
+  }
+
+  /**
+   * The name of an inline type that an alias holds: {@code {Alias}Item} for an array, {@code
+   * {Alias}Value} for a map, else the alias's own name. Every reference to the alias then reuses
+   * one type, so the name is the same everywhere.
+   */
+  private String aliasHint(String alias) {
+    String name = CSharpNames.typeName(alias);
+    return switch (unwrap(target(alias))) {
+      case ArraySchema a -> name + "Item";
+      case ObjectSchema o when o.additionalProperties() != null -> name + "Value";
+      default -> name;
+    };
   }
 
   private String objectType(ObjectSchema o, String hint) {
@@ -265,7 +336,7 @@ final class CSharpTypeRenderer {
   }
 
   private String inlineRecord(String hint, Schema schema) {
-    return declareInline(hint, schema, name -> recordFile(name, schema));
+    return declareInline(hint, schema, name -> recordFile(name, schema, null));
   }
 
   /**
@@ -293,12 +364,84 @@ final class CSharpTypeRenderer {
     };
   }
 
+  /**
+   * The polymorphic union that {@code u} makes, if it is one: a discriminator, at least one option,
+   * every option a ref to a named record that has the discriminator property, and no option already
+   * the variant of an earlier union. A repeated option counts once.
+   */
+  private Optional<Union> polymorphic(OneOfSchema u) {
+    String discriminator = u.discriminator();
+    if (discriminator == null || u.options().isEmpty()) {
+      return Optional.empty();
+    }
+    Set<String> variants = new LinkedHashSet<>();
+    for (Schema option : u.options()) {
+      if (!(option instanceof RefSchema r)
+          || !isVariant(r.name(), discriminator)
+          || unionOf.containsKey(r.name())) {
+        return Optional.empty();
+      }
+      variants.add(r.name());
+    }
+    List<Case> cases = new ArrayList<>();
+    Set<String> values = new HashSet<>();
+    for (String variant : variants) {
+      for (String value : discriminatorValues(u, variant)) {
+        if (values.add(value)) {
+          cases.add(new Case(value, variant));
+        }
+      }
+    }
+    return Optional.of(new Union(discriminator, cases, List.copyOf(variants)));
+  }
+
+  /** Whether the top-level schema {@code name} is a record that has the discriminator property. */
+  private boolean isVariant(String name, String discriminator) {
+    Schema target = target(name);
+    return (target instanceof ObjectSchema || target instanceof AllOfSchema)
+        && isNamed(target)
+        && propsOf(target).properties().containsKey(discriminator);
+  }
+
+  /**
+   * The discriminator values that select {@code variant}: its mapping keys in document order, else
+   * the one value of a one-value string enum, else its schema name.
+   */
+  private List<String> discriminatorValues(OneOfSchema u, String variant) {
+    List<String> mapped =
+        u.mapping().entrySet().stream()
+            .filter(entry -> entry.getValue().equals(variant))
+            .map(Map.Entry::getKey)
+            .toList();
+    if (!mapped.isEmpty()) {
+      return mapped;
+    }
+    Schema property = propsOf(target(variant)).properties().get(u.discriminator());
+    if (resolved(property) instanceof EnumSchema e
+        && e.type() == PrimitiveType.STRING
+        && e.values().size() == 1) {
+      return e.values();
+    }
+    return List.of(variant);
+  }
+
+  /** {@code schema} with refs followed to the schema they name. */
+  private Schema resolved(Schema schema) {
+    Set<String> seen = new HashSet<>();
+    Schema current = schema;
+    while (current instanceof RefSchema r && seen.add(r.name())) {
+      current = target(r.name());
+    }
+    return current;
+  }
+
   private boolean isRecord(Schema schema) {
     return (schema instanceof ObjectSchema || schema instanceof AllOfSchema)
         && !propsOf(schema).properties().isEmpty();
   }
 
-  private ModelFile recordFile(String name, Schema schema) {
+  /** The file of a record, which derives from {@code base} when it is a union's variant. */
+  private ModelFile recordFile(String name, Schema schema, String base) {
     Props props = propsOf(schema);
     Set<String> reserved = new HashSet<>(RECORD_MEMBERS);
     reserved.add(name);
@@ -327,7 +470,33 @@ final class CSharpTypeRenderer {
         name,
         "model-record.cs",
         new RecordView(
-            namespace, name, comment.present(), comment.text(), usesJsonNode, properties));
+            namespace,
+            name,
+            base != null,
+            base,
+            comment.present(),
+            comment.text(),
+            usesJsonNode,
+            properties));
+  }
+
+  private ModelFile unionFile(String name, String key, OneOfSchema oneOf) {
+    List<CaseView> cases =
+        unions.get(key).cases().stream()
+            .map(c -> new CaseView(CSharpNames.literal(c.value()), namedTypes.get(c.variant())))
+            .toList();
+    Comment comment = comment(oneOf.description());
+    return new ModelFile(
+        name,
+        "model-union.cs",
+        new UnionView(
+            namespace,
+            name,
+            converterNames.get(key),
+            comment.present(),
+            comment.text(),
+            CSharpNames.literal(unions.get(key).discriminator()),
+            cases));
   }
 
   private ModelFile enumFile(String name, EnumSchema e) {
