@@ -17,6 +17,7 @@ import dev.emitkit.spec.model.ArraySchema;
 import dev.emitkit.spec.model.EnumSchema;
 import dev.emitkit.spec.model.Info;
 import dev.emitkit.spec.model.ObjectSchema;
+import dev.emitkit.spec.model.OneOfSchema;
 import dev.emitkit.spec.model.Operation;
 import dev.emitkit.spec.model.PrimitiveSchema;
 import dev.emitkit.spec.model.PrimitiveType;
@@ -335,7 +336,7 @@ class KotlinSdkGeneratorTest {
   }
 
   @Test
-  @Timeout(value = 10, unit = TimeUnit.SECONDS)
+  @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
   void recursiveAllOfPropertyReusesItsOwnName() {
     ApiModel model =
         model(
@@ -351,16 +352,65 @@ class KotlinSdkGeneratorTest {
   }
 
   @Test
-  @Timeout(value = 10, unit = TimeUnit.SECONDS)
+  @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
   void recursiveAllOfArrayItemsReuseTheirOwnName() {
     Schema items = allOf(ref("Node"), object(named("label", string())));
-    Schema children = array(items);
-    ApiModel model = model(named("Node", object(named("children", children))));
+    ApiModel model =
+        model(
+            named(
+                "Node",
+                object(
+                    named(
+                        "child", allOf(ref("Node"), object(named("extra", string()))),
+                        "children", array(items)))));
 
     var files = generator.generate(model, ctx());
     assertThat(content(files, SRC + "model/NodeChildren.kt"))
         .contains("data class NodeChildren(", "val children: List<NodeChildren>? = null,");
-    assertThat(relativePaths(model)).doesNotContain("model/NodeChildrenItem.kt");
+    assertThat(relativePaths(model))
+        .filteredOn(path -> path.startsWith("model/Node"))
+        .containsExactlyInAnyOrder("model/Node.kt", "model/NodeChild.kt", "model/NodeChildren.kt");
+    assertThat(relativePaths(model)).doesNotContain("model/NodeChildrenChildren.kt");
+  }
+
+  @Test
+  @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void wideRecursionNamesEachRecursiveTypeOnce() {
+    Map<String, Schema> properties = new LinkedHashMap<>();
+    for (int i = 1; i <= 9; i++) {
+      properties.put("c" + i, allOf(ref("Node"), object(named("extra" + i, string()))));
+    }
+    ApiModel model = model(named("Node", object(properties)));
+
+    var files = generator.generate(model, ctx());
+    assertThat(relativePaths(model)).filteredOn(path -> path.startsWith("model/")).hasSize(10);
+    assertThat(content(files, SRC + "model/NodeC9.kt"))
+        .contains(
+            "val c1: NodeC1? = null,", "val c9: NodeC9? = null,", "val extra9: String? = null,");
+  }
+
+  @Test
+  void wrappedStringEnumIsAnEnumClassNamedAfterTheAlias() {
+    ApiModel model = model(named("Shade", allOf(enumOf(PrimitiveType.STRING, "a", "b"))));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Shade.kt"))
+        .contains("enum class Shade(");
+    assertThat(relativePaths(model)).doesNotContain("model/ShadeModel.kt");
+  }
+
+  @Test
+  void wrappedUnionStaysAJsonElementAliasWithoutAnExtraFile() {
+    ApiModel model =
+        model(
+            named(
+                "Pick",
+                allOf(new OneOfSchema(List.of(ref("Owner"), string()), null, false, null)),
+                "Owner",
+                object(named("nickname", string()))));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Pick.kt"))
+        .contains("typealias Pick = JsonElement");
+    assertThat(relativePaths(model)).doesNotContain("model/PickModel.kt");
   }
 
   @Test

@@ -17,6 +17,7 @@ import dev.emitkit.spec.naming.NameStrategy;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -48,20 +49,11 @@ final class KotlinTypeRenderer {
   /** A model file: its simple name and its full text. */
   record ModelFile(String name, String content) {}
 
-  /**
-   * A type to render: its raw schema name, or null when inline, its Kotlin name, its schema, and
-   * the inline types that enclose it, outermost first.
-   */
-  private record Pending(String raw, String name, Schema schema, List<Ancestor> chain) {}
+  /** A type to render: its raw schema name, or null when inline, its Kotlin name and schema. */
+  private record Pending(String raw, String name, Schema schema) {}
 
-  /** An inline type that encloses the one being named: its Kotlin name and its schema. */
-  private record Ancestor(String name, Schema schema) {}
-
-  /**
-   * Where a type's text lands: the imports its file needs, the alias being defined (null outside an
-   * alias body), and the inline types that enclose it.
-   */
-  private record Use(Set<String> imports, String alias, List<Ancestor> chain) {}
+  /** Where a type's text lands: the imports its file needs, and the alias being defined, if any. */
+  private record Use(Set<String> imports, String alias) {}
 
   /** The properties of an object or allOf schema, with the parts of an allOf merged in. */
   private record Props(Map<String, Schema> properties, Set<String> required) {}
@@ -102,6 +94,10 @@ final class KotlinTypeRenderer {
   private final Set<String> taken = new HashSet<>();
   private final List<Pending> pending = new ArrayList<>();
   private final List<ModelFile> files = new ArrayList<>();
+
+  /** The name of each inline schema that contains itself, so that it is named once. */
+  private final Map<Schema, String> recursiveNames = new HashMap<>();
+
   private int next;
 
   /**
@@ -119,7 +115,7 @@ final class KotlinTypeRenderer {
     for (var entry : schemas.entrySet()) {
       String name = claim(names.type(entry.getKey()));
       topNames.put(entry.getKey(), name);
-      pending.add(new Pending(entry.getKey(), name, entry.getValue(), List.of()));
+      pending.add(new Pending(entry.getKey(), name, entry.getValue()));
     }
   }
 
@@ -131,7 +127,7 @@ final class KotlinTypeRenderer {
    * Each call on an inline schema makes a new type, so call it once per use.
    */
   String type(Schema schema, String hint, Set<String> imports) {
-    return type(schema, hint, new Use(imports, null, List.of()));
+    return type(schema, hint, new Use(imports, null));
   }
 
   /**
@@ -145,19 +141,19 @@ final class KotlinTypeRenderer {
   }
 
   private ModelFile render(Pending p) {
-    if (p.schema() instanceof EnumSchema e && e.type() == PrimitiveType.STRING) {
+    if (unwrap(p.schema()) instanceof EnumSchema e && e.type() == PrimitiveType.STRING) {
       return renderEnum(p.name(), e);
     }
     if (isRecord(p.schema())) {
-      return renderDataClass(p.name(), p.schema(), p.chain());
+      return renderDataClass(p.name(), p.schema());
     }
     return renderAlias(p.raw(), p.name(), p.schema());
   }
 
-  private ModelFile renderDataClass(String name, Schema schema, List<Ancestor> chain) {
+  private ModelFile renderDataClass(String name, Schema schema) {
     Set<String> fileImports = new TreeSet<>();
     fileImports.add(SERIALIZABLE);
-    Use use = new Use(fileImports, null, append(chain, new Ancestor(name, schema)));
+    Use use = new Use(fileImports, null);
     Props props = propsOf(schema);
     Set<String> members = new HashSet<>();
     List<Property> properties = new ArrayList<>();
@@ -180,7 +176,7 @@ final class KotlinTypeRenderer {
 
   private ModelFile renderAlias(String raw, String name, Schema schema) {
     Set<String> fileImports = new TreeSet<>();
-    String target = aliasBody(unwrap(schema), name, new Use(fileImports, raw, List.of()));
+    String target = aliasBody(unwrap(schema), name, new Use(fileImports, raw));
     var view = new ModelView(modelPackage, importsOf(fileImports), null, new Alias(name, target));
     return new ModelFile(name, templates.render("model.kt", view));
   }
@@ -248,15 +244,76 @@ final class KotlinTypeRenderer {
    * #files}.
    */
   private String namedType(String hint, Schema schema, Use use) {
-    for (Ancestor ancestor : use.chain()) {
-      if (ancestor.schema().equals(schema)) {
-        // The type contains itself, so it keeps the name of the enclosing type it repeats.
-        return modelRef(ancestor.name(), use);
-      }
+    boolean recursive = containsItself(schema);
+    if (recursive && recursiveNames.containsKey(schema)) {
+      return modelRef(recursiveNames.get(schema), use);
     }
     String name = claim(Objects.requireNonNull(hint, "hint"));
-    pending.add(new Pending(null, name, schema, use.chain()));
+    if (recursive) {
+      recursiveNames.put(schema, name);
+    }
+    pending.add(new Pending(null, name, schema));
     return modelRef(name, use);
+  }
+
+  /**
+   * Whether an inline schema contains itself: walking the inline schemas that its rendering expands
+   * into reaches a schema equal to it. Equality, not identity, matters, since a copy of the same
+   * schema elsewhere in the document expands the same way. The walk keeps a visited set, so it ends
+   * on mutually recursive input too.
+   */
+  private boolean containsItself(Schema schema) {
+    Set<Schema> seen = new HashSet<>();
+    Deque<Schema> todo = new ArrayDeque<>(expansion(schema));
+    while (!todo.isEmpty()) {
+      Schema next = todo.pop();
+      if (next.equals(schema)) {
+        return true;
+      }
+      if (seen.add(next)) {
+        todo.addAll(expansion(next));
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The inline schemas that rendering {@code schema} expands into: its property values, its items,
+   * its additional values, and the content of the allOf parts it merges. A ref that names another
+   * type is left out, but the ref of an allOf that merges is followed to the object it names.
+   */
+  private List<Schema> expansion(Schema schema) {
+    List<Schema> out = new ArrayList<>();
+    switch (schema) {
+      case ObjectSchema o when o.properties().isEmpty() -> addInline(out, o.additionalProperties());
+      case ObjectSchema o -> o.properties().values().forEach(p -> addInline(out, p));
+      case ArraySchema a -> addInline(out, a.items());
+      case AllOfSchema a when a.parts().size() == 1 -> addInline(out, a.parts().get(0));
+      case AllOfSchema a -> {
+        for (Schema part : a.parts()) {
+          if (part instanceof RefSchema r) {
+            Schema target = target(r.name());
+            if (target instanceof ObjectSchema || target instanceof AllOfSchema) {
+              out.add(target);
+            }
+          } else {
+            out.add(part);
+          }
+        }
+      }
+      default -> {}
+    }
+    return out;
+  }
+
+  /**
+   * Adds {@code schema} unless it is absent or a ref, since a ref names a type rather than
+   * expanding.
+   */
+  private static void addInline(List<Schema> out, Schema schema) {
+    if (schema != null && !(schema instanceof RefSchema)) {
+      out.add(schema);
+    }
   }
 
   /**
@@ -345,12 +402,6 @@ final class KotlinTypeRenderer {
       inner = a.parts().get(0);
     }
     return inner;
-  }
-
-  private static List<Ancestor> append(List<Ancestor> chain, Ancestor ancestor) {
-    List<Ancestor> out = new ArrayList<>(chain);
-    out.add(ancestor);
-    return List.copyOf(out);
   }
 
   /** The properties of an object or allOf schema, with the parts of an allOf merged in. */
