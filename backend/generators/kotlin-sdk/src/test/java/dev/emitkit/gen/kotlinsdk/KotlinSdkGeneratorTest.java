@@ -8,15 +8,28 @@ import dev.emitkit.gen.core.GeneratedFile;
 import dev.emitkit.gen.core.GeneratorContext;
 import dev.emitkit.gen.core.GeneratorId;
 import dev.emitkit.gen.core.PackageNames;
+import dev.emitkit.gen.core.Templates;
 import dev.emitkit.gen.core.fixtures.FixtureSpecs;
 import dev.emitkit.gen.core.golden.GoldenFiles;
+import dev.emitkit.spec.model.AllOfSchema;
 import dev.emitkit.spec.model.ApiModel;
+import dev.emitkit.spec.model.ArraySchema;
+import dev.emitkit.spec.model.EnumSchema;
 import dev.emitkit.spec.model.Info;
+import dev.emitkit.spec.model.ObjectSchema;
+import dev.emitkit.spec.model.Operation;
+import dev.emitkit.spec.model.PrimitiveSchema;
+import dev.emitkit.spec.model.PrimitiveType;
+import dev.emitkit.spec.model.RefSchema;
+import dev.emitkit.spec.model.Schema;
 import dev.emitkit.spec.model.SecurityScheme;
 import dev.emitkit.spec.model.SecurityScheme.Kind;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -149,6 +162,71 @@ class KotlinSdkGeneratorTest {
   }
 
   @Test
+  void requiredPropertyIsNonNullAndOptionalIsNullable() {
+    assertThat(content("petstore", SRC + "model/Pet.kt"))
+        .contains(
+            "@Serializable", "data class Pet(", "val name: String,", "val tag: String? = null");
+  }
+
+  @Test
+  void enumConstantsCarrySerialNames() {
+    assertThat(content("bookshelf", SRC + "model/Genre.kt"))
+        .contains(
+            "@Serializable",
+            "enum class Genre(",
+            "private val wire: String,",
+            "@SerialName(\"non-fiction\")",
+            "NonFiction(\"non-fiction\")");
+  }
+
+  @Test
+  void integerEnumIsAPrimitiveAlias() {
+    assertThat(content("enums", SRC + "model/Priority.kt")).contains("typealias Priority = Long");
+  }
+
+  @Test
+  void wireNameThatDiffersGetsSerialName() {
+    ApiModel model = model(named("Thing", object(named("pet_id", string()), "pet_id")));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Thing.kt"))
+        .contains("@SerialName(\"pet_id\") val petId: String,");
+  }
+
+  @Test
+  void wireNameThatMatchesHasNoSerialName() {
+    assertThat(content("petstore", SRC + "model/Pet.kt")).doesNotContain("@SerialName");
+  }
+
+  @Test
+  void schemaNamedLikeAKotlinTypeIsRenamed() {
+    assertThat(relativePaths("reserved-words"))
+        .contains("model/StringModel.kt", "model/ErrorModel.kt");
+    assertThat(content("reserved-words", SRC + "model/StringModel.kt"))
+        .contains("typealias StringModel = String");
+  }
+
+  @Test
+  void keywordPropertyIsBackticked() {
+    ApiModel model = model(named("Thing", object(named("class", string()), "class")));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Thing.kt"))
+        .contains("val `class`: String,")
+        .doesNotContain("@SerialName");
+  }
+
+  @Test
+  void dateTimeIsString() {
+    assertThat(content("bookshelf", SRC + "model/Book.kt"))
+        .contains("val createdAt: String,")
+        .doesNotContain("kotlinx.datetime");
+  }
+
+  @Test
+  void filesImportExplicitlyAndNeverWithAWildcard() {
+    assertThat(allKotlin("bookshelf")).doesNotContainPattern("(?m)^import .*\\.\\*$");
+  }
+
+  @Test
   void apiExceptionCarriesStatusAndBody() {
     assertThat(content("petstore", SRC + "ApiException.kt"))
         .contains(
@@ -229,6 +307,348 @@ class KotlinSdkGeneratorTest {
 
   private static int countOf(String text, String token) {
     return (text.length() - text.replace(token, "").length()) / token.length();
+  }
+
+  @Test
+  void typeCallsNameInlineTypesRecordTheirImportsAndFileOnce() {
+    ApiModel model = model(named("Pet", object(named("name", string()), "name")));
+    var renderer =
+        new KotlinTypeRenderer(
+            model, "com.acme.petskt", "PetstoreClient", Templates.forGenerator("kotlin-sdk"));
+
+    assertThat(renderer.type(object(named("id", integer()), "id"), "GetPetResponse"))
+        .isEqualTo("GetPetResponse");
+    assertThat(renderer.type(ref("Pet"), "Unused")).isEqualTo("Pet");
+    assertThat(renderer.type(new RefSchema("Pet", true, null), "Unused")).isEqualTo("Pet?");
+    assertThat(renderer.imports())
+        .containsExactly("com.acme.petskt.model.GetPetResponse", "com.acme.petskt.model.Pet");
+    assertThat(renderer.files())
+        .extracting(KotlinTypeRenderer.ModelFile::name)
+        .containsExactly("Pet", "GetPetResponse");
+    assertThat(renderer.files()).hasSize(2);
+  }
+
+  @Test
+  void collidingSchemaNamesGetAModelSuffix() {
+    ApiModel model = model(named("Pet", object(named()), "pet", object(named())));
+
+    assertThat(relativePaths(model)).contains("model/Pet.kt", "model/PetModel.kt");
+  }
+
+  @Test
+  void schemaNamedLikeTheClientIsRenamed() {
+    ApiModel model = model(named("ThingsClient", object(named())));
+
+    assertThat(relativePaths(model)).contains("model/ThingsClientModel.kt");
+  }
+
+  @Test
+  void schemaNamedLikeAnImportedSerializationNameIsRenamed() {
+    ApiModel model = model(named("ContentType", object(named()), "OptIn", object(named())));
+
+    assertThat(relativePaths(model)).contains("model/ContentTypeModel.kt", "model/OptInModel.kt");
+  }
+
+  @Test
+  void schemaNamedLikeAnApiClassIsRenamed() {
+    ApiModel model = model(List.of(operation("pet", "getPet")), named("PetApi", object(named())));
+
+    assertThat(relativePaths(model)).contains("model/PetApiModel.kt");
+  }
+
+  @Test
+  void collidingMembersGetAnUnderscore() {
+    ApiModel model =
+        model(named("Thing", object(named("+1", string(), "-1", string()), "+1", "-1")));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Thing.kt"))
+        .contains("@SerialName(\"+1\") val _1: String,", "@SerialName(\"-1\") val _1_: String,");
+  }
+
+  @Test
+  void collidingEnumEntriesGetAnUnderscore() {
+    ApiModel model = model(named("Colour", enumOf(PrimitiveType.STRING, "Red", "red")));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Colour.kt"))
+        .contains("Red(\"Red\"),", "Red_(\"red\"),");
+  }
+
+  @Test
+  void enumEntryNamedCompanionIsRenamed() {
+    ApiModel model = model(named("Word", enumOf(PrimitiveType.STRING, "companion")));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Word.kt"))
+        .contains("Companion_(\"companion\")")
+        .doesNotContain("Companion(\"companion\")");
+  }
+
+  @Test
+  void inlineObjectGetsItsOwnFile() {
+    assertThat(content("bookshelf", SRC + "model/BookCopies.kt"))
+        .contains("data class BookCopies(", "val total: Long,", "val available: Long,");
+    assertThat(content("bookshelf", SRC + "model/Book.kt")).contains("val copies: BookCopies,");
+  }
+
+  @Test
+  void inlineStringEnumGetsItsOwnFile() {
+    assertThat(content("bookshelf", SRC + "model/LoanStatus.kt"))
+        .contains("enum class LoanStatus", "Active(\"active\")");
+    assertThat(content("bookshelf", SRC + "model/Loan.kt")).contains("val status: LoanStatus,");
+  }
+
+  @Test
+  void arrayAliasHoldsItsInlineEnumAsAnItemFile() {
+    ApiModel model = model(named("Tags", array(enumOf(PrimitiveType.STRING, "a", "b"))));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Tags.kt"))
+        .contains("typealias Tags = List<TagsItem>");
+    assertThat(relativePaths(model)).contains("model/TagsItem.kt");
+  }
+
+  @Test
+  void mapAliasHoldsItsInlineObjectAsAValueFile() {
+    ApiModel model =
+        model(
+            named(
+                "Scores",
+                new ObjectSchema(
+                    Map.of(),
+                    Set.of(),
+                    object(named("points", integer()), "points"),
+                    false,
+                    null)));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Scores.kt"))
+        .contains("typealias Scores = Map<String, ScoresValue>");
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/ScoresValue.kt"))
+        .contains("data class ScoresValue(", "val points: Long,");
+  }
+
+  @Test
+  void oneRefAllOfIsTheRefItWraps() {
+    assertThat(relativePaths("polymorphism")).doesNotContain("model/CatOwner.kt");
+    assertThat(content("polymorphism", SRC + "model/Cat.kt")).contains("val owner: Owner? = null,");
+    assertThat(content("polymorphism", SRC + "model/OptionalOwner.kt"))
+        .contains("typealias OptionalOwner = Owner");
+  }
+
+  @Test
+  void allOfMergesPartsIntoOneDataClass() {
+    assertThat(content("polymorphism", SRC + "model/Kitten.kt"))
+        .contains(
+            "data class Kitten(", "val name: String? = null,", "val ageMonths: Long? = null,");
+  }
+
+  @Test
+  void allOfThatOnlyWrapsEachOtherTerminatesAsJsonElementAliases() {
+    ApiModel model =
+        model(
+            named(
+                "A", new AllOfSchema(List.of(ref("B")), false, null),
+                "B", new AllOfSchema(List.of(ref("A")), false, null)));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/A.kt"))
+        .contains("typealias A = JsonElement");
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/B.kt"))
+        .contains("typealias B = JsonElement");
+  }
+
+  @Test
+  void allOfThatReferencesItselfMergesWithoutLooping() {
+    ApiModel model =
+        model(
+            named(
+                "Loop",
+                new AllOfSchema(List.of(ref("Loop"), object(named("x", string()))), false, null)));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Loop.kt"))
+        .contains("data class Loop(", "val x: String? = null,");
+  }
+
+  @Test
+  void selfReferentialAliasRendersTheInnerReferenceAsJsonElement() {
+    ApiModel model = model(named("Tree", array(ref("Tree"))));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Tree.kt"))
+        .contains("typealias Tree = List<JsonElement>");
+  }
+
+  @Test
+  void aliasCycleRendersEveryInnerReferenceAsJsonElement() {
+    ApiModel model = model(named("Ping", array(ref("Pong")), "Pong", array(ref("Ping"))));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Ping.kt"))
+        .contains("typealias Ping = List<JsonElement>");
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Pong.kt"))
+        .contains("typealias Pong = List<JsonElement>");
+  }
+
+  @Test
+  void nullableThroughRefsAndInListItems() {
+    ApiModel model =
+        model(
+            named(
+                "Owner",
+                object(named("nickname", string())),
+                "OptionalOwner",
+                new AllOfSchema(List.of(ref("Owner")), true, null),
+                "Holder",
+                object(
+                    named(
+                        "owner", ref("OptionalOwner"),
+                        "names", array(nullableString()),
+                        "nick", nullableString()),
+                    "owner",
+                    "names")));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Holder.kt"))
+        .contains(
+            "val owner: OptionalOwner? = null,",
+            "val names: List<String?>,",
+            "val nick: String? = null,");
+  }
+
+  @Test
+  void numericAndBooleanEnumsAreAliasesOfTheirScalars() {
+    ApiModel model =
+        model(
+            named(
+                "Level",
+                enumOf(PrimitiveType.NUMBER, "1.5", "2.5"),
+                "Flag",
+                enumOf(PrimitiveType.BOOLEAN, "true"),
+                "Thing",
+                object(
+                    named(
+                        "level", enumOf(PrimitiveType.INTEGER, "1", "2"),
+                        "flag", enumOf(PrimitiveType.BOOLEAN, "false")))));
+
+    var files = generator.generate(model, ctx());
+    assertThat(content(files, SRC + "model/Level.kt")).contains("typealias Level = Double");
+    assertThat(content(files, SRC + "model/Flag.kt")).contains("typealias Flag = Boolean");
+    assertThat(content(files, SRC + "model/Thing.kt"))
+        .contains("val level: Long? = null,", "val flag: Boolean? = null,");
+    assertThat(relativePaths(model)).doesNotContain("model/ThingLevel.kt", "model/ThingFlag.kt");
+  }
+
+  @Test
+  void freeFormObjectIsAJsonElementAlias() {
+    ApiModel model = model(named("Free", object(named())));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Free.kt"))
+        .contains("typealias Free = JsonElement")
+        .contains("import kotlinx.serialization.json.JsonElement");
+  }
+
+  @Test
+  void openObjectIsAMapAlias() {
+    ApiModel model =
+        model(named("Bag", new ObjectSchema(Map.of(), Set.of(), string(), false, null)));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Bag.kt"))
+        .contains("typealias Bag = Map<String, String>");
+  }
+
+  @Test
+  void wireNameNeedingEscapesIsWrittenAsAKotlinLiteral() {
+    ApiModel model =
+        model(
+            named(
+                "Thing",
+                object(named("a$\"b", string()), "a$\"b"),
+                "Say",
+                enumOf(PrimitiveType.STRING, "say \"hi\" $x")));
+
+    var files = generator.generate(model, ctx());
+    assertThat(content(files, SRC + "model/Thing.kt"))
+        .contains("@SerialName(\"a\\$\\\"b\") val aB: String,");
+    assertThat(content(files, SRC + "model/Say.kt")).contains("SayHiX(\"say \\\"hi\\\" \\$x\")");
+  }
+
+  private static ApiModel model(Map<String, Schema> schemas) {
+    return model(List.of(), schemas);
+  }
+
+  private static ApiModel model(List<Operation> operations, Map<String, Schema> schemas) {
+    return new ApiModel(
+        new Info("Things", "1.0.0", null, null),
+        List.of(),
+        Map.of(),
+        List.of(),
+        operations,
+        schemas);
+  }
+
+  private static Operation operation(String tag, String operationId) {
+    return new Operation(
+        operationId,
+        false,
+        "get",
+        "/things",
+        tag,
+        null,
+        null,
+        List.of(),
+        null,
+        Map.of(),
+        List.of(),
+        false);
+  }
+
+  /** The entries in the order given: alternating names and schemas. */
+  private static Map<String, Schema> named(Object... nameAndSchema) {
+    Map<String, Schema> out = new LinkedHashMap<>();
+    for (int i = 0; i < nameAndSchema.length; i += 2) {
+      out.put((String) nameAndSchema[i], (Schema) nameAndSchema[i + 1]);
+    }
+    return out;
+  }
+
+  private static ObjectSchema object(Map<String, Schema> properties, String... required) {
+    return new ObjectSchema(properties, Set.of(required), null, false, null);
+  }
+
+  private static PrimitiveSchema string() {
+    return new PrimitiveSchema(PrimitiveType.STRING, null, false, null);
+  }
+
+  private static PrimitiveSchema nullableString() {
+    return new PrimitiveSchema(PrimitiveType.STRING, null, true, null);
+  }
+
+  private static PrimitiveSchema integer() {
+    return new PrimitiveSchema(PrimitiveType.INTEGER, null, false, null);
+  }
+
+  private static EnumSchema enumOf(PrimitiveType type, String... values) {
+    return new EnumSchema(type, List.of(values), false, null);
+  }
+
+  private static ArraySchema array(Schema items) {
+    return new ArraySchema(items, false, null);
+  }
+
+  private static RefSchema ref(String name) {
+    return new RefSchema(name, false, null);
+  }
+
+  private List<String> relativePaths(ApiModel model) {
+    return generator.generate(model, ctx()).stream()
+        .map(GeneratedFile::path)
+        .filter(path -> path.startsWith(SRC))
+        .map(path -> path.substring(SRC.length()))
+        .toList();
+  }
+
+  private List<String> relativePaths(String fixture) {
+    return relativePaths(FixtureSpecs.load(fixture));
+  }
+
+  private String allKotlin(String fixture) {
+    return generate(fixture, ctx()).stream()
+        .filter(f -> f.path().endsWith(".kt"))
+        .map(GeneratedFile::content)
+        .collect(Collectors.joining("\n"));
   }
 
   private static GeneratorContext ctx() {
