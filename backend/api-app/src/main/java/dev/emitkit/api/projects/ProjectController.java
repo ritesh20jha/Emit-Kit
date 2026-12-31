@@ -3,7 +3,6 @@ package dev.emitkit.api.projects;
 import dev.emitkit.api.access.Permission;
 import dev.emitkit.api.access.ProjectAccess;
 import dev.emitkit.api.common.Page;
-import dev.emitkit.domain.Project;
 import dev.emitkit.domain.RunStatus;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -30,10 +29,13 @@ public class ProjectController {
 
   private final ProjectService projects;
   private final ProjectAccess projectAccess;
+  private final ProjectDetailMapper details;
 
-  public ProjectController(ProjectService projects, ProjectAccess projectAccess) {
+  public ProjectController(
+      ProjectService projects, ProjectAccess projectAccess, ProjectDetailMapper details) {
     this.projects = projects;
     this.projectAccess = projectAccess;
+    this.details = details;
   }
 
   @GetMapping("/api/v1/orgs/{orgId}/projects")
@@ -55,15 +57,15 @@ public class ProjectController {
   public ProjectDetail createProject(
       @PathVariable("orgId") String orgId, @Valid @RequestBody CreateProjectRequest request) {
     if (request.mode() == CreateProjectRequest.Mode.NEW) {
-      return toDetail(projects.createNew(orgId, request));
+      return details.toDetail(projects.createNew(orgId, request));
     }
-    return toDetail(projects.createExisting(orgId, request));
+    return details.toDetail(projects.createExisting(orgId, request));
   }
 
   @GetMapping("/api/v1/projects/{id}")
   @Operation(summary = "Read one project")
   public ProjectDetail getProject(@PathVariable("id") String id) {
-    return toDetail(projectAccess.require(id, Permission.PROJECT_VIEW));
+    return details.toDetail(projectAccess.require(id, Permission.PROJECT_VIEW));
   }
 
   @DeleteMapping("/api/v1/projects/{id}")
@@ -77,21 +79,5 @@ public class ProjectController {
   @Operation(summary = "Register the push webhook on the project's repository")
   public WebhookStatus registerWebhook(@PathVariable("id") String id) {
     return projects.reRegisterWebhook(projectAccess.require(id, Permission.CONFIG_EDIT));
-  }
-
-  /** The API view of a project. Package-private so the settings endpoint answers with it too. */
-  static ProjectDetail toDetail(Project project) {
-    Long webhookId = project.getWebhookId();
-    return new ProjectDetail(
-        project.getId(),
-        project.getOrgId(),
-        project.getRepoFullName(),
-        project.getSpecPath(),
-        project.getDefaultBranch(),
-        project.getOutputMode(),
-        project.getOutputRepoFullName(),
-        new WebhookStatus(webhookId != null, webhookId),
-        project.getPrPreviews(),
-        project.getCreatedAt());
   }
 }

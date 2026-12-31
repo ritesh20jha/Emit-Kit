@@ -22,6 +22,7 @@ export const project: ProjectDetail = {
   prPreviews: "OFF",
   webhook: { registered: true, webhookId: 42 },
   createdAt: "2026-11-01T10:00:00Z",
+  emailMuted: false,
 };
 
 /** A run that started `hours` ago. A `pull` number gives it a pull request. */

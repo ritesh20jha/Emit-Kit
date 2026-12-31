@@ -10,6 +10,7 @@ import dev.emitkit.common.secret.SecretContext;
 import dev.emitkit.domain.DomainEventPublisher;
 import dev.emitkit.domain.NotificationChannel;
 import dev.emitkit.domain.NotificationChannelRepository;
+import dev.emitkit.domain.OrganizationRepository;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.stereotype.Service;
@@ -32,12 +33,17 @@ public class NotificationChannelService {
   private static final String BLANK_NAME = "name must not be blank";
 
   private final NotificationChannelRepository channels;
+  private final OrganizationRepository organizations;
   private final DomainEventPublisher events;
   private final SecretCipher cipher;
 
   public NotificationChannelService(
-      NotificationChannelRepository channels, DomainEventPublisher events, SecretCipher cipher) {
+      NotificationChannelRepository channels,
+      OrganizationRepository organizations,
+      DomainEventPublisher events,
+      SecretCipher cipher) {
     this.channels = channels;
+    this.organizations = organizations;
     this.events = events;
     this.cipher = cipher;
   }
@@ -110,7 +116,10 @@ public class NotificationChannelService {
     return respond(channels.save(channel));
   }
 
-  /** Deletes a channel. Its rules cascade with it. */
+  /**
+   * Deletes a channel. Its rules cascade with it. Takes the org lock that a rules replace takes, so
+   * a channel a replace is naming cannot be deleted under it.
+   */
   @Transactional
   @Audited(
       action = "notification.channel_update",
@@ -119,6 +128,7 @@ public class NotificationChannelService {
       org = "#orgId",
       metadata = "{op: 'delete'}")
   public void delete(String orgId, String cid) {
+    organizations.findByIdForUpdate(orgId);
     channels.delete(find(orgId, cid));
   }
 

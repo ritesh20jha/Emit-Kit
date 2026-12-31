@@ -470,8 +470,19 @@ class NTF03ChannelsIT {
 
     Set<String> schemas = new HashSet<>();
     doc.at("/components/schemas").propertyNames().forEach(schemas::add);
-    assertThat(schemas).contains("ChannelRequest", "ChannelPatchRequest", "ChannelResponse");
-    // NTF-03 task 3 adds RuleDto and the rules array schemas to this check.
+    assertThat(schemas)
+        .contains("ChannelRequest", "ChannelPatchRequest", "ChannelResponse", "RuleDto");
+
+    // The rules endpoints take and return a bare array of RuleDto, not a wrapper object.
+    JsonNode rulesPath = doc.at("/paths").path("/orgs/{orgId}/notification-rules");
+    for (JsonNode schema :
+        List.of(
+            rulesPath.at("/get/responses/200/content/application~1json/schema"),
+            rulesPath.at("/put/requestBody/content/application~1json/schema"),
+            rulesPath.at("/put/responses/200/content/application~1json/schema"))) {
+      assertThat(schema.path("type").asText()).isEqualTo("array");
+      assertThat(schema.at("/items/$ref").asText()).isEqualTo("#/components/schemas/RuleDto");
+    }
   }
 
   @Test

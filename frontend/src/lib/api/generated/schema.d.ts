@@ -157,6 +157,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/notification-mutes/{projectId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Mute the email notifications of a project for the signed-in user */
+        put: operations["mute"];
+        post?: never;
+        /** Unmute the email notifications of a project for the signed-in user */
+        delete: operations["unmute"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me/notifications": {
         parameters: {
             query?: never;
@@ -419,6 +437,24 @@ export interface paths {
         put?: never;
         /** Queue a test notification to the channel, even when it is disabled */
         post: operations["sendTest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{orgId}/notification-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the notification rules of an organization */
+        get: operations["listRules"];
+        /** Replace every notification rule of an organization in one transaction */
+        put: operations["replaceRules"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1394,6 +1430,7 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             defaultBranch: string;
+            emailMuted: boolean;
             id: string;
             orgId: string;
             outputMode: components["schemas"]["OutputMode"];
@@ -1497,6 +1534,11 @@ export interface components {
         Role: "ADMIN" | "EDITOR" | "VIEWER";
         /** @enum {string} */
         RoleSource: "SYNC" | "MANUAL";
+        RuleDto: {
+            channelId: string;
+            event: components["schemas"]["NotificationEvent"];
+            projectId: string | null;
+        };
         RunDetail: {
             approval: components["schemas"]["ApprovalView"] | null;
             artifactAvailable: boolean;
@@ -1940,6 +1982,46 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MeResponse"];
                 };
+            };
+        };
+    };
+    mute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    unmute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -2394,6 +2476,54 @@ export interface operations {
                     "application/json": {
                         [key: string]: string;
                     };
+                };
+            };
+        };
+    };
+    listRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleDto"][];
+                };
+            };
+        };
+    };
+    replaceRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleDto"][];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleDto"][];
                 };
             };
         };

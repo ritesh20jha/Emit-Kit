@@ -168,6 +168,8 @@ class OpenApiSnapshotTest {
             "/orgs/{orgId}/notification-channels",
             "/orgs/{orgId}/notification-channels/{cid}",
             "/orgs/{orgId}/notification-channels/{cid}/test",
+            "/orgs/{orgId}/notification-rules",
+            "/me/notification-mutes/{projectId}",
             "/orgs/{orgId}/analytics",
             "/projects/{id}",
             "/projects/{id}/webhook",

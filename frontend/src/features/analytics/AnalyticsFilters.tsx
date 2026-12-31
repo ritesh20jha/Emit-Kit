@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
+import { projectOptionsQuery } from "@/lib/api/projectOptions";
 import { Button, type SelectOption, Select } from "@/ui";
-import { projectOptionsQuery } from "./api";
 import { type AnalyticsSearch, RANGE_OPTIONS } from "./range";
 
 /** Radix Select reserves "" for no selection, so "All projects" is a named value that maps to no projectId. */
