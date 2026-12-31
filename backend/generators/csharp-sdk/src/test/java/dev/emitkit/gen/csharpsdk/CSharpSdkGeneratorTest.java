@@ -11,7 +11,14 @@ import dev.emitkit.gen.core.PackageNames;
 import dev.emitkit.gen.core.fixtures.FixtureSpecs;
 import dev.emitkit.gen.core.golden.GoldenFiles;
 import dev.emitkit.spec.model.ApiModel;
+import dev.emitkit.spec.model.ArraySchema;
+import dev.emitkit.spec.model.EnumSchema;
 import dev.emitkit.spec.model.Info;
+import dev.emitkit.spec.model.ObjectSchema;
+import dev.emitkit.spec.model.PrimitiveSchema;
+import dev.emitkit.spec.model.PrimitiveType;
+import dev.emitkit.spec.model.RefSchema;
+import dev.emitkit.spec.model.Schema;
 import dev.emitkit.spec.model.SecurityScheme;
 import dev.emitkit.spec.model.SecurityScheme.Kind;
 import dev.emitkit.spec.model.Server;
@@ -19,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -236,6 +244,294 @@ class CSharpSdkGeneratorTest {
   @Test
   void csharpLiteralEscapesQuotesBackslashesAndControlCharacters() {
     assertThat(CSharpNames.literal("a\\b\"c\nd\u0001")).isEqualTo("\"a\\\\b\\\"c\\nd\\u0001\"");
+  }
+
+  @Test
+  void requiredPropertyIsRequiredAndOptionalIsNullable() {
+    assertThat(content("petstore", ROOT + "Models/Pet.cs"))
+        .contains("public sealed record Pet\n{")
+        .contains("public required string Name { get; init; }")
+        .contains("public string? Tag { get; init; }");
+  }
+
+  @Test
+  void stringEnumIsAWireValueStructWithAConverter() {
+    assertThat(content("enums", ROOT + "Models/Color.cs"))
+        .contains(
+            "public readonly record struct Color(string Value)",
+            "public static readonly Color Red = new(\"red\");",
+            "public sealed class Converter : JsonConverter<Color>");
+  }
+
+  @Test
+  void wireValuesThatAreNotIdentifiersSurvive() {
+    assertThat(content("bookshelf", ROOT + "Models/Genre.cs"))
+        .contains("NonFiction = new(\"non-fiction\")");
+  }
+
+  @Test
+  void integerEnumHasNoTypeAndIsALong() {
+    assertThat(relativePaths("enums")).doesNotContain("Models/Priority.cs");
+    assertThat(content("enums", ROOT + "Models/Item.cs")).contains("long? Priority");
+  }
+
+  @Test
+  void dateTimeMapsToDateTimeOffsetAndDateToDateOnly() {
+    assertThat(content("bookshelf", ROOT + "Models/Author.cs")).contains("DateOnly? Born");
+    assertThat(allModels("bookshelf")).contains("DateTimeOffset");
+  }
+
+  @Test
+  void schemaNamedLikeABclTypeIsRenamedAndAnAliasGetsNoFile() {
+    assertThat(relativePaths("reserved-words"))
+        .contains("Models/ObjectModel.cs")
+        .doesNotContain("Models/String.cs", "Models/StringModel.cs");
+    assertThat(content("reserved-words", ROOT + "Models/ObjectModel.cs"))
+        .contains("public string? Value { get; init; }");
+  }
+
+  @Test
+  void schemaNamedStringWhenItIsAnObjectIsRenamed() {
+    assertThat(relativePaths(generate(Map.of("String", object(Map.of("a", string(false)))))))
+        .contains("Models/StringModel.cs");
+  }
+
+  @Test
+  void bclAndSdkTypeNamesAreRenamed() {
+    assertThat(
+            relativePaths(
+                generate(
+                    Map.of(
+                        "File", object(Map.of("a", string(false))),
+                        "List", object(Map.of("a", string(false))),
+                        "JsonNode", object(Map.of("a", string(false))),
+                        "Converter", stringEnum("a"),
+                        "Value", stringEnum("a")))))
+        .contains(
+            "Models/File.cs",
+            "Models/ListModel.cs",
+            "Models/JsonNodeModel.cs",
+            "Models/ConverterModel.cs",
+            "Models/ValueModel.cs");
+  }
+
+  @Test
+  void propertyNamedLikeItsRecordGetsASuffix() {
+    assertThat(
+            content(
+                generate(Map.of("Pet", object(Map.of("pet", string(false))))),
+                ROOT + "Models/Pet.cs"))
+        .contains("public string? Pet_ { get; init; }");
+  }
+
+  @Test
+  void collidingMembersBothSurvive() {
+    List<GeneratedFile> files =
+        generate(
+            Map.of(
+                "Pet", object(Map.of("a-b", string(false), "a_b", string(false))),
+                "Color", stringEnum("red", "Red")));
+    assertThat(content(files, ROOT + "Models/Pet.cs"))
+        .contains("public string? AB { get; init; }", "public string? AB_ { get; init; }");
+    assertThat(content(files, ROOT + "Models/Color.cs"))
+        .contains("Red = new(\"red\");", "Red_ = new(\"Red\");");
+  }
+
+  @Test
+  void inlineEnumAndObjectGetFilesNamedAfterTheirOwner() {
+    List<GeneratedFile> files =
+        generate(
+            Map.of(
+                "PetKind",
+                object(Map.of("x", string(false))),
+                "Pet",
+                object(
+                    Map.of(
+                        "kind", stringEnum("a", "b"),
+                        "address", object(Map.of("street", string(false))),
+                        "tags", new ArraySchema(stringEnum("c"), false, null)))));
+    assertThat(relativePaths(files))
+        .contains("Models/PetKindModel.cs", "Models/PetAddress.cs", "Models/PetTags.cs");
+    assertThat(content(files, ROOT + "Models/Pet.cs"))
+        .contains(
+            "public PetKindModel? Kind { get; init; }",
+            "public PetAddress? Address { get; init; }",
+            "public List<PetTags>? Tags { get; init; }");
+  }
+
+  @Test
+  void requiredAndNullablePropertyIsNeverIgnoredAndNotRequired() {
+    assertThat(
+            content(
+                generate(Map.of("Pet", object(Map.of("name", string(true)), "name"))),
+                ROOT + "Models/Pet.cs"))
+        .contains(
+            "[JsonIgnore(Condition = JsonIgnoreCondition.Never)] public string? Name { get; init; }")
+        .doesNotContain("required string?");
+  }
+
+  @Test
+  void nullableViaARefIsNullable() {
+    Schema owner = new ObjectSchema(Map.of("nickname", string(false)), Set.of(), null, true, null);
+    List<GeneratedFile> files =
+        generate(
+            Map.of(
+                "Owner",
+                owner,
+                "Pet",
+                object(Map.of("owner", new RefSchema("Owner", false, null)), "owner")));
+    assertThat(content(files, ROOT + "Models/Pet.cs"))
+        .contains(
+            "[JsonIgnore(Condition = JsonIgnoreCondition.Never)] public Owner? Owner { get; init; }");
+  }
+
+  @Test
+  void mapAliasIsInlinedAndGetsNoFile() {
+    Schema labels = new ObjectSchema(Map.of(), Set.of(), string(false), false, null);
+    List<GeneratedFile> files =
+        generate(Map.of("Labels", labels, "Pet", object(Map.of("labels", ref("Labels")))));
+    assertThat(relativePaths(files)).doesNotContain("Models/Labels.cs");
+    assertThat(content(files, ROOT + "Models/Pet.cs"))
+        .contains("public Dictionary<string, string>? Labels { get; init; }");
+  }
+
+  @Test
+  void selfReferentialAliasRendersTheInnerReferenceAsJsonNode() {
+    Schema tree = new ArraySchema(ref("Tree"), false, null);
+    List<GeneratedFile> files =
+        generate(Map.of("Tree", tree, "Node", object(Map.of("children", ref("Tree")))));
+    assertThat(relativePaths(files)).doesNotContain("Models/Tree.cs");
+    assertThat(content(files, ROOT + "Models/Node.cs"))
+        .contains("public List<JsonNode>? Children { get; init; }");
+  }
+
+  @Test
+  void booleanAndNumericEnumRefsAreScalars() {
+    Schema flag = new EnumSchema(PrimitiveType.BOOLEAN, List.of("true", "false"), false, null);
+    Schema level = new EnumSchema(PrimitiveType.INTEGER, List.of("1", "2"), false, null);
+    List<GeneratedFile> files =
+        generate(
+            Map.of(
+                "Flag", flag,
+                "Level", level,
+                "Pet", object(Map.of("on", ref("Flag"), "level", ref("Level")))));
+    assertThat(relativePaths(files)).doesNotContain("Models/Flag.cs", "Models/Level.cs");
+    assertThat(content(files, ROOT + "Models/Pet.cs"))
+        .contains("public bool? On { get; init; }", "public long? Level { get; init; }");
+  }
+
+  @Test
+  void reservedMemberNamesGetASuffix() {
+    List<GeneratedFile> files =
+        generate(
+            Map.of(
+                "Pet",
+                object(
+                    Map.of(
+                        "class", string(false),
+                        "equals", string(false),
+                        "EqualityContract", string(false),
+                        "clone", string(false))),
+                "Mode",
+                stringEnum("value", "Converter", "ToString")));
+    assertThat(content(files, ROOT + "Models/Pet.cs"))
+        .contains(
+            "public string? Class { get; init; }",
+            "public string? Equals_ { get; init; }",
+            "public string? EqualityContract_ { get; init; }",
+            "public string? Clone_ { get; init; }");
+    assertThat(content(files, ROOT + "Models/Mode.cs"))
+        .contains(
+            "Value_ = new(\"value\");",
+            "Converter_ = new(\"Converter\");",
+            "ToString_ = new(\"ToString\");");
+  }
+
+  @Test
+  void inlineObjectWithoutPropertiesIsJsonNodeAndEmptyTopLevelObjectIsAnEmptyRecord() {
+    List<GeneratedFile> files =
+        generate(
+            Map.of(
+                "Empty", object(Map.of()),
+                "Pet", object(Map.of("meta", object(Map.of())))));
+    assertThat(content(files, ROOT + "Models/Empty.cs")).contains("public sealed record Empty;");
+    assertThat(content(files, ROOT + "Models/Pet.cs"))
+        .contains("public JsonNode? Meta { get; init; }");
+  }
+
+  @Test
+  void nullableItemsKeepTheirNullability() {
+    List<GeneratedFile> files =
+        generate(Map.of("Pet", object(Map.of("tags", new ArraySchema(string(true), false, null)))));
+    assertThat(content(files, ROOT + "Models/Pet.cs"))
+        .contains("public List<string?>? Tags { get; init; }");
+  }
+
+  @Test
+  void allOfBecomesOneRecordWithTheMergedProperties() {
+    assertThat(content("polymorphism", ROOT + "Models/Kitten.cs"))
+        .contains("public string? Name { get; init; }", "public long? AgeMonths { get; init; }");
+    // A nullable allOf with one ref part is parsed as that ref, so it needs no file of its own.
+    assertThat(content("polymorphism", ROOT + "Models/Cat.cs"))
+        .contains("public Owner? Owner { get; init; }");
+  }
+
+  @Test
+  void unionsAreJsonNodeUntilTheyArePolymorphic() {
+    assertThat(relativePaths("polymorphism")).doesNotContain("Models/Shape.cs");
+    assertThat(content("bookshelf", ROOT + "Models/BookInput.cs"))
+        .contains("using System.Text.Json.Nodes;", "public JsonNode? Format { get; init; }");
+  }
+
+  private List<GeneratedFile> generate(Map<String, Schema> schemas) {
+    return generator.generate(
+        new ApiModel(
+            new Info("Pets", "1.0.0", null, null),
+            List.of(),
+            Map.of(),
+            List.of(),
+            List.of(),
+            schemas),
+        ctx());
+  }
+
+  private static String allModels(List<GeneratedFile> files) {
+    return files.stream()
+        .filter(f -> f.path().startsWith(ROOT + "Models/"))
+        .map(GeneratedFile::content)
+        .collect(Collectors.joining("\n"));
+  }
+
+  private static List<String> relativePaths(List<GeneratedFile> files) {
+    return files.stream()
+        .map(GeneratedFile::path)
+        .filter(path -> path.startsWith(ROOT))
+        .map(path -> path.substring(ROOT.length()))
+        .toList();
+  }
+
+  private List<String> relativePaths(String fixture) {
+    return relativePaths(generate(fixture, ctx()));
+  }
+
+  private String allModels(String fixture) {
+    return allModels(generate(fixture, ctx()));
+  }
+
+  private static Schema string(boolean nullable) {
+    return new PrimitiveSchema(PrimitiveType.STRING, null, nullable, null);
+  }
+
+  private static Schema object(Map<String, Schema> properties, String... required) {
+    return new ObjectSchema(properties, Set.of(required), null, false, null);
+  }
+
+  private static Schema stringEnum(String... values) {
+    return new EnumSchema(PrimitiveType.STRING, List.of(values), false, null);
+  }
+
+  private static Schema ref(String name) {
+    return new RefSchema(name, false, null);
   }
 
   private static GeneratorContext ctx() {

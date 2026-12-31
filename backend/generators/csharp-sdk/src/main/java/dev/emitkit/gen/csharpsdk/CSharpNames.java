@@ -9,26 +9,53 @@ import java.util.stream.Collectors;
 /** Names and C# literals for the generated SDK. */
 final class CSharpNames {
 
-  /** Type names the generated code uses; a schema with one of these names gets {@code Model}. */
+  /**
+   * Type names the generated code uses, and the members of a generated enum or converter, which a
+   * type of the same name would clash with. A schema with one of these names gets {@code Model}.
+   */
   private static final Set<String> RESERVED_TYPE_NAMES =
       Set.of(
+          "Array",
           "ApiException",
           "CancellationToken",
           "ClientOptions",
+          "Convert",
+          "Converter",
           "DateOnly",
           "DateTimeOffset",
           "Dictionary",
+          "Enumerable",
+          "Encoding",
           "Exception",
           "HttpClient",
           "HttpMethod",
+          "JsonArray",
+          "JsonConverter",
+          "JsonDocument",
+          "JsonElement",
+          "JsonException",
+          "JsonIgnore",
+          "JsonIgnoreCondition",
           "JsonNode",
+          "JsonObject",
+          "JsonPropertyName",
+          "JsonSerializer",
+          "JsonSerializerOptions",
+          "JsonTokenType",
+          "JsonValueKind",
           "KeyValuePair",
           "List",
           "Object",
+          "StringBuilder",
+          "StringContent",
           "String",
           "Task",
           "Transport",
-          "Uri");
+          "Type",
+          "Uri",
+          "Utf8JsonReader",
+          "Utf8JsonWriter",
+          "Value");
 
   private static final NameStrategy CSHARP = NameStrategy.forLanguage(Language.CSHARP);
 
