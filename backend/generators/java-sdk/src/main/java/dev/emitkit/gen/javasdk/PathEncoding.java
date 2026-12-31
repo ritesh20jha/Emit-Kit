@@ -11,16 +11,20 @@ final class PathEncoding {
 
   private static final char[] HEX = "0123456789ABCDEF".toCharArray();
 
-  /** ASCII that a URI may not contain; every other ASCII mark stays as written. */
-  private static final String ILLEGAL_ASCII = "\"<>\\^`{|}%";
+  /**
+   * ASCII that a URI path may not contain, so URI.create rejects it; every other ASCII mark stays
+   * as written.
+   */
+  private static final String ILLEGAL_ASCII = "\"<>\\^`{|}[]%";
 
   private PathEncoding() {}
 
   /**
    * A literal piece of a path template, made a valid URI path. Spaces, controls, DEL, non-ASCII and
-   * the characters in {@link #ILLEGAL_ASCII} are written as UTF-8 %XX; a {@code %} that does not
-   * start a valid pair is written as %25. Existing %XX, and the reserved marks such as {@code / : ?
-   * # & = + , ; ! $ ' ( ) *}, stay as written. Ordinary paths come out unchanged.
+   * the characters in {@link #ILLEGAL_ASCII} (the double quote, {@code < > \ ^ ` { | } [ ]}) are
+   * written as UTF-8 %XX; a {@code %} that does not start a valid pair is written as %25. Existing
+   * %XX, and the reserved marks such as {@code / : ? # & = + , ; ! $ ' ( ) *}, stay as written.
+   * Ordinary paths come out unchanged.
    */
   static String encodeLiteral(String text) {
     StringBuilder out = new StringBuilder(text.length());
