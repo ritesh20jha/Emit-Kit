@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
@@ -44,7 +45,6 @@ public final class JavaTests {
   public static final String JUNIT = "5.13.4";
 
   private static final int MAX_LINE = 100;
-  private static final char[] HEX = "0123456789ABCDEF".toCharArray();
   private static final String TOKEN = "test-token";
   private static final Pattern IDENTIFIER = Pattern.compile("(?<![\\w.])[A-Za-z_][A-Za-z0-9_]*");
 
@@ -243,22 +243,39 @@ public final class JavaTests {
   }
 
   /**
-   * The path with each path parameter's wire value percent-encoded in place, or null when one of
-   * them is not assertable.
+   * The path as the client sends it: each literal piece percent-encoded as {@link
+   * PathEncoding#encodeLiteral} does, and each path parameter's wire value percent-encoded in
+   * place. Null when one of the parameters is not assertable.
    */
   private static @Nullable String expandedPath(
       JavaTypeRenderer types, Operation op, List<JavaResourceRenderer.Arg> params) {
-    String path = op.path();
-    for (JavaResourceRenderer.Arg arg : params) {
-      if (arg.param().in() == ParamLocation.PATH) {
-        String wire = wire(types, arg.param().schema());
-        if (wire == null) {
-          return null;
-        }
-        path = path.replace("{" + arg.param().name() + "}", segmentEncode(wire));
+    String template = op.path();
+    Matcher placeholder = Pattern.compile("\\{([^}]+)}").matcher(template);
+    StringBuilder path = new StringBuilder();
+    int from = 0;
+    while (placeholder.find()) {
+      path.append(PathEncoding.encodeLiteral(template.substring(from, placeholder.start())));
+      from = placeholder.end();
+      Optional<JavaResourceRenderer.Arg> arg = pathParam(params, placeholder.group(1));
+      if (arg.isEmpty()) {
+        path.append(placeholder.group());
+        continue;
       }
+      String wire = wire(types, arg.get().param().schema());
+      if (wire == null) {
+        return null;
+      }
+      path.append(segmentEncode(wire));
     }
-    return path;
+    path.append(PathEncoding.encodeLiteral(template.substring(from)));
+    return path.toString();
+  }
+
+  private static Optional<JavaResourceRenderer.Arg> pathParam(
+      List<JavaResourceRenderer.Arg> params, String name) {
+    return params.stream()
+        .filter(arg -> arg.param().in() == ParamLocation.PATH && arg.param().name().equals(name))
+        .findFirst();
   }
 
   /** The example JSON an argument is built from, in argument mode. */
@@ -637,7 +654,7 @@ public final class JavaTests {
       } else if (b == ' ' && spaceAsPlus) {
         out.append('+');
       } else {
-        out.append('%').append(HEX[(b >> 4) & 0xF]).append(HEX[b & 0xF]);
+        PathEncoding.appendPercentByte(out, b);
       }
     }
     return out.toString();
