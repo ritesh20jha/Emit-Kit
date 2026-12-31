@@ -366,8 +366,8 @@ final class CSharpTypeRenderer {
 
   /**
    * The polymorphic union that {@code u} makes, if it is one: a discriminator, at least one option,
-   * every option a ref to a named record that has the discriminator property, and no option already
-   * the variant of an earlier union. A repeated option counts once.
+   * every option (after {@link #unwrap}) a ref to a named record that has the discriminator
+   * property, and no option already the variant of an earlier union. A repeated option counts once.
    */
   private Optional<Union> polymorphic(OneOfSchema u) {
     String discriminator = u.discriminator();
@@ -376,7 +376,7 @@ final class CSharpTypeRenderer {
     }
     Set<String> variants = new LinkedHashSet<>();
     for (Schema option : u.options()) {
-      if (!(option instanceof RefSchema r)
+      if (!(unwrap(option) instanceof RefSchema r)
           || !isVariant(r.name(), discriminator)
           || unionOf.containsKey(r.name())) {
         return Optional.empty();
@@ -425,12 +425,12 @@ final class CSharpTypeRenderer {
     return List.of(variant);
   }
 
-  /** {@code schema} with refs followed to the schema they name. */
+  /** {@code schema} with allOf wrappers removed and refs followed, at each step. */
   private Schema resolved(Schema schema) {
     Set<String> seen = new HashSet<>();
-    Schema current = schema;
+    Schema current = unwrap(schema);
     while (current instanceof RefSchema r && seen.add(r.name())) {
-      current = target(r.name());
+      current = unwrap(target(r.name()));
     }
     return current;
   }

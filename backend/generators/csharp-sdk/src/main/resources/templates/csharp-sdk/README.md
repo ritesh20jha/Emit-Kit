@@ -20,7 +20,7 @@ generated file except the custom stub is overwritten on each generation run.
 | `README.md` | `README.md` |
 | `model-record.cs` | `Models/{name}.cs`, one per object or allOf with properties |
 | `model-enum.cs` | `Models/{name}.cs`, one per string enum |
-| `model-union.cs` | `Models/{name}.cs`, one per polymorphic union: a top-level oneOf with a discriminator whose options are all refs to named records |
+| `model-union.cs` | `Models/{name}.cs`, one per polymorphic union: a top-level oneOf with a discriminator whose options are all refs to named records that have the discriminator property, and none of which already belongs to an earlier union |
 
 A model file is rendered once for each type it declares: a named schema, or an inline object, allOf or
 string enum named after its owner and property. A polymorphic union's file also holds its converter.

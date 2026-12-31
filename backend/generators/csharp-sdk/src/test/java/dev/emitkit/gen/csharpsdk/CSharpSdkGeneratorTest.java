@@ -825,6 +825,50 @@ class CSharpSdkGeneratorTest {
     assertThat(content(files, ROOT + "Models/Owner.cs")).contains("public JsonNode? Pet");
   }
 
+  @Test
+  void aWrappedOptionIsStillAVariant() {
+    Schema description = new ObjectSchema(Map.of(), Set.of(), null, false, "a cat");
+    List<GeneratedFile> files =
+        generate(
+            ordered(
+                "Pet",
+                union(
+                    "petType",
+                    Map.of(),
+                    new AllOfSchema(List.of(ref("Cat"), description), false, null),
+                    ref("Dog")),
+                "Cat",
+                petVariant(),
+                "Dog",
+                petVariant()));
+    assertThat(relativePaths(files)).contains("Models/Pet.cs");
+    assertThat(content(files, ROOT + "Models/Cat.cs")).contains("sealed record Cat : Pet");
+    assertThat(content(files, ROOT + "Models/Pet.cs")).contains("typeof(Cat)", "case \"Cat\":");
+  }
+
+  @Test
+  void aDiscriminatorWrappedAroundAOneValueEnumIsItsValue() {
+    Schema description = new ObjectSchema(Map.of(), Set.of(), null, false, "the kind");
+    List<GeneratedFile> files =
+        generate(
+            ordered(
+                "PetKind",
+                stringEnum("feline"),
+                "Pet",
+                union("petType", Map.of(), ref("Cat"), ref("Dog")),
+                "Cat",
+                object(
+                    Map.of(
+                        "petType",
+                        new AllOfSchema(List.of(ref("PetKind"), description), false, null)),
+                    "petType"),
+                "Dog",
+                petVariant()));
+    assertThat(content(files, ROOT + "Models/Pet.cs"))
+        .contains("case \"feline\":")
+        .doesNotContain("case \"Cat\":");
+  }
+
   /** The schemas in the order given, which a discriminated union reads as document order. */
   private static Map<String, Schema> ordered(Object... nameAndSchema) {
     var schemas = new LinkedHashMap<String, Schema>();
