@@ -51,8 +51,7 @@ export function NotificationSettingsPage({ orgId }: NotificationSettingsPageProp
   if (flag === "pending") return <ChannelListSkeleton />;
   if (flag === "off") return <FlagOff flags={flags} />;
   if (!canManage) {
-    // The admins line needs the members list, so the state waits for it; a failed list just leaves the line out.
-    if (members.isPending) return <ChannelListSkeleton />;
+    // Shown at once; the admins line fills in when the members list arrives, and stays out if it fails.
     const admins = members.data?.filter((member) => member.role === "ADMIN").map((member) => member.login);
     return <NoAccessState action="manage notification channels" admins={admins} />;
   }

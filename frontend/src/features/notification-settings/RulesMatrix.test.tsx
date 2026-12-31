@@ -350,6 +350,7 @@ describe("notification rules matrix", () => {
     await user.click(cell("Run succeeded", "eng-alerts"));
     await user.click(screen.getByRole("button", { name: "Save rules" }));
     await waitFor(() => expect(store.puts).toHaveLength(1));
+    expect(asSet(store.puts[0] ?? [])).toEqual(asSet([rule("RUN_FAILED", null, "ch1"), rule("RUN_SUCCEEDED", null, "ch1")]));
 
     await user.click(screen.getByRole("button", { name: "Retry loading projects" }));
     await waitFor(() => expect(calls).toBe(2));
@@ -376,26 +377,284 @@ describe("notification rules matrix", () => {
     expect(asSet(store.puts[0] ?? [])).toEqual(asSet([rule("RELEASE_TAGGED", null, "ch2"), rule("RUN_FAILED", null, "ch1")]));
   });
 
-  it("deletedChannel_isDroppedFromTheSave", async () => {
+  it("deletedChannel_itsRulesAreNotSavedAfterTheDelete_evenIfTheRulesReadFails", async () => {
     const user = userEvent.setup();
     signedIn();
     const channelStore = serveChannels();
+    server.use(
+      http.delete("/api/v1/orgs/:orgId/notification-channels/:cid", ({ params }) => {
+        channelStore.rows = channelStore.rows.filter((row) => row.id !== params.cid);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
     const store = serveRules([rule("RUN_FAILED", null, "ch1"), rule("RUN_FAILED", null, "ch2")]);
+    // The read after the delete fails, so the cache can only lose ch2's rules by the local removal.
+    let reads = 0;
+    server.use(
+      http.get(RULES_PATH, () => {
+        reads += 1;
+        if (reads >= 2) return HttpResponse.json(SERVER_FAILURE, { status: 500 });
+        return HttpResponse.json(store.rules);
+      }),
+    );
+    renderRoute(ROUTE);
+    await screen.findByRole("table", { name: "Notification rules" });
+
+    await user.click(screen.getByRole("button", { name: "Delete Release team" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete channel" }));
+    await waitFor(() => expect(screen.queryByRole("columnheader", { name: "Release team" })).not.toBeInTheDocument());
+    await waitFor(() => expect(reads).toBe(2));
+
+    await user.click(cell("Pull request opened", "eng-alerts"));
+    await user.click(screen.getByRole("button", { name: "Save rules" }));
+    await waitFor(() => expect(store.puts).toHaveLength(1));
+    expect(asSet(store.puts[0] ?? [])).toEqual(asSet([rule("RUN_FAILED", null, "ch1"), rule("PR_OPENED", null, "ch1")]));
+  });
+
+  it("ruleForAnUnknownChannel_isPreservedOnSave_andDoesNotEnableSave", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    serveChannels();
+    const store = serveRules([rule("RUN_FAILED", null, "ch1"), rule("RUN_FAILED", null, "ch9")]);
+    renderRoute(ROUTE);
+    await screen.findByRole("table", { name: "Notification rules" });
+
+    expect(screen.getByRole("button", { name: "Save rules" })).toHaveAttribute("aria-disabled", "true");
+    await user.click(cell("Pull request opened", "eng-alerts"));
+    await user.click(screen.getByRole("button", { name: "Save rules" }));
+
+    await waitFor(() => expect(store.puts).toHaveLength(1));
+    expect(asSet(store.puts[0] ?? [])).toEqual(
+      asSet([rule("RUN_FAILED", null, "ch1"), rule("RUN_FAILED", null, "ch9"), rule("PR_OPENED", null, "ch1")]),
+    );
+  });
+
+  it("ruleForAProjectOutsideTheOptions_isPreservedOnSave", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    serveChannels();
+    const store = serveRules([rule("RUN_FAILED", "p9", "ch1")]);
+    renderRoute(ROUTE);
+    await screen.findByRole("table", { name: "Notification rules" });
+
+    await user.click(cell("Run succeeded", "eng-alerts"));
+    await user.click(screen.getByRole("button", { name: "Save rules" }));
+
+    await waitFor(() => expect(store.puts).toHaveLength(1));
+    expect(asSet(store.puts[0] ?? [])).toEqual(asSet([rule("RUN_FAILED", "p9", "ch1"), rule("RUN_SUCCEEDED", null, "ch1")]));
+  });
+
+  it("tickThenUntick_leavesSaveDisabled", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    serveChannels();
+    serveRules();
+    renderRoute(ROUTE);
+    await screen.findByRole("table", { name: "Notification rules" });
+
+    await user.click(cell("Run failed", "eng-alerts"));
+    expect(screen.getByRole("button", { name: "Save rules" })).not.toHaveAttribute("aria-disabled", "true");
+    await user.click(cell("Run failed", "eng-alerts"));
+
+    expect(cell("Run failed", "eng-alerts")).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Save rules" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("editsSurviveAScopeSwitch", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    serveChannels();
+    const store = serveRules();
+    renderRoute(ROUTE);
+    await screen.findByRole("table", { name: "Notification rules" });
+
+    await user.click(cell("Run failed", "eng-alerts"));
+    await pickScope(user, "acme/billing-api");
+    await user.click(cell("Run succeeded", "eng-alerts"));
+    await pickScope(user, "All projects");
+
+    expect(cell("Run failed", "eng-alerts")).toBeChecked();
+    expect(cell("Run succeeded", "eng-alerts")).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Save rules" }));
+    await waitFor(() => expect(store.puts).toHaveLength(1));
+    expect(asSet(store.puts[0] ?? [])).toEqual(
+      asSet([rule("RUN_FAILED", null, "ch1"), rule("RUN_SUCCEEDED", "p1", "ch1")]),
+    );
+  });
+
+  it("editThatARefetchMadeRedundant_isDroppedNotReplayed", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    serveChannels();
+    const store = serveRules([]);
     const router = renderRoute(ROUTE);
     const queryClient = router.options.context.queryClient;
     await screen.findByRole("table", { name: "Notification rules" });
 
-    await user.click(cell("Pull request opened", "eng-alerts"));
-    // The channel goes; its rules go with it on the server, but the rules are not read again here.
-    channelStore.rows = [eng];
-    await queryClient.invalidateQueries({ queryKey: qk.notifications.channels("org1") });
-    await waitFor(() => expect(screen.queryByRole("columnheader", { name: "Release team" })).not.toBeInTheDocument());
+    await user.click(cell("Run failed", "eng-alerts"));
+    // Another admin saves the same rule, so the edit now matches the server.
+    store.rules = [rule("RUN_FAILED", null, "ch1")];
+    await queryClient.invalidateQueries({ queryKey: qk.notifications.rules("org1") });
+    await waitFor(() => expect(cell("Run failed", "eng-alerts")).toBeChecked());
+    // Then the rule is removed again; the old edit must not come back.
+    store.rules = [];
+    await queryClient.invalidateQueries({ queryKey: qk.notifications.rules("org1") });
 
-    await user.click(screen.getByRole("button", { name: "Save rules" }));
-    await waitFor(() => expect(store.puts).toHaveLength(1));
-    expect(asSet(store.puts[0] ?? [])).toEqual(
-      asSet([rule("RUN_FAILED", null, "ch1"), rule("PR_OPENED", null, "ch1")]),
+    await waitFor(() => expect(cell("Run failed", "eng-alerts")).not.toBeChecked());
+    expect(screen.getByRole("button", { name: "Save rules" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("lateRulesRead_afterASuccessfulSave_doesNotOverwriteTheSavedRules", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    serveChannels();
+    const store = serveRules([]);
+    let reads = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get(RULES_PATH, async () => {
+        reads += 1;
+        const snapshot = [...store.rules];
+        // The read started before the save: it answers late, with the list from before the save.
+        if (reads === 2) await gate;
+        return HttpResponse.json(snapshot);
+      }),
     );
+    const router = renderRoute(ROUTE);
+    const queryClient = router.options.context.queryClient;
+    await screen.findByRole("table", { name: "Notification rules" });
+
+    await user.click(cell("Run failed", "eng-alerts"));
+    void queryClient.invalidateQueries({ queryKey: qk.notifications.rules("org1") });
+    await waitFor(() => expect(reads).toBe(2));
+    await user.click(screen.getByRole("button", { name: "Save rules" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save rules" })).toHaveAttribute("aria-disabled", "true"));
+
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(cell("Run failed", "eng-alerts")).toBeChecked();
+    expect(screen.getByRole("button", { name: "Save rules" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("saveFails_refetchesChannelsAndRules_andKeepsTheEdits", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    let channelReads = 0;
+    let ruleReads = 0;
+    server.use(
+      http.get(CHANNELS_PATH, () => {
+        channelReads += 1;
+        return HttpResponse.json(channels);
+      }),
+      http.get(RULES_PATH, () => {
+        ruleReads += 1;
+        return HttpResponse.json([]);
+      }),
+      http.put(RULES_PATH, () => HttpResponse.json(SAVE_FAILED, { status: 500 })),
+    );
+    renderRoute(ROUTE);
+    await screen.findByRole("table", { name: "Notification rules" });
+    expect([channelReads, ruleReads]).toEqual([1, 1]);
+
+    await user.click(cell("Run failed", "eng-alerts"));
+    await user.click(screen.getByRole("button", { name: "Save rules" }));
+
+    expect(await screen.findByText(SAVE_FAILED.detail)).toBeInTheDocument();
+    await waitFor(() => expect([channelReads, ruleReads]).toEqual([2, 2]));
+    expect(cell("Run failed", "eng-alerts")).toBeChecked();
+  });
+
+  it("projectScopeLeavesTheOptions_fallsBackToAll_andDropsItsEdits", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    serveChannels();
+    serveRules();
+    let list = projects;
+    server.use(http.get(PROJECTS_PATH, () => HttpResponse.json({ items: list, nextCursor: null })));
+    const router = renderRoute(ROUTE);
+    const queryClient = router.options.context.queryClient;
+    await screen.findByRole("table", { name: "Notification rules" });
+
+    await pickScope(user, "acme/billing-api");
+    await user.click(cell("Run succeeded", "eng-alerts"));
+    list = projects.slice(1);
+    await queryClient.invalidateQueries({ queryKey: qk.projects.options("org1") });
+
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Rules scope" })).toHaveTextContent("All projects"));
+    expect(cell("Run succeeded", "eng-alerts")).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Save rules" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("projectsRefetchFails_keepsTheScopeAndItsEdits", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    serveChannels();
+    serveRules();
+    let calls = 0;
+    server.use(
+      http.get(PROJECTS_PATH, () => {
+        calls += 1;
+        return calls === 1
+          ? HttpResponse.json({ items: projects, nextCursor: null })
+          : HttpResponse.json(SERVER_FAILURE, { status: 500 });
+      }),
+    );
+    const router = renderRoute(ROUTE);
+    const queryClient = router.options.context.queryClient;
+    await screen.findByRole("table", { name: "Notification rules" });
+
+    await pickScope(user, "acme/billing-api");
+    await user.click(cell("Run succeeded", "eng-alerts"));
+    await queryClient.invalidateQueries({ queryKey: qk.projects.options("org1") });
+
+    await waitFor(() => expect(screen.getByText("Couldn't load projects.")).toBeInTheDocument());
+    expect(screen.getByRole("combobox", { name: "Rules scope" })).toHaveTextContent("acme/billing-api");
+    expect(cell("Run succeeded", "eng-alerts")).toBeChecked();
+  });
+
+  it("focusStaysOnSave_whileThePutIsPending", async () => {
+    const user = userEvent.setup();
+    signedIn();
+    serveChannels();
+    serveRules();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const puts: RuleDto[][] = [];
+    server.use(
+      http.put(RULES_PATH, async ({ request }) => {
+        puts.push((await request.json()) as RuleDto[]);
+        await gate;
+        return HttpResponse.json(puts[0] ?? []);
+      }),
+    );
+    renderRoute(ROUTE);
+    await screen.findByRole("table", { name: "Notification rules" });
+
+    await user.click(cell("Run failed", "eng-alerts"));
+    const save = screen.getByRole("button", { name: "Save rules" });
+    await user.click(save);
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(save).toHaveFocus();
+
+    release();
+    await waitFor(() => expect(save).not.toHaveAttribute("aria-busy"));
+  });
+
+  it("eventHeaders_doNotBreakMidWord", async () => {
+    signedIn();
+    serveChannels();
+    serveRules();
+    renderRoute(ROUTE);
+    const table = await screen.findByRole("table", { name: "Notification rules" });
+
+    const header = within(table).getByRole("rowheader", { name: "Run succeeded" });
+    expect(header).toHaveClass("whitespace-nowrap");
+    expect(header).not.toHaveClass("wrap-anywhere");
   });
 
   it("saveFails_toastsAndKeepsTheEdits", async () => {

@@ -97,14 +97,31 @@ describe("project email mute", () => {
   it("muteFails_rollsBackSwitch_andToasts", async () => {
     const user = userEvent.setup();
     signedIn();
-    serveMute(false);
+    const store = serveMute(false);
     server.use(http.put(MUTE_PATH, () => HttpResponse.json(SAVE_FAILED, { status: 500 })));
+    // The read that follows the failure is held, so only the rollback can put the switch back.
+    let reads = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get(PROJECT_PATH, async () => {
+        reads += 1;
+        if (reads >= 2) await gate;
+        return HttpResponse.json({ ...project, emailMuted: store.muted });
+      }),
+    );
     renderRoute("/projects/p1");
 
     const toggle = await theSwitch();
+    await waitFor(() => expect(reads).toBe(1));
     await user.click(toggle);
 
     expect(await screen.findByText(SAVE_FAILED.detail)).toBeInTheDocument();
+    await waitFor(() => expect(reads).toBe(2));
+    expect(toggle).not.toBeChecked();
+    release();
     await waitFor(() => expect(toggle).not.toBeChecked());
   });
 

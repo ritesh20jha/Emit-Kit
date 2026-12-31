@@ -20,7 +20,15 @@ import {
   Tr,
 } from "@/ui";
 import { type Channel, isForbidden, rulesQuery, useSaveRules } from "./api";
-import { draftRules, isOn, type RuleEdits, sameRules, toggleEdit } from "./ruleDraft";
+import {
+  dropEditsForProjectsNotIn,
+  draftRules,
+  isOn,
+  pruneEdits,
+  type RuleEdits,
+  sameRules,
+  toggleEdit,
+} from "./ruleDraft";
 import { EVENT_LABELS, type RuleEvent } from "./schemas";
 
 /** Radix Select reserves "" for no selection, so "All projects" is a named value that maps to no project. */
@@ -56,6 +64,21 @@ function RulesGrid({ orgId, channels }: { orgId: string; channels: Channel[] }) 
   const save = useSaveRules(orgId);
   const [scope, setScope] = useState(ALL);
   const [edits, setEdits] = useState<RuleEdits>(new Map());
+  // The server list and the option list the state was last adjusted against. Adjusting while rendering, rather than
+  // in an effect, means no render ever reads edits the server has already overtaken.
+  const [editsFor, setEditsFor] = useState(rules.data);
+  const [optionsFor, setOptionsFor] = useState(projects.data);
+  if (rules.data !== editsFor) {
+    setEditsFor(rules.data);
+    setEdits((current) => pruneEdits(rules.data ?? [], current));
+  }
+  // Only once the options have loaded: while loading, or after a failed refetch, nothing is dropped.
+  if (projects.isSuccess && projects.data !== optionsFor) {
+    setOptionsFor(projects.data);
+    const projectIds = new Set(projects.data.map((project) => project.id));
+    if (scope !== ALL && !projectIds.has(scope)) setScope(ALL);
+    setEdits((current) => dropEditsForProjectsNotIn(current, projectIds));
+  }
 
   const scopeProject = scope === ALL ? null : scope;
   const serverRules = rules.data ?? [];
@@ -112,7 +135,7 @@ function RulesGrid({ orgId, channels }: { orgId: string; channels: Channel[] }) 
         <TBody>
           {EVENTS.map((event) => (
             <Tr key={event}>
-              <Th scope="row" className="font-sans text-sm font-medium normal-case tracking-normal wrap-anywhere whitespace-normal text-fg">
+              <Th scope="row" className="font-sans text-sm font-medium normal-case tracking-normal whitespace-nowrap text-fg">
                 {EVENT_LABELS[event]}
               </Th>
               {channels.map((channel) => (

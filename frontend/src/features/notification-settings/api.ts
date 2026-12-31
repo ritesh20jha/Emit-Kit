@@ -42,8 +42,13 @@ export function useDeleteChannel(orgId: string) {
     onError: (error) => {
       toast.error(failureFeedback(error));
     },
-    // Returned, so the mutation settles only after both lists are read again.
-    onSuccess: async () => {
+    // The channel's rules go with it. A read that started before the delete could put them back, so it is cancelled
+    // first. Returned, so the mutation settles only after both lists are read again.
+    onSuccess: async (_, channel) => {
+      await queryClient.cancelQueries({ queryKey: qk.notifications.rules(orgId) });
+      queryClient.setQueryData<Rule[]>(qk.notifications.rules(orgId), (old) =>
+        old?.filter((rule) => rule.channelId !== channel.id),
+      );
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: qk.notifications.channels(orgId) }),
         queryClient.invalidateQueries({ queryKey: qk.notifications.rules(orgId) }),
@@ -151,8 +156,13 @@ export function useSaveRules(orgId: string) {
     },
     onError: (error) => {
       toast.error(failureFeedback(error));
+      // Either list may be stale, so both are read again; the edits stay, so the user can retry.
+      void queryClient.invalidateQueries({ queryKey: qk.notifications.channels(orgId) });
+      void queryClient.invalidateQueries({ queryKey: qk.notifications.rules(orgId) });
     },
-    onSuccess: (saved) => {
+    onSuccess: async (saved) => {
+      // A read that started before the save would put back the list from before it, so it is cancelled first.
+      await queryClient.cancelQueries({ queryKey: qk.notifications.rules(orgId) });
       queryClient.setQueryData(qk.notifications.rules(orgId), saved);
     },
   });

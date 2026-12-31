@@ -233,9 +233,31 @@ describe("notification channel list", () => {
     renderRoute(ROUTE);
 
     expect(await screen.findByText(NO_ACCESS)).toBeInTheDocument();
-    expect(screen.getByText("Org admins: octocat, monalisa")).toBeInTheDocument();
+    expect(await screen.findByText("Org admins: octocat, monalisa")).toBeInTheDocument();
     expect(requestsTo("/notification-channels")).toHaveLength(0);
     expect(requestsTo("/notification-rules")).toHaveLength(0);
+  });
+
+  it("nonAdmin_showsNoAccessAtOnce_andTheAdminsLineFillsInWhenMembersArrive", async () => {
+    let releaseMembers!: () => void;
+    const membersGate = new Promise<void>((resolve) => {
+      releaseMembers = resolve;
+    });
+    signedIn("EDITOR");
+    server.use(
+      http.get(MEMBERS_PATH, async () => {
+        await membersGate;
+        return HttpResponse.json(members);
+      }),
+    );
+    renderRoute(ROUTE);
+
+    expect(await screen.findByText(NO_ACCESS)).toBeInTheDocument();
+    expect(screen.queryByText("Loading notification channels…")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Org admins/)).not.toBeInTheDocument();
+
+    releaseMembers();
+    expect(await screen.findByText("Org admins: octocat, monalisa")).toBeInTheDocument();
   });
 
   it("nonAdmin_showsExactlyOneNoAccessState_andNoChannelsOrRulesPanel", async () => {

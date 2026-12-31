@@ -37,8 +37,9 @@ function MuteEmail({ projectId, orgId, muted }: { projectId: string; orgId: stri
   const on = useFeature("NOTIFICATIONS", orgId);
   if (!on) return null;
   return (
+    // Keyed by project, so a pending mute on one project cannot touch another's switch.
     <div className="md:col-span-2">
-      <ProjectMuteToggle projectId={projectId} muted={muted} />
+      <ProjectMuteToggle key={projectId} projectId={projectId} muted={muted} />
     </div>
   );
 }
