@@ -22,6 +22,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -48,10 +49,11 @@ class GeneratedTestsRunIT {
   private static final String PYTHON_ONLY_FIXTURE = "apikeys";
 
   private static final Map<GeneratorId, Subject> SUBJECTS =
-      Map.of(
-          GeneratorId.TS_SDK, new Subject("typescript", "vitest", new TypeScriptSdkGenerator()),
-          GeneratorId.PY_SDK, new Subject("python", "pytest", new PythonSdkGenerator()),
-          GeneratorId.JAVA_SDK, new Subject("java", "junit", new JavaSdkGenerator()));
+      new EnumMap<>(
+          Map.of(
+              GeneratorId.TS_SDK, new Subject("typescript", "vitest", new TypeScriptSdkGenerator()),
+              GeneratorId.PY_SDK, new Subject("python", "pytest", new PythonSdkGenerator()),
+              GeneratorId.JAVA_SDK, new Subject("java", "junit", new JavaSdkGenerator())));
 
   private final ToolchainContainer toolchain = new ToolchainContainer();
 
@@ -122,7 +124,16 @@ class GeneratedTestsRunIT {
             .findFirst()
             .orElseThrow(() -> new AssertionError("no vitest entry in the report"));
     assertThat(vitest.exitCode()).as(vitest.output()).isNotZero();
-    assertThat(vitest.output()).as("vitest output names the broken test").contains(title);
+    // vitest also prints the titles of passing tests, so only a FAIL line names a failure: exactly
+    // one,
+    // for the broken test in the broken file.
+    List<String> failures =
+        vitest.output().lines().filter(line -> line.strip().startsWith("FAIL ")).toList();
+    assertThat(failures).as(vitest.output()).hasSize(1);
+    assertThat(failures.get(0))
+        .as(vitest.output())
+        .contains("test/pets.test.ts > ")
+        .endsWith(title);
   }
 
   /** The output-relative test languages: a language is listed once any of its files is a test. */

@@ -34,7 +34,8 @@ final class ToolchainContainer {
   static final String RUNTIME_PROPERTY = "emitkit.sandbox.runtime";
   private static final String DEFAULT_IMAGE = "emitkit/toolchain:test";
   private static final String DEFAULT_RUNTIME = "runc";
-  // Generated tests run after the checks, so a run with tests gets the longer budget.
+  // Every run gets this budget: a run with generated tests also runs the test tools after the
+  // checks.
   private static final Duration TIMEOUT = Duration.ofSeconds(300);
 
   private final String image;
