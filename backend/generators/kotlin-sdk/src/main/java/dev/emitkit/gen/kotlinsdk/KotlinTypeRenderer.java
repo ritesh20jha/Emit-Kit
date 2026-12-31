@@ -16,7 +16,6 @@ import dev.emitkit.spec.naming.Language;
 import dev.emitkit.spec.naming.NameStrategy;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -49,11 +48,20 @@ final class KotlinTypeRenderer {
   /** A model file: its simple name and its full text. */
   record ModelFile(String name, String content) {}
 
-  /** A type to render: its raw schema name, or null when inline, its Kotlin name and schema. */
-  private record Pending(String raw, String name, Schema schema) {}
+  /**
+   * A type to render: its raw schema name, or null when inline, its Kotlin name, its schema, and
+   * the inline types that enclose it, outermost first.
+   */
+  private record Pending(String raw, String name, Schema schema, List<Ancestor> chain) {}
 
-  /** Where a type's text lands: the imports its file needs, and the alias being defined, if any. */
-  private record Use(Set<String> imports, String alias) {}
+  /** An inline type that encloses the one being named: its Kotlin name and its schema. */
+  private record Ancestor(String name, Schema schema) {}
+
+  /**
+   * Where a type's text lands: the imports its file needs, the alias being defined (null outside an
+   * alias body), and the inline types that enclose it.
+   */
+  private record Use(Set<String> imports, String alias, List<Ancestor> chain) {}
 
   /** The properties of an object or allOf schema, with the parts of an allOf merged in. */
   private record Props(Map<String, Schema> properties, Set<String> required) {}
@@ -94,7 +102,6 @@ final class KotlinTypeRenderer {
   private final Set<String> taken = new HashSet<>();
   private final List<Pending> pending = new ArrayList<>();
   private final List<ModelFile> files = new ArrayList<>();
-  private final Set<String> imports = new TreeSet<>();
   private int next;
 
   /**
@@ -112,25 +119,19 @@ final class KotlinTypeRenderer {
     for (var entry : schemas.entrySet()) {
       String name = claim(names.type(entry.getKey()));
       topNames.put(entry.getKey(), name);
-      pending.add(new Pending(entry.getKey(), name, entry.getValue()));
+      pending.add(new Pending(entry.getKey(), name, entry.getValue(), List.of()));
     }
   }
 
   /**
-   * The Kotlin type of {@code schema} at a use, with {@code ?} when it is nullable. An inline
-   * object with properties or an inline string enum is named {@code hint}, made unique, and gets a
-   * file from {@link #files}. Every model it refers to is recorded in {@link #imports}.
+   * The Kotlin type of {@code schema} at one use, with {@code ?} when it is nullable. The fully
+   * qualified names it needs, the models under the model package and {@code JsonElement}, are added
+   * to {@code imports}, the set of the file that uses it. An inline object with properties or an
+   * inline string enum is named {@code hint}, made unique, and gets a file from {@link #files}.
+   * Each call on an inline schema makes a new type, so call it once per use.
    */
-  String type(Schema schema, String hint) {
-    return type(schema, hint, new Use(imports, null));
-  }
-
-  /**
-   * The fully qualified names that the {@link #type} calls have needed so far: the models, under
-   * the model package, and {@code JsonElement}.
-   */
-  Set<String> imports() {
-    return Collections.unmodifiableSet(imports);
+  String type(Schema schema, String hint, Set<String> imports) {
+    return type(schema, hint, new Use(imports, null, List.of()));
   }
 
   /**
@@ -148,15 +149,15 @@ final class KotlinTypeRenderer {
       return renderEnum(p.name(), e);
     }
     if (isRecord(p.schema())) {
-      return renderDataClass(p.name(), p.schema());
+      return renderDataClass(p.name(), p.schema(), p.chain());
     }
     return renderAlias(p.raw(), p.name(), p.schema());
   }
 
-  private ModelFile renderDataClass(String name, Schema schema) {
+  private ModelFile renderDataClass(String name, Schema schema, List<Ancestor> chain) {
     Set<String> fileImports = new TreeSet<>();
     fileImports.add(SERIALIZABLE);
-    Use use = new Use(fileImports, null);
+    Use use = new Use(fileImports, null, append(chain, new Ancestor(name, schema)));
     Props props = propsOf(schema);
     Set<String> members = new HashSet<>();
     List<Property> properties = new ArrayList<>();
@@ -179,19 +180,20 @@ final class KotlinTypeRenderer {
 
   private ModelFile renderAlias(String raw, String name, Schema schema) {
     Set<String> fileImports = new TreeSet<>();
-    String target = aliasBody(schema, name, new Use(fileImports, raw));
+    String target = aliasBody(unwrap(schema), name, new Use(fileImports, raw, List.of()));
     var view = new ModelView(modelPackage, importsOf(fileImports), null, new Alias(name, target));
     return new ModelFile(name, templates.render("model.kt", view));
   }
 
   private ModelFile renderEnum(String name, EnumSchema e) {
     Set<String> used = new HashSet<>(Set.of(COMPANION));
+    List<String> values = e.values().stream().distinct().toList();
     List<EnumEntry> entries = new ArrayList<>();
-    for (int i = 0; i < e.values().size(); i++) {
-      String raw = e.values().get(i);
+    for (int i = 0; i < values.size(); i++) {
+      String raw = values.get(i);
       entries.add(
           new EnumEntry(
-              KotlinNames.literal(raw), unique(names.type(raw), used), i == e.values().size() - 1));
+              KotlinNames.literal(raw), unique(names.type(raw), used), i == values.size() - 1));
     }
     var view = new EnumView(modelPackage, List.of(SERIAL_NAME, SERIALIZABLE), name, entries);
     return new ModelFile(name, templates.render("model-enum.kt", view));
@@ -224,7 +226,7 @@ final class KotlinTypeRenderer {
       case ArraySchema a -> "List<" + type(a.items(), hint, use) + ">";
       case ObjectSchema o -> isRecord(o) ? namedType(hint, o, use) : openObject(o, hint, use);
       case AllOfSchema a -> {
-        if (oneRef(a)) {
+        if (a.parts().size() == 1) {
           yield typeBody(a.parts().get(0), hint, use);
         }
         yield isRecord(a) ? namedType(hint, a, use) : json(use);
@@ -246,8 +248,14 @@ final class KotlinTypeRenderer {
    * #files}.
    */
   private String namedType(String hint, Schema schema, Use use) {
+    for (Ancestor ancestor : use.chain()) {
+      if (ancestor.schema().equals(schema)) {
+        // The type contains itself, so it keeps the name of the enclosing type it repeats.
+        return modelRef(ancestor.name(), use);
+      }
+    }
     String name = claim(Objects.requireNonNull(hint, "hint"));
-    pending.add(new Pending(null, name, schema));
+    pending.add(new Pending(null, name, schema, use.chain()));
     return modelRef(name, use);
   }
 
@@ -301,7 +309,7 @@ final class KotlinTypeRenderer {
       case ArraySchema a -> collectAliasRefs(a.items(), out);
       case ObjectSchema o when !isRecord(o) && o.additionalProperties() != null ->
           collectAliasRefs(o.additionalProperties(), out);
-      case AllOfSchema a when oneRef(a) -> collectAliasRefs(a.parts().get(0), out);
+      case AllOfSchema a when a.parts().size() == 1 -> collectAliasRefs(a.parts().get(0), out);
       default -> {}
     }
   }
@@ -314,7 +322,8 @@ final class KotlinTypeRenderer {
   private boolean nullable(Schema schema, Set<String> seen) {
     return switch (schema) {
       case RefSchema r -> r.nullable() || (seen.add(r.name()) && nullable(target(r.name()), seen));
-      case AllOfSchema a when oneRef(a) -> a.nullable() || nullable(a.parts().get(0), seen);
+      case AllOfSchema a when a.parts().size() == 1 ->
+          a.nullable() || nullable(a.parts().get(0), seen);
       default -> schema.nullable();
     };
   }
@@ -323,14 +332,25 @@ final class KotlinTypeRenderer {
   private boolean isRecord(Schema schema) {
     return switch (schema) {
       case ObjectSchema o -> !o.properties().isEmpty();
-      case AllOfSchema a -> !oneRef(a) && !propsOf(a).properties().isEmpty();
+      case AllOfSchema a ->
+          a.parts().size() == 1 ? isRecord(a.parts().get(0)) : !propsOf(a).properties().isEmpty();
       default -> false;
     };
   }
 
-  /** An allOf that wraps exactly one reference, which it stands for. */
-  private static boolean oneRef(AllOfSchema a) {
-    return a.parts().size() == 1 && a.parts().get(0) instanceof RefSchema;
+  /** The schema an allOf with one part stands for, through any number of such wrappers. */
+  private static Schema unwrap(Schema schema) {
+    Schema inner = schema;
+    while (inner instanceof AllOfSchema a && a.parts().size() == 1) {
+      inner = a.parts().get(0);
+    }
+    return inner;
+  }
+
+  private static List<Ancestor> append(List<Ancestor> chain, Ancestor ancestor) {
+    List<Ancestor> out = new ArrayList<>(chain);
+    out.add(ancestor);
+    return List.copyOf(out);
   }
 
   /** The properties of an object or allOf schema, with the parts of an allOf merged in. */

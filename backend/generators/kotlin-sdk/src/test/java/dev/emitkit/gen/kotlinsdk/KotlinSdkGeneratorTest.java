@@ -29,8 +29,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -310,22 +313,90 @@ class KotlinSdkGeneratorTest {
   }
 
   @Test
-  void typeCallsNameInlineTypesRecordTheirImportsAndFileOnce() {
+  void typeCallsRecordImportsIntoTheCallersSetAndFileInlineTypesOnce() {
     ApiModel model = model(named("Pet", object(named("name", string()), "name")));
     var renderer =
         new KotlinTypeRenderer(
             model, "com.acme.petskt", "PetstoreClient", Templates.forGenerator("kotlin-sdk"));
+    var petFile = new TreeSet<String>();
+    var responseFile = new TreeSet<String>();
 
-    assertThat(renderer.type(object(named("id", integer()), "id"), "GetPetResponse"))
+    assertThat(renderer.type(object(named("id", integer()), "id"), "GetPetResponse", responseFile))
         .isEqualTo("GetPetResponse");
-    assertThat(renderer.type(ref("Pet"), "Unused")).isEqualTo("Pet");
-    assertThat(renderer.type(new RefSchema("Pet", true, null), "Unused")).isEqualTo("Pet?");
-    assertThat(renderer.imports())
-        .containsExactly("com.acme.petskt.model.GetPetResponse", "com.acme.petskt.model.Pet");
+    assertThat(renderer.type(ref("Pet"), "Unused", petFile)).isEqualTo("Pet");
+    assertThat(renderer.type(new RefSchema("Pet", true, null), "Unused", petFile))
+        .isEqualTo("Pet?");
+    assertThat(petFile).containsExactly("com.acme.petskt.model.Pet");
+    assertThat(responseFile).containsExactly("com.acme.petskt.model.GetPetResponse");
     assertThat(renderer.files())
         .extracting(KotlinTypeRenderer.ModelFile::name)
         .containsExactly("Pet", "GetPetResponse");
     assertThat(renderer.files()).hasSize(2);
+  }
+
+  @Test
+  @Timeout(value = 10, unit = TimeUnit.SECONDS)
+  void recursiveAllOfPropertyReusesItsOwnName() {
+    ApiModel model =
+        model(
+            named(
+                "Node",
+                object(named("child", allOf(ref("Node"), object(named("extra", string())))))));
+
+    var files = generator.generate(model, ctx());
+    assertThat(content(files, SRC + "model/NodeChild.kt"))
+        .contains(
+            "data class NodeChild(", "val child: NodeChild? = null,", "val extra: String? = null,");
+    assertThat(relativePaths(model)).doesNotContain("model/NodeChildChild.kt");
+  }
+
+  @Test
+  @Timeout(value = 10, unit = TimeUnit.SECONDS)
+  void recursiveAllOfArrayItemsReuseTheirOwnName() {
+    Schema items = allOf(ref("Node"), object(named("label", string())));
+    Schema children = array(items);
+    ApiModel model = model(named("Node", object(named("children", children))));
+
+    var files = generator.generate(model, ctx());
+    assertThat(content(files, SRC + "model/NodeChildren.kt"))
+        .contains("data class NodeChildren(", "val children: List<NodeChildren>? = null,");
+    assertThat(relativePaths(model)).doesNotContain("model/NodeChildrenItem.kt");
+  }
+
+  @Test
+  void singlePartAllOfKeepsItsPartsType() {
+    ApiModel model =
+        model(
+            named(
+                "Label", allOf(string()),
+                "Bag", allOf(new ObjectSchema(Map.of(), Set.of(), string(), false, null))));
+
+    var files = generator.generate(model, ctx());
+    assertThat(content(files, SRC + "model/Label.kt")).contains("typealias Label = String");
+    assertThat(content(files, SRC + "model/Bag.kt"))
+        .contains("typealias Bag = Map<String, String>");
+  }
+
+  @Test
+  void nestedRefOnlyWrapperIsTheRefWithoutACopy() {
+    Schema owner = allOf(allOf(ref("Owner")));
+    ApiModel model =
+        model(
+            named(
+                "Owner", object(named("nickname", string())),
+                "Holder", object(named("owner", owner))));
+
+    assertThat(relativePaths(model)).doesNotContain("model/HolderOwner.kt");
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Holder.kt"))
+        .contains("val owner: Owner? = null,");
+  }
+
+  @Test
+  void duplicateEnumValuesGiveOneEntry() {
+    ApiModel model = model(named("Letter", enumOf(PrimitiveType.STRING, "a", "a")));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/Letter.kt"))
+        .containsOnlyOnce("@SerialName(\"a\")");
   }
 
   @Test
@@ -577,6 +648,10 @@ class KotlinSdkGeneratorTest {
         List.of(),
         operations,
         schemas);
+  }
+
+  private static AllOfSchema allOf(Schema... parts) {
+    return new AllOfSchema(List.of(parts), false, null);
   }
 
   private static Operation operation(String tag, String operationId) {
