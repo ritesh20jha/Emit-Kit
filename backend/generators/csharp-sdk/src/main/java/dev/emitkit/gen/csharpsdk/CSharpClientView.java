@@ -25,7 +25,9 @@ record CSharpClientView(
     String defaultBaseUrl,
     String defaultBaseUrlLiteral,
     boolean hasDefaultBaseUrl,
-    List<Credential> credentials) {
+    List<Credential> credentials,
+    List<Resource> resources,
+    boolean hasResources) {
 
   private static final Pattern ABSOLUTE_HTTP_URL =
       Pattern.compile("https?://[^{}\\s\\p{Cc}\\p{Zl}\\p{Zp}]+");
@@ -39,6 +41,9 @@ record CSharpClientView(
   record Credential(
       String scheme, String schemeLiteral, String setting, String condition, String apply) {}
 
+  /** A resource class and the client property that holds it. */
+  record Resource(String className, String property) {}
+
   static CSharpClientView of(ApiModel model, GeneratorContext ctx) {
     String packageId = ctx.names().nugetPackageId();
     if (packageId == null || packageId.isBlank()) {
@@ -46,6 +51,10 @@ record CSharpClientView(
     }
     String clientName = clientName(CSharpNames.typeName(model.info().title()));
     String defaultUrl = defaultBaseUrl(model.servers());
+    List<Resource> resources =
+        CSharpResourceRenderer.groups(model, clientName).stream()
+            .map(group -> new Resource(group.className(), group.property()))
+            .toList();
     return new CSharpClientView(
         packageId,
         CSharpNames.namespaceOf(packageId),
@@ -55,7 +64,9 @@ record CSharpClientView(
         defaultUrl,
         CSharpNames.literal(defaultUrl),
         !defaultUrl.isEmpty(),
-        credentials(model.securitySchemes()));
+        credentials(model.securitySchemes()),
+        resources,
+        !resources.isEmpty());
   }
 
   /** Appends {@code Client} unless the name already ends with it. */

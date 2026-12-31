@@ -17,9 +17,14 @@ import dev.emitkit.spec.model.EnumSchema;
 import dev.emitkit.spec.model.Info;
 import dev.emitkit.spec.model.ObjectSchema;
 import dev.emitkit.spec.model.OneOfSchema;
+import dev.emitkit.spec.model.Operation;
+import dev.emitkit.spec.model.ParamLocation;
+import dev.emitkit.spec.model.Parameter;
 import dev.emitkit.spec.model.PrimitiveSchema;
 import dev.emitkit.spec.model.PrimitiveType;
 import dev.emitkit.spec.model.RefSchema;
+import dev.emitkit.spec.model.RequestBody;
+import dev.emitkit.spec.model.Response;
 import dev.emitkit.spec.model.Schema;
 import dev.emitkit.spec.model.SecurityScheme;
 import dev.emitkit.spec.model.SecurityScheme.Kind;
@@ -867,6 +872,332 @@ class CSharpSdkGeneratorTest {
     assertThat(content(files, ROOT + "Models/Pet.cs"))
         .contains("case \"feline\":")
         .doesNotContain("case \"Cat\":");
+  }
+
+  @Test
+  void operationIsAnAsyncMethodWithCancellation() {
+    assertThat(content("petstore", ROOT + "Resources/PetsApi.cs"))
+        .contains(
+            "public Task<Pet?> GetPetByIdAsync(long petId, CancellationToken cancellationToken = default)");
+  }
+
+  @Test
+  void optionalParametersFollowRequiredOnes() {
+    assertThat(content("petstore", ROOT + "Resources/PetsApi.cs"))
+        .contains(
+            "public Task<List<Pet>?> ListPetsAsync(int? limit = null, CancellationToken cancellationToken = default)",
+            "public Task CreatePetAsync(Pet body, CancellationToken cancellationToken = default)");
+  }
+
+  @Test
+  void pathParamIsFormattedAndEscaped() {
+    assertThat(content("petstore", ROOT + "Resources/PetsApi.cs"))
+        .contains("Uri.EscapeDataString(Transport.Format(petId))");
+  }
+
+  @Test
+  void keywordParameterIsAtEscaped() {
+    assertThat(content("reserved-words", ROOT + "Resources/UserApi.cs")).contains("string @in");
+  }
+
+  @Test
+  void clientExposesOnePropertyPerFirstTag() {
+    assertThat(content("multi-tag", ROOT + "MultiTagClient.cs"))
+        .contains("public PetsApi Pets { get; }", "public StoreApi Store { get; }");
+  }
+
+  @Test
+  void securityRequirementsAreSentWithEachCall() {
+    assertThat(content("auth-schemes", ROOT + "Resources/DefaultApi.cs"))
+        .contains("new string[][] { new[] {");
+  }
+
+  @Test
+  void shapesOperationReturnsTheJsonNodeAlias() {
+    assertThat(content("polymorphism", ROOT + "Resources/DefaultApi.cs"))
+        .contains("Task<JsonNode?> ListShapesAsync(");
+  }
+
+  @Test
+  void transportFormatsListsAndObjectsAsJson() {
+    assertThat(content("petstore", ROOT + "Internal/Transport.cs"))
+        .contains("IFormattable", "IList", "SerializeToElement(value, value.GetType(), Json)");
+  }
+
+  @Test
+  void mergedTagGroupsShareOneResourceFile() {
+    List<GeneratedFile> files =
+        generate(
+            Map.of(),
+            operation("getA", "GET", "/a", "user", List.of(), null, null),
+            operation("getB", "GET", "/b", "User", List.of(), null, null));
+    assertThat(relativePaths(files))
+        .filteredOn(p -> p.startsWith("Resources/"))
+        .containsExactly("Resources/UserApi.cs");
+    assertThat(content(files, ROOT + "Resources/UserApi.cs")).contains("GetAAsync(", "GetBAsync(");
+    assertThat(content(files, ROOT + "PetsClient.cs")).contains("public UserApi User { get; }");
+  }
+
+  @Test
+  void collidingOperationIdsGetDistinctMethodNames() {
+    assertThat(
+            content(
+                generate(
+                    Map.of(),
+                    operation("get-pet", "GET", "/a", "pets", List.of(), null, null),
+                    operation("getPet", "GET", "/b", "pets", List.of(), null, null)),
+                ROOT + "Resources/PetsApi.cs"))
+        .contains("public Task GetPetAsync(", "public Task GetPetAsync_(");
+  }
+
+  @Test
+  void headerParametersThatOpenApiIgnoresAreNotSent() {
+    List<Parameter> headers =
+        List.of(
+            param("Accept", ParamLocation.HEADER, false, string(false)),
+            param("content-type", ParamLocation.HEADER, false, string(false)),
+            param("Authorization", ParamLocation.HEADER, false, string(false)),
+            param("X-Keep", ParamLocation.HEADER, true, string(false)));
+    assertThat(
+            content(
+                generate(Map.of(), operation("getIt", "GET", "/a", "pets", headers, null, null)),
+                ROOT + "Resources/PetsApi.cs"))
+        .contains("\"X-Keep\"")
+        .doesNotContain("\"Accept\"", "\"content-type\"", "\"Authorization\"");
+  }
+
+  @Test
+  void duplicateParametersKeepTheFirst() {
+    List<Parameter> query =
+        List.of(
+            param("limit", ParamLocation.QUERY, false, integer("int32")),
+            param("limit", ParamLocation.QUERY, false, string(false)));
+    assertThat(
+            content(
+                generate(Map.of(), operation("list", "GET", "/a", "pets", query, null, null)),
+                ROOT + "Resources/PetsApi.cs"))
+        .containsOnlyOnce("int? limit = null")
+        .doesNotContain("string? limit");
+  }
+
+  @Test
+  void reservedAndKeywordParameterNamesAreRenamed() {
+    List<Parameter> params =
+        List.of(
+            param("body", ParamLocation.QUERY, false, string(false)),
+            param("cancellationToken", ParamLocation.QUERY, false, string(false)),
+            param("in", ParamLocation.PATH, true, string(false)));
+    assertThat(
+            content(
+                generate(
+                    Map.of(),
+                    operation("getItem", "GET", "/items/{in}", "pets", params, null, null)),
+                ROOT + "Resources/PetsApi.cs"))
+        .contains("string? body_ = null", "string? cancellationToken_ = null", "string @in");
+  }
+
+  @Test
+  void optionalHeaderIsSentOnlyWhenSet() {
+    List<Parameter> headers =
+        List.of(param("X-Retry", ParamLocation.HEADER, false, integer("int32")));
+    assertThat(
+            content(
+                generate(Map.of(), operation("call", "GET", "/a", "pets", headers, null, null)),
+                ROOT + "Resources/PetsApi.cs"))
+        .contains(
+            "if (xRetry is not null)", "headers.Add(new(\"X-Retry\", Transport.Format(xRetry)));");
+  }
+
+  @Test
+  void cookiesShareOneCookieHeader() {
+    List<Parameter> cookies =
+        List.of(
+            param("session", ParamLocation.COOKIE, true, string(false)),
+            param("theme", ParamLocation.COOKIE, false, string(false)));
+    assertThat(
+            content(
+                generate(Map.of(), operation("call", "GET", "/a", "pets", cookies, null, null)),
+                ROOT + "Resources/PetsApi.cs"))
+        .contains(
+            "cookies.Add(\"session=\" + Uri.EscapeDataString(session));",
+            "if (theme is not null)",
+            "headers.Add(new(\"Cookie\", string.Join(\"; \", cookies)));")
+        .containsOnlyOnce("\"Cookie\"");
+  }
+
+  @Test
+  void optionalBodyComesFirstAmongTheOptionalParameters() {
+    List<Parameter> query = List.of(param("limit", ParamLocation.QUERY, false, integer("int32")));
+    RequestBody body = new RequestBody(false, "application/json", ref("Pet"));
+    assertThat(
+            content(
+                generate(
+                    Map.of("Pet", object(Map.of("name", string(false)), "name")),
+                    operation("createPet", "POST", "/pets", "pets", query, body, null)),
+                ROOT + "Resources/PetsApi.cs"))
+        .contains(
+            "public Task CreatePetAsync(Pet? body = null, int? limit = null, CancellationToken cancellationToken = default)");
+  }
+
+  @Test
+  void aJsonContentTypeWithASuffixIsAJsonBodyAndIsSentAsTheContentType() {
+    RequestBody body = new RequestBody(true, "application/merge+json", ref("Pet"));
+    assertThat(
+            content(
+                generate(
+                    Map.of("Pet", object(Map.of("name", string(false)), "name")),
+                    operation("patchPet", "PATCH", "/pets", "pets", List.of(), body, null)),
+                ROOT + "Resources/PetsApi.cs"))
+        .contains(
+            "public Task PatchPetAsync(Pet body, CancellationToken cancellationToken = default)",
+            "headers.Add(new(\"Content-Type\", \"application/merge+json\"));");
+  }
+
+  @Test
+  void aNonJsonBodyHasNoBodyParameter() {
+    RequestBody body = new RequestBody(true, "text/plain", string(false));
+    assertThat(
+            content(
+                generate(
+                    Map.of(), operation("note", "POST", "/notes", "pets", List.of(), body, null)),
+                ROOT + "Resources/PetsApi.cs"))
+        .contains("public Task NoteAsync(CancellationToken cancellationToken = default)")
+        .doesNotContain("body");
+  }
+
+  @Test
+  void aValueTypeResponseIsSentAsANullableTypeArgument() {
+    Response response = new Response("200", "ok", integer("int64"));
+    assertThat(
+            content(
+                generate(
+                    Map.of(),
+                    operation("count", "GET", "/count", "pets", List.of(), null, response)),
+                ROOT + "Resources/PetsApi.cs"))
+        .contains("public Task<long?> CountAsync(", "_client.SendAsync<long?>(HttpMethod.Get");
+  }
+
+  @Test
+  void tagsThatClashWithTheClientAreSuffixedWithApi() {
+    List<GeneratedFile> files =
+        generate(
+            Map.of(),
+            operation("a", "GET", "/a", "Uri", List.of(), null, null),
+            operation("b", "GET", "/b", "Transport", List.of(), null, null),
+            operation("c", "GET", "/c", "PetsClient", List.of(), null, null));
+    assertThat(content(files, ROOT + "PetsClient.cs"))
+        .contains(
+            "public UriApi UriApi { get; }",
+            "public TransportApi TransportApi { get; }",
+            "public PetsClientApi PetsClientApi { get; }");
+    assertThat(relativePaths(files)).contains("Resources/UriApi.cs", "Resources/TransportApi.cs");
+  }
+
+  @Test
+  void modelNamedLikeAnImplicitUsingIsUsedFromItsOwnNamespace() {
+    Response response = new Response("200", "ok", ref("File"));
+    RequestBody body = new RequestBody(false, "application/json", ref("Action"));
+    String resource =
+        content(
+            generate(
+                Map.of(
+                    "File", object(Map.of("a", string(false))),
+                    "Action", object(Map.of("b", string(false)))),
+                operation("getFile", "POST", "/file", "files", List.of(), body, response)),
+            ROOT + "Resources/FilesApi.cs");
+    assertThat(resource)
+        .contains(
+            "public Task<File?> GetFileAsync(Action? body = null, CancellationToken cancellationToken = default)",
+            "using global::Acme.PetsSdk.Models;");
+    assertThat(resource.indexOf("namespace Acme.PetsSdk.Resources;"))
+        .isLessThan(resource.indexOf("using global::Acme.PetsSdk.Models;"));
+  }
+
+  @Test
+  void pathLiteralIsEscapedForAnInterpolatedString() {
+    List<Parameter> params = List.of(param("id", ParamLocation.PATH, true, string(false)));
+    assertThat(
+            content(
+                generate(
+                    Map.of(),
+                    operation("get", "GET", "/a \"b\" x}y/{id}", "pets", params, null, null)),
+                ROOT + "Resources/PetsApi.cs"))
+        .contains("$\"/a \\\"b\\\" x}}y/{Uri.EscapeDataString(id)}\"");
+  }
+
+  @Test
+  void undeclaredPathPlaceholderFailsWithAClearMessage() {
+    assertThatThrownBy(() ->
+            generate(
+                Map.of(), operation("get", "GET", "/pets/{petId}", "pets", List.of(), null, null)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("petId");
+  }
+
+  @Test
+  void inlineRequestResponseAndParameterTypesBecomeModelFiles() {
+    Schema requestBody = object(Map.of("name", string(false)), "name");
+    Schema responseBody = object(Map.of("id", integer("int64")), "id");
+    Schema kind = new EnumSchema(PrimitiveType.STRING, List.of("a", "b"), false, null);
+    List<Parameter> query = List.of(param("kind", ParamLocation.QUERY, false, kind));
+    RequestBody body = new RequestBody(true, "application/json", requestBody);
+    Response response = new Response("200", "ok", responseBody);
+    List<GeneratedFile> files =
+        generate(Map.of(), operation("createPet", "POST", "/pets", "pets", query, body, response));
+    assertThat(relativePaths(files))
+        .contains(
+            "Models/CreatePetRequest.cs", "Models/CreatePetResponse.cs", "Models/CreatePetKind.cs");
+    assertThat(content(files, ROOT + "Resources/PetsApi.cs"))
+        .contains(
+            "public Task<CreatePetResponse?> CreatePetAsync(CreatePetRequest body, CreatePetKind? kind = null, CancellationToken cancellationToken = default)");
+  }
+
+  @Test
+  void anApiWithNoOperationsHasNoResources() {
+    List<GeneratedFile> files =
+        generate(Map.of("Pet", object(Map.of("name", string(false)), "name")));
+    assertThat(relativePaths(files)).noneMatch(p -> p.startsWith("Resources/"));
+    assertThat(content(files, ROOT + "PetsClient.cs")).doesNotContain("Resources");
+  }
+
+  /**
+   * A hand-built operation whose tag and parameters the tests choose; the response has no schema
+   * when null.
+   */
+  private static Operation operation(
+      String id,
+      String method,
+      String path,
+      String tag,
+      List<Parameter> parameters,
+      RequestBody body,
+      Response response) {
+    Map<String, Response> responses =
+        response == null
+            ? Map.of("204", new Response("204", null, null))
+            : Map.of(response.status(), response);
+    return new Operation(
+        id, false, method, path, tag, null, null, parameters, body, responses, List.of(), false);
+  }
+
+  private static Parameter param(String name, ParamLocation in, boolean required, Schema schema) {
+    return new Parameter(name, in, required, schema, null);
+  }
+
+  private static Schema integer(String format) {
+    return new PrimitiveSchema(PrimitiveType.INTEGER, format, false, null);
+  }
+
+  private List<GeneratedFile> generate(Map<String, Schema> schemas, Operation... operations) {
+    return generator.generate(
+        new ApiModel(
+            new Info("Pets", "1.0.0", null, null),
+            List.of(),
+            Map.of(),
+            List.of(),
+            List.of(operations),
+            schemas),
+        ctx());
   }
 
   /** The schemas in the order given, which a discriminated union reads as document order. */

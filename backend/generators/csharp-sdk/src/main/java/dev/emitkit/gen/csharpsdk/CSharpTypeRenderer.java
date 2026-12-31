@@ -457,7 +457,7 @@ final class CSharpTypeRenderer {
       properties.add(
           new PropertyView(
               CSharpNames.literal(raw),
-              unique(CSharpNames.memberName(raw), reserved, used),
+              CSharpNames.unique(CSharpNames.memberName(raw), reserved, used),
               type + (required && !nullable ? "" : "?"),
               required && !nullable,
               required && nullable,
@@ -508,7 +508,8 @@ final class CSharpTypeRenderer {
       // A value's member is named as a type is, as the brief has it.
       members.add(
           new MemberView(
-              unique(CSharpNames.typeName(raw), reserved, used), CSharpNames.literal(raw)));
+              CSharpNames.unique(CSharpNames.typeName(raw), reserved, used),
+              CSharpNames.literal(raw)));
     }
     Comment comment = comment(e.description());
     return new ModelFile(
@@ -562,16 +563,6 @@ final class CSharpTypeRenderer {
 
   private void add(ModelFile file) {
     files.put(file.typeName(), file);
-  }
-
-  /** {@code base} with {@code _} appended until it is neither reserved nor already used. */
-  private static String unique(String base, Set<String> reserved, Set<String> used) {
-    String name = base;
-    while (reserved.contains(name) || used.contains(name)) {
-      name += "_";
-    }
-    used.add(name);
-    return name;
   }
 
   /** The C# type of a scalar. */

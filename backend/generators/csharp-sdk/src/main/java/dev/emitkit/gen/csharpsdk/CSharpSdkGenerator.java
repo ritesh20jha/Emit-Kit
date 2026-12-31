@@ -25,6 +25,10 @@ public final class CSharpSdkGenerator implements Generator {
     Templates templates = Templates.forGenerator(templateName(), ctx.templateOverrides());
     String root = sdkRoot(ctx.outputDir());
     var types = new CSharpTypeRenderer(model, view.namespace(), view.clientName());
+    // Every type is requested before the model files are read: they claim the inline names.
+    List<CSharpResourceRenderer.Resource> resources =
+        CSharpResourceRenderer.resources(model, types, view.clientName());
+    List<CSharpTypeRenderer.ModelFile> modelFiles = types.files();
     List<GeneratedFile> files =
         new ArrayList<>(
             List.of(
@@ -54,7 +58,17 @@ public final class CSharpSdkGenerator implements Generator {
                     FileKind.CUSTOM_STUB),
                 new GeneratedFile(
                     root + "README.md", templates.render("README.md", view), FileKind.GENERATED)));
-    for (CSharpTypeRenderer.ModelFile file : types.files()) {
+    for (CSharpResourceRenderer.Resource resource : resources) {
+      files.add(
+          new GeneratedFile(
+              root + "Resources/" + resource.className() + ".cs",
+              templates.render(
+                  "resource.cs",
+                  CSharpResourceRenderer.view(
+                      resource, view.namespace(), view.clientName(), !modelFiles.isEmpty())),
+              FileKind.GENERATED));
+    }
+    for (CSharpTypeRenderer.ModelFile file : modelFiles) {
       files.add(
           new GeneratedFile(
               root + "Models/" + file.typeName() + ".cs",

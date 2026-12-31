@@ -3,6 +3,7 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using Acme.PetsSdk.Resources;
 
 namespace Acme.PetsSdk;
 
@@ -20,6 +21,12 @@ public sealed class BookshelfApiClient : IDisposable
     private readonly global::System.Net.Http.HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
 
+    public BooksApi Books { get; }
+
+    public AuthorsApi Authors { get; }
+
+    public LoansApi Loans { get; }
+
     // The client sends its requests with httpClient. A null httpClient is created here and disposed with the client.
     public BookshelfApiClient(ClientOptions options, global::System.Net.Http.HttpClient? httpClient = null)
     {
@@ -27,6 +34,9 @@ public sealed class BookshelfApiClient : IDisposable
         _options = options;
         _httpClient = httpClient ?? new global::System.Net.Http.HttpClient();
         _ownsHttpClient = httpClient is null;
+        Books = new BooksApi(this);
+        Authors = new AuthorsApi(this);
+        Loans = new LoansApi(this);
     }
 
     public void Dispose()

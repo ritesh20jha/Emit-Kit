@@ -145,7 +145,38 @@ final class CSharpNames {
    * end a literal or a {@code //} comment.
    */
   static String literal(String value) {
-    var out = new StringBuilder("\"");
+    return "\"" + escaped(value) + "\"";
+  }
+
+  /**
+   * {@code value} as the text of a C# interpolated string: the literal's escapes, with braces
+   * doubled.
+   */
+  static String interpolatedText(String value) {
+    return escaped(value).replace("{", "{{").replace("}", "}}");
+  }
+
+  /** Whether {@code name} is a C# keyword, which a parameter name must escape with {@code @}. */
+  static boolean isKeyword(String name) {
+    return CSHARP.isReserved(name);
+  }
+
+  /**
+   * {@code base} with {@code _} appended until it is neither in {@code reserved} nor in {@code
+   * used}, which it joins.
+   */
+  static String unique(String base, Set<String> reserved, Set<String> used) {
+    String name = base;
+    while (reserved.contains(name) || used.contains(name)) {
+      name += "_";
+    }
+    used.add(name);
+    return name;
+  }
+
+  /** {@code value} with the C# escapes applied, without the quotes. */
+  private static String escaped(String value) {
+    var out = new StringBuilder();
     for (char c : value.toCharArray()) {
       switch (c) {
         case '"' -> out.append("\\\"");
@@ -162,7 +193,7 @@ final class CSharpNames {
         }
       }
     }
-    return out.append('"').toString();
+    return out.toString();
   }
 
   /** Control characters (C0, DEL, C1) and the Unicode line and paragraph separators. */
