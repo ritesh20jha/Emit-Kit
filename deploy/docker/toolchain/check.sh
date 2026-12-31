@@ -282,8 +282,11 @@ if [ "$t_cs" -eq 1 ]; then
     case "/$d/" in */tests/*) echo "$d" >> "$TMP/cstests" ;; esac
   done < "$TMP/csdirs"
   if [ -s "$TMP/cstests" ]; then
+    # dotnet test exits 0 when it finds no tests, so a broken xUnit adapter would pass silently. The argument after --
+    # goes to the test host: no tests becomes a failure, as vitest, pytest and the JUnit console already do.
     while IFS= read -r d; do
-      run_tool "dotnet test" "$d" dotnet test --no-restore -nologo -m:1 -nodeReuse:false -p:UseSharedCompilation=false
+      run_tool "dotnet test" "$d" dotnet test --no-restore -nologo -m:1 -nodeReuse:false -p:UseSharedCompilation=false \
+        -- RunConfiguration.TreatNoTestsAsError=true
     done < "$TMP/cstests"
   else
     no_tests "dotnet test" csharp

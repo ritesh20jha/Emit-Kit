@@ -192,9 +192,11 @@ def test_one() -> None:
 EOF
 }
 # run_worker DIR : runs check.sh on DIR/in.tar under the worker's real limits and prints report.json on stdout.
+# The flags match the worker's DockerSandboxRunner: no capabilities, no new privileges.
 # RUNTIME (optional) selects the container runtime, e.g. RUNTIME=runsc; the default is runc.
 run_worker() {
   docker run --rm ${RUNTIME:+--runtime="$RUNTIME"} --network none --read-only --user 10001 \
+    --cap-drop ALL --security-opt no-new-privileges \
     --tmpfs /work:rw,exec,size=512m,uid=10001 --cpus 1 --memory 1g --memory-swap 1g --pids-limit 256 \
     -v "$1:/input:ro" --entrypoint sh "$IMAGE" \
     -c 'cp /input/in.tar /work/in.tar && check.sh; rc=$?; cat /work/report.json 2>/dev/null; exit $rc'
@@ -375,6 +377,15 @@ if ! printf '%s' "$out" | jq -e --argjson want "$want" '
   echo "FAIL: not every generated-test check and test entry exited 0, or a test tool is missing (check.sh exit $rc)" >&2
   exit 1
 fi
+# dotnet test must run the xUnit test (a project with no tests exits 0 unless TreatNoTestsAsError is set), and go test
+# must not report that it ran nothing.
+if ! printf '%s' "$out" | jq -e '
+      ([.results[] | select(.tool == "dotnet test") | .output | test("Passed:\\s+1,")] == [true])
+      and ([.results[] | select(.tool == "go test") | .output | (contains("[no tests to run]") or contains("no test files"))] == [false])' >/dev/null; then
+  printf '%s\n' "$out" | jq . >&2 2>/dev/null || printf '%s\n' "$out" >&2
+  echo "FAIL: dotnet test did not pass one test, or go test ran no tests" >&2
+  exit 1
+fi
 printf '%s' "$out" | jq -r '.results[] | "\(.tool) \(.dir) exit=\(.exitCode)"'
 
 echo "== a failing generated pytest test fails its entry with the test name in the output"
@@ -387,7 +398,7 @@ chmod -R a+rX "$WORK/fail"
 rc=0
 out=$(run_worker "$WORK/fail") || rc=$?
 if ! printf '%s' "$out" | jq -e '
-      ([.results[] | select(.tool == "pytest")] | length == 1 and .[0].exitCode == 1 and (.[0].output | contains("test_one")))
+      ([.results[] | select(.tool == "pytest")] | length == 1 and .[0].exitCode == 1 and (.[0].output | contains("::test_one")))
       and all(.results[] | select(.tool != "pytest"); .exitCode == 0)' >/dev/null || [ "$rc" -ne 0 ]; then
   printf '%s\n' "$out" | jq . >&2 2>/dev/null || printf '%s\n' "$out" >&2
   echo "FAIL: the failing pytest test did not fail its entry (check.sh exit $rc)" >&2

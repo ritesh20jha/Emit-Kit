@@ -338,6 +338,7 @@ bin_outputs_outside_cli() {
 
 @test "pytest runs in the pyproject dir, PYTHONDONTWRITEBYTECODE=1 reaches it, and its cache is removed" {
   export STUB_LOG=$BATS_TEST_TMPDIR/argv.log STUB_PYTHON_ENV=$BATS_TEST_TMPDIR/python.env
+  unset PYTHONDONTWRITEBYTECODE # a host that exports it must not make the env assertion pass
   TEST_LANGS=python run_full python
   assert_status 0
   [ "$(calls | grep '^python ')" = "python -m pytest -q -p no:cacheprovider --tb=short" ]
@@ -379,7 +380,7 @@ bin_outputs_outside_cli() {
   export STUB_LOG=$BATS_TEST_TMPDIR/argv.log
   TEST_LANGS=csharp run_full csharp
   assert_status 0
-  [ "$(calls | grep '^dotnet test ')" = "dotnet test --no-restore -nologo -m:1 -nodeReuse:false -p:UseSharedCompilation=false" ]
+  [ "$(calls | grep '^dotnet test ')" = "dotnet test --no-restore -nologo -m:1 -nodeReuse:false -p:UseSharedCompilation=false -- RunConfiguration.TreatNoTestsAsError=true" ]
   jq -e '[.results[] | select(.tool == "dotnet test") | {dir, exitCode}] == [{dir: "sdk/csharp/tests/Demo.Tests", exitCode: 0}]' "$WORK_DIR/report.json" >/dev/null
 }
 
