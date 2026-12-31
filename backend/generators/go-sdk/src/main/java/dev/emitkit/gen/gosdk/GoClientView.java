@@ -165,6 +165,7 @@ record GoClientView(
         case '\n' -> out.append("\\n");
         case '\r' -> out.append("\\r");
         case '\t' -> out.append("\\t");
+        case '\uFEFF' -> out.append("\\ufeff");
         default -> {
           if (c < 0x20 || c == 0x7F) {
             out.append(String.format("\\u%04x", (int) c));

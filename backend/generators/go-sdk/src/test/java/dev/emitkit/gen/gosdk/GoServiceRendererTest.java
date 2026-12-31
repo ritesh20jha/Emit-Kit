@@ -410,6 +410,107 @@ class GoServiceRendererTest {
         .contains("// Lookup sends GET /items/{type}.\n");
   }
 
+  @Test
+  void numberParametersAreFormattedWithoutAnExponentInEveryLocation() {
+    ApiModel model =
+        api(
+            op(
+                "scale",
+                "GET",
+                "/scale/{ratio}",
+                "things",
+                List.of(
+                    path("ratio", number()),
+                    query("limit", true, number()),
+                    header("X-Ratio", true, number()),
+                    cookie("weight", true, number()),
+                    query("factor", false, number()),
+                    cookie("offset", false, number())),
+                null,
+                null,
+                List.of()));
+    assertThat(service(model, "things_service.go"))
+        .contains(
+            "url.PathEscape(formatValue(ratio))",
+            "q.Set(\"limit\", formatValue(limit))",
+            "h.Set(\"X-Ratio\", formatValue(xRatio))",
+            "c = append(c, &http.Cookie{Name: \"weight\", Value: formatValue(weight)})",
+            "q.Set(\"factor\", formatValue(*opts.Factor))",
+            "c = append(c, &http.Cookie{Name: \"offset\", Value: formatValue(*opts.Offset)})")
+        .doesNotContain("fmt.Sprint(");
+  }
+
+  @Test
+  void numberArrayItemsAreFormattedInEveryLocation() {
+    ApiModel model =
+        api(
+            op(
+                "series",
+                "GET",
+                "/series/{ids}",
+                "things",
+                List.of(
+                    path("ids", arrayOf(number())),
+                    query("nums", true, arrayOf(number())),
+                    header("X-Nums", true, arrayOf(number())),
+                    cookie("cnums", true, arrayOf(number())),
+                    query("more", false, arrayOf(number())),
+                    header("X-More", false, arrayOf(number())),
+                    cookie("coffs", false, arrayOf(number()))),
+                null,
+                null,
+                List.of()));
+    assertThat(service(model, "things_service.go"))
+        .contains(
+            "url.PathEscape(joinValues(ids))",
+            "q.Add(\"nums\", formatValue(item))",
+            "h.Add(\"X-Nums\", formatValue(item))",
+            "c = append(c, &http.Cookie{Name: \"cnums\", Value: joinValues(cnums)})",
+            "q.Add(\"more\", formatValue(item))",
+            "h.Add(\"X-More\", formatValue(item))",
+            "c = append(c, &http.Cookie{Name: \"coffs\", Value: joinValues(opts.Coffs)})");
+  }
+
+  @Test
+  void numberEnumParametersAreFormattedWithoutAnExponent() {
+    Schema ratio = new EnumSchema(PrimitiveType.NUMBER, List.of("0.5", "1000000"), false, null);
+    ApiModel model =
+        api(
+            op(
+                "scale",
+                "GET",
+                "/scale",
+                "things",
+                List.of(query("ratio", true, ratio), query("step", false, ratio)),
+                null,
+                null,
+                List.of()));
+    assertThat(service(model, "things_service.go"))
+        .contains(
+            "type ScaleRatio float64",
+            "ratio ScaleRatio",
+            "q.Set(\"ratio\", formatValue(ratio))",
+            "q.Set(\"step\", formatValue(*opts.Step))");
+  }
+
+  @Test
+  void aServiceWhoseOnlyNonStringParametersAreNumbersDoesNotImportFmt() {
+    ApiModel model =
+        api(
+            op(
+                "scale",
+                "GET",
+                "/scale/{ratio}",
+                "things",
+                List.of(path("ratio", number()), query("limit", true, number())),
+                null,
+                null,
+                List.of()));
+    assertThat(service(model, "things_service.go"))
+        .doesNotContain("\"fmt\"")
+        .contains("\"net/url\"");
+  }
+
   private static ApiModel api(Operation... operations) {
     return api(List.of(operations), Map.of());
   }
@@ -473,6 +574,10 @@ class GoServiceRendererTest {
 
   private static PrimitiveSchema string() {
     return new PrimitiveSchema(PrimitiveType.STRING, null, false, null);
+  }
+
+  private static PrimitiveSchema number() {
+    return new PrimitiveSchema(PrimitiveType.NUMBER, null, false, null);
   }
 
   private static PrimitiveSchema integer() {

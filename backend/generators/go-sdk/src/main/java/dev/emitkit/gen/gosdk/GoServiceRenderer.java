@@ -5,10 +5,12 @@ import dev.emitkit.gen.gosdk.GoTypeRenderer.Scope;
 import dev.emitkit.gen.gosdk.GoTypeRenderer.Shape;
 import dev.emitkit.spec.model.ApiModel;
 import dev.emitkit.spec.model.ArraySchema;
+import dev.emitkit.spec.model.EnumSchema;
 import dev.emitkit.spec.model.Operation;
 import dev.emitkit.spec.model.ParamLocation;
 import dev.emitkit.spec.model.Parameter;
 import dev.emitkit.spec.model.PrimitiveSchema;
+import dev.emitkit.spec.model.PrimitiveType;
 import dev.emitkit.spec.model.RequestBody;
 import dev.emitkit.spec.model.Response;
 import dev.emitkit.spec.model.Schema;
@@ -75,6 +77,7 @@ final class GoServiceRenderer {
           "len",
           "append",
           "joinValues",
+          "formatValue",
           "item");
 
   /** Header names that OpenAPI says clients ignore. A header parameter with one is not sent. */
@@ -87,8 +90,11 @@ final class GoServiceRenderer {
   /** The values service.go.mustache renders. {@code body} has no trailing newline. */
   record ServiceView(String packageName, List<String> imports, String body) {}
 
-  /** A value in a method: the Go expression that holds it and its Go type. */
-  private record Value(String expr, String type) {}
+  /**
+   * A value in a method: the Go expression that holds it, its Go type, and whether it is a number
+   * (a float64 or a number enum, or an array of them), which is formatted without an exponent.
+   */
+  private record Value(String expr, String type, boolean number) {}
 
   /**
    * A query, header or cookie parameter that a method sends. {@code guard} is the condition that
@@ -308,7 +314,7 @@ final class GoServiceRenderer {
     String name = paramName(p.name(), names);
     String type = valueType(p.schema(), base + go.type(p.name()), scope);
     args.add(name + " " + type);
-    return new Value(name, type);
+    return new Value(name, type, numeric(p.schema()));
   }
 
   /**
@@ -328,7 +334,8 @@ final class GoServiceRenderer {
       rows.add(new String[] {field, array ? valueType : "*" + valueType});
       String expr = (array ? "opts." : "*opts.") + field;
       String guard = array ? "len(opts." + field + ") > 0" : "opts." + field + " != nil";
-      sent.add(new Sent(p.in(), p.name(), new Value(expr, valueType), guard));
+      Value value = new Value(expr, valueType, numeric(p.schema()));
+      sent.add(new Sent(p.in(), p.name(), value, guard));
     }
     scope.declarations.add(
         "// "
@@ -358,6 +365,19 @@ final class GoServiceRenderer {
       return "[]" + element(array.items(), hint, scope);
     }
     return isElement(schema) ? element(schema, hint, scope) : "string";
+  }
+
+  /**
+   * Whether a parameter, or each item of an array parameter, is a number: float64 or a number enum.
+   */
+  private boolean numeric(Schema schema) {
+    Schema resolved = types.resolve(schema);
+    Schema element = resolved instanceof ArraySchema array ? array.items() : resolved;
+    return switch (types.resolve(element)) {
+      case PrimitiveSchema p -> p.type() == PrimitiveType.NUMBER;
+      case EnumSchema e -> e.type() == PrimitiveType.NUMBER;
+      default -> false;
+    };
   }
 
   private boolean isElement(Schema schema) {
@@ -398,19 +418,19 @@ final class GoServiceRenderer {
     if (array && sent.in() == ParamLocation.QUERY) {
       return List.of(
           "for _, item := range " + value.expr() + " {",
-          "\tq.Add(" + key + ", " + valueText("item", element, scope) + ")",
+          "\tq.Add(" + key + ", " + valueText("item", element, value.number(), scope) + ")",
           "}");
     }
     if (array && sent.in() == ParamLocation.HEADER) {
       return List.of(
           "for _, item := range " + value.expr() + " {",
-          "\th.Add(" + key + ", " + valueText("item", element, scope) + ")",
+          "\th.Add(" + key + ", " + valueText("item", element, value.number(), scope) + ")",
           "}");
     }
     if (array) {
       return List.of(cookie(key, "joinValues(" + value.expr() + ")"));
     }
-    String text = valueText(value.expr(), element, scope);
+    String text = valueText(value.expr(), element, value.number(), scope);
     return List.of(
         switch (sent.in()) {
           case QUERY -> "q.Set(" + key + ", " + text + ")";
@@ -435,10 +455,16 @@ final class GoServiceRenderer {
     return out;
   }
 
-  /** The value as text: a string as it is, anything else through fmt.Sprint. */
-  private static String valueText(String expr, String type, Scope scope) {
+  /**
+   * The value as text: a string as it is, a number through formatValue, which writes a float
+   * without an exponent (S3), and anything else through fmt.Sprint.
+   */
+  private static String valueText(String expr, String type, boolean number, Scope scope) {
     if ("string".equals(type)) {
       return expr;
+    }
+    if (number) {
+      return "formatValue(" + expr + ")";
     }
     scope.imports.add(FMT);
     return "fmt.Sprint(" + expr + ")";
@@ -450,7 +476,8 @@ final class GoServiceRenderer {
     if (value.type().startsWith("[]")) {
       return "url.PathEscape(joinValues(" + value.expr() + "))";
     }
-    return "url.PathEscape(" + valueText(value.expr(), value.type(), scope) + ")";
+    String text = valueText(value.expr(), value.type(), value.number(), scope);
+    return "url.PathEscape(" + text + ")";
   }
 
   /** The path as a Go expression: literal text, and each placeholder's value in path order. */

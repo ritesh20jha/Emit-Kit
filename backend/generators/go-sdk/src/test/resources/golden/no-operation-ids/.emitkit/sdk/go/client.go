@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
+	"strconv"
 	"strings"
 )
 
@@ -182,9 +184,17 @@ func (c *NoOperationIdsClient) hasCredentials(alternative []string) bool {
 func joinValues[T any](values []T) string {
 	parts := make([]string, len(values))
 	for i, v := range values {
-		parts[i] = fmt.Sprint(v)
+		parts[i] = formatValue(v)
 	}
 	return strings.Join(parts, ",")
+}
+
+// formatValue returns v as a parameter value. A float is written in decimal, never with an exponent.
+func formatValue(v any) string {
+	if rv := reflect.ValueOf(v); rv.Kind() == reflect.Float64 {
+		return strconv.FormatFloat(rv.Float(), 'f', -1, 64)
+	}
+	return fmt.Sprint(v)
 }
 
 // replaceHeader copies src into dst. For each key in src, the values already in dst are replaced by

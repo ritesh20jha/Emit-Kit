@@ -12,8 +12,11 @@ import dev.emitkit.spec.model.RefSchema;
 import dev.emitkit.spec.model.Schema;
 import dev.emitkit.spec.naming.Language;
 import dev.emitkit.spec.naming.NameStrategy;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -76,8 +79,21 @@ final class GoTypeRenderer {
   /** Schema name to the Go type name it is declared under. */
   private final Map<String, String> typeNames = new LinkedHashMap<>();
 
-  /** Inline records being declared, by identity, with the name each is declared under. */
-  private final Map<Schema, String> declaring = new IdentityHashMap<>();
+  /**
+   * Every inline record declared so far, by identity, with its name. Each is declared once (M14).
+   */
+  private final Map<Schema, String> declared = new IdentityHashMap<>();
+
+  /**
+   * The inline records whose declarations are being written. A value that reaches one is a pointer.
+   */
+  private final Set<Schema> declaring = identitySet();
+
+  /** The named schemas that each named schema holds by value, computed once (M8). */
+  private final Map<String, Set<String>> valueRefsByName = new HashMap<>();
+
+  /** Whether each named schema reaches itself through value fields, computed once (M8). */
+  private final Map<String, Boolean> recursiveByName = new HashMap<>();
 
   /** Seeds the names the client file declares, then claims the top-level schema names. */
   GoTypeRenderer(ApiModel model, GoClientView view) {
@@ -135,19 +151,11 @@ final class GoTypeRenderer {
    */
   String goType(Schema schema, String hint, Scope scope) {
     if (isRecord(schema)) {
-      String declared = declaring.get(schema);
-      if (declared != null) {
-        return declared;
+      String known = declared.get(schema);
+      if (known != null) {
+        return known;
       }
-      return inline(
-          hint,
-          scope,
-          (name, child) -> {
-            declaring.put(schema, name);
-            String text = structText(name, schema, child);
-            declaring.remove(schema);
-            return text;
-          });
+      return inline(hint, scope, (name, child) -> recordText(name, schema, child));
     }
     return switch (schema) {
       case PrimitiveSchema p -> scalar(p, scope);
@@ -209,6 +217,19 @@ final class GoTypeRenderer {
   boolean nilable(Schema schema) {
     Shape shape = shape(schema);
     return shape == Shape.ARRAY || shape == Shape.MAP || shape == Shape.RAW;
+  }
+
+  /**
+   * The struct of an inline record, declared under {@code name}. The record keeps that name for the
+   * rest of the package, so meeting it again yields the same name. While it is being written it is
+   * in {@link #declaring}, so a value that reaches it is a pointer.
+   */
+  private String recordText(String name, Schema schema, Scope scope) {
+    declared.put(schema, name);
+    declaring.add(schema);
+    String text = structText(name, schema, scope);
+    declaring.remove(schema);
+    return text;
   }
 
   /**
@@ -449,14 +470,14 @@ final class GoTypeRenderer {
    * fields (M8).
    */
   private boolean mustBePointer(Schema schema) {
-    return declaring.containsKey(unwrapSingle(schema)) || recursiveRef(schema);
+    return declaring.contains(unwrapSingle(schema)) || recursiveRef(schema);
   }
 
   private boolean recursiveRef(Schema schema) {
     Schema unwrapped = unwrapSingle(schema);
     return unwrapped instanceof RefSchema r
         && shape(unwrapped) == Shape.STRUCT
-        && reaches(r.name(), r.name(), new HashSet<>());
+        && recursive(r.name());
   }
 
   /** The schema under the allOf wrappers that have exactly one part, which are that part (M13). */
@@ -468,16 +489,41 @@ final class GoTypeRenderer {
     return current;
   }
 
-  /** Whether the schema named {@code from} reaches {@code goal} through value fields. */
-  private boolean reaches(String from, String goal, Set<String> seen) {
-    Set<String> next = new LinkedHashSet<>();
-    valueRefs(target(from), next, identitySet());
-    for (String name : next) {
-      if (name.equals(goal) || (seen.add(name) && reaches(name, goal, seen))) {
+  /** Whether the named schema reaches itself through value fields. Each name is answered once. */
+  private boolean recursive(String name) {
+    Boolean known = recursiveByName.get(name);
+    if (known == null) {
+      known = reachesItself(name);
+      recursiveByName.put(name, known);
+    }
+    return known;
+  }
+
+  /** Walks the value references from {@code start} until {@code start} is met again. */
+  private boolean reachesItself(String start) {
+    Set<String> seen = new HashSet<>();
+    Deque<String> pending = new ArrayDeque<>(valueRefsOf(start));
+    while (!pending.isEmpty()) {
+      String name = pending.pop();
+      if (name.equals(start)) {
         return true;
+      }
+      if (seen.add(name)) {
+        pending.addAll(valueRefsOf(name));
       }
     }
     return false;
+  }
+
+  /** The named schemas that the value fields of the named schema hold. Computed once per name. */
+  private Set<String> valueRefsOf(String name) {
+    Set<String> refs = valueRefsByName.get(name);
+    if (refs == null) {
+      refs = new LinkedHashSet<>();
+      valueRefs(target(name), refs, identitySet());
+      valueRefsByName.put(name, refs);
+    }
+    return refs;
   }
 
   /**

@@ -2,6 +2,7 @@ package dev.emitkit.gen.gosdk;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import dev.emitkit.gen.core.FileKind;
 import dev.emitkit.gen.core.GeneratedFile;
@@ -22,6 +23,7 @@ import dev.emitkit.spec.model.PrimitiveType;
 import dev.emitkit.spec.model.RefSchema;
 import dev.emitkit.spec.model.Schema;
 import dev.emitkit.spec.model.Server;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -455,6 +457,98 @@ class GoSdkGeneratorTest {
   }
 
   @Test
+  void eachInlineRecordThatMergesItsOwnerIsDeclaredOnce() {
+    Map<String, Schema> props = new LinkedHashMap<>();
+    for (int i = 1; i <= 8; i++) {
+      props.put("p" + i, mergesRef("Person"));
+    }
+    String models =
+        modelsWithin(
+            modelOf(ordered("Person", object(props, props.keySet().toArray(String[]::new)))),
+            Duration.ofSeconds(10));
+    assertThat(models.length()).isLessThan(100_000);
+    assertThat(count(models, "type PersonP")).isEqualTo(8);
+    assertThat(models).containsPattern("\\n\\tP8\\s+PersonP1P2P3P4P5P6P7P8\\s+`json:\"p8\"`");
+  }
+
+  @Test
+  void inlineRecordsOfAFourteenLevelChainAreDeclaredOnce() {
+    Map<String, Schema> schemas = new LinkedHashMap<>();
+    for (int level = 0; level < 14; level++) {
+      schemas.put(
+          "Level" + level,
+          object(
+              ordered(
+                  "left", mergesRef("Level" + (level + 1)),
+                  "right", mergesRef("Level" + (level + 1))),
+              "left",
+              "right"));
+    }
+    schemas.put("Level14", object(ordered("name", string()), "name"));
+    String models = modelsWithin(modelOf(schemas), Duration.ofSeconds(10));
+    assertThat(models.length()).isLessThan(100_000);
+    // 15 schemas, and one record for each of the 28 left and right properties.
+    assertThat(count(models, " struct {")).isEqualTo(43);
+  }
+
+  @Test
+  void sharedInlineRecordKeepsItsNameAndIsAPointerWhereItsCycleCloses() {
+    Schema shared = mergesRef("Node");
+    String models =
+        contentOf(
+            modelOf(ordered("Node", object(ordered("a", shared, "b", shared), "a", "b"))),
+            ROOT + "models.go");
+    assertThat(count(models, "type NodeA struct")).isEqualTo(1);
+    assertThat(models)
+        .containsPattern("type NodeA struct \\{[^}]*\\n\\tB\\s+\\*NodeA\\s+`json:\"b\"`")
+        .containsPattern("\\n\\tA\\s+NodeA\\s+`json:\"a\"`")
+        .containsPattern("\\n\\tB\\s+NodeA\\s+`json:\"b\"`");
+  }
+
+  @Test
+  void sharedInlineRecordThatReachesItsOwnerByValueHoldsAPointerToIt() {
+    Schema shared = object(ordered("back", ref("Owner"), "n", string()), "back");
+    String models =
+        contentOf(
+            modelOf(
+                ordered(
+                    "Owner",
+                    object(ordered("first", shared, "second", shared), "first", "second"))),
+            ROOT + "models.go");
+    assertThat(count(models, "type OwnerFirst struct")).isEqualTo(1);
+    assertThat(models).containsPattern("\\n\\tBack\\s+\\*Owner\\s+`json:\"back\"`");
+  }
+
+  @Test
+  void hundredSchemasWithFiftyRequiredReferencesEachAreGeneratedQuickly() {
+    Map<String, Schema> schemas = new LinkedHashMap<>();
+    for (int i = 0; i < 100; i++) {
+      Map<String, Schema> props = new LinkedHashMap<>();
+      for (int j = 0; j < 50; j++) {
+        props.put("r" + j, ref("Thing" + ((i + j + 1) % 100)));
+      }
+      schemas.put("Thing" + i, object(props, props.keySet().toArray(String[]::new)));
+    }
+    assertThat(modelsWithin(modelOf(schemas), Duration.ofSeconds(10)))
+        .contains("type Thing0 struct");
+  }
+
+  @Test
+  void chainOfFiveThousandRequiredReferencesDoesNotOverflowTheStack() {
+    Map<String, Schema> schemas = new LinkedHashMap<>();
+    for (int i = 0; i < 5000; i++) {
+      schemas.put(
+          "Link" + i,
+          i == 4999
+              ? object(ordered("name", string()), "name")
+              : object(ordered("next", ref("Link" + (i + 1))), "next"));
+    }
+    assertThat(modelsWithin(modelOf(schemas), Duration.ofSeconds(30)))
+        .contains("type Link4999 struct")
+        .containsPattern("\\n\\tNext\\s+Link1\\s+`json:\"next\"`");
+  }
+
+  @Test
   void discriminatedUnionIsAWrapperWithJsonMethods() {
     assertThat(content("polymorphism", ROOT + "models.go"))
         .contains(
@@ -742,6 +836,24 @@ class GoSdkGeneratorTest {
       out.put(pairs[i], pairs[i + 1]);
     }
     return out;
+  }
+
+  /** An allOf that merges the named schema with a part that adds no properties. */
+  private static Schema mergesRef(String name) {
+    return new AllOfSchema(
+        List.of(ref(name), new ObjectSchema(Map.of(), Set.of(), null, false, "A part.")),
+        false,
+        null);
+  }
+
+  /** The models file of a model, which must be generated within the limit. */
+  private String modelsWithin(ApiModel model, Duration limit) {
+    return assertTimeoutPreemptively(limit, () -> contentOf(model, ROOT + "models.go"));
+  }
+
+  /** How many times {@code needle} occurs in {@code text}. */
+  private static int count(String text, String needle) {
+    return (text.length() - text.replace(needle, "").length()) / needle.length();
   }
 
   private static ApiModel nodeWithParent(Schema parent, boolean required) {
