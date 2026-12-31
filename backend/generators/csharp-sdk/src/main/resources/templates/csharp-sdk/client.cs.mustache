@@ -3,6 +3,9 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+{{#hasResources}}
+using {{{namespace}}}.Resources;
+{{/hasResources}}
 
 namespace {{namespace}};
 
@@ -19,6 +22,10 @@ public sealed class {{clientName}} : IDisposable
     private readonly ClientOptions _options;
     private readonly global::System.Net.Http.HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
+{{#resources}}
+
+    public {{{className}}} {{{property}}} { get; }
+{{/resources}}
 
     // The client sends its requests with httpClient. A null httpClient is created here and disposed with the client.
     public {{clientName}}(ClientOptions options, global::System.Net.Http.HttpClient? httpClient = null)
@@ -27,6 +34,9 @@ public sealed class {{clientName}} : IDisposable
         _options = options;
         _httpClient = httpClient ?? new global::System.Net.Http.HttpClient();
         _ownsHttpClient = httpClient is null;
+{{#resources}}
+        {{{property}}} = new {{{className}}}(this);
+{{/resources}}
     }
 
     public void Dispose()

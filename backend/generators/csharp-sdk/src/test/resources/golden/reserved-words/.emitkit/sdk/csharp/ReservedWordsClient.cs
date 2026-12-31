@@ -3,6 +3,7 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using Acme.PetsSdk.Resources;
 
 namespace Acme.PetsSdk;
 
@@ -20,6 +21,10 @@ public sealed class ReservedWordsClient : IDisposable
     private readonly global::System.Net.Http.HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
 
+    public UserApi User { get; }
+
+    public DefaultApi Default { get; }
+
     // The client sends its requests with httpClient. A null httpClient is created here and disposed with the client.
     public ReservedWordsClient(ClientOptions options, global::System.Net.Http.HttpClient? httpClient = null)
     {
@@ -27,6 +32,8 @@ public sealed class ReservedWordsClient : IDisposable
         _options = options;
         _httpClient = httpClient ?? new global::System.Net.Http.HttpClient();
         _ownsHttpClient = httpClient is null;
+        User = new UserApi(this);
+        Default = new DefaultApi(this);
     }
 
     public void Dispose()

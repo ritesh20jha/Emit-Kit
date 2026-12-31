@@ -3,6 +3,7 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using Acme.PetsSdk.Resources;
 
 namespace Acme.PetsSdk;
 
@@ -20,6 +21,12 @@ public sealed class MultiTagClient : IDisposable
     private readonly global::System.Net.Http.HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
 
+    public PetsApi Pets { get; }
+
+    public AdminApi Admin { get; }
+
+    public StoreApi Store { get; }
+
     // The client sends its requests with httpClient. A null httpClient is created here and disposed with the client.
     public MultiTagClient(ClientOptions options, global::System.Net.Http.HttpClient? httpClient = null)
     {
@@ -27,6 +34,9 @@ public sealed class MultiTagClient : IDisposable
         _options = options;
         _httpClient = httpClient ?? new global::System.Net.Http.HttpClient();
         _ownsHttpClient = httpClient is null;
+        Pets = new PetsApi(this);
+        Admin = new AdminApi(this);
+        Store = new StoreApi(this);
     }
 
     public void Dispose()
