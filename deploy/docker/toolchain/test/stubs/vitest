@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stub vitest: logs argv to $STUB_LOG when set (argv[0] name, one arg per line, then ---), records the VITEST_* env
+# into $STUB_VITEST_ENV when set, prints STUB_VITEST_OUTPUT (printf %b escapes), exits STUB_VITEST_EXIT.
+[ -z "${STUB_LOG:-}" ] || printf '%s\n' "$(basename "$0")" "$@" '---' >> "$STUB_LOG"
+[ -z "${STUB_VITEST_ENV:-}" ] || env | grep '^VITEST_' > "$STUB_VITEST_ENV"
+printf '%b' "${STUB_VITEST_OUTPUT:-}"
+exit "${STUB_VITEST_EXIT:-0}"

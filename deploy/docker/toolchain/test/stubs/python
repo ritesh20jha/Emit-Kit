@@ -1,0 +1,6 @@
+#!/bin/sh
+# Stub python: logs argv to $STUB_LOG when set (argv[0] name, one arg per line, then ---). Like pytest it writes
+# .pytest_cache/x in its cwd, then exits STUB_PYTEST_EXIT.
+[ -z "${STUB_LOG:-}" ] || printf '%s\n' "$(basename "$0")" "$@" '---' >> "$STUB_LOG"
+mkdir -p .pytest_cache && : > .pytest_cache/x
+exit "${STUB_PYTEST_EXIT:-0}"

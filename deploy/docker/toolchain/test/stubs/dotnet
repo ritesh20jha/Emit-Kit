@@ -1,4 +1,12 @@
 #!/bin/sh
 # Stub dotnet: logs argv to $STUB_LOG when set (argv[0] name, one arg per line, then ---), exits STUB_DOTNET_EXIT.
+# `dotnet test` exits STUB_DOTNET_TEST_EXIT instead. `dotnet build` creates bin/ and obj/ in its cwd when
+# STUB_DOTNET_MAKE_OUTPUT is set, as a real build does.
 [ -z "${STUB_LOG:-}" ] || printf '%s\n' "$(basename "$0")" "$@" '---' >> "$STUB_LOG"
+if [ "${1:-}" = build ] && [ -n "${STUB_DOTNET_MAKE_OUTPUT:-}" ]; then
+  mkdir -p bin obj && : > bin/Demo.dll && : > obj/project.assets.json
+fi
+if [ "${1:-}" = test ]; then
+  exit "${STUB_DOTNET_TEST_EXIT:-0}"
+fi
 exit "${STUB_DOTNET_EXIT:-0}"

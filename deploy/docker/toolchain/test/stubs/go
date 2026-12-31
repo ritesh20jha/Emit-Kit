@@ -1,4 +1,9 @@
 #!/bin/sh
 # Stub go: logs argv to $STUB_LOG when set (argv[0] name, one arg per line, then ---), exits STUB_GO_EXIT.
+# `go test` exits STUB_GO_TEST_EXIT instead, and lists $GOCACHE into $STUB_GO_TEST_CACHE when that is set.
 [ -z "${STUB_LOG:-}" ] || printf '%s\n' "$(basename "$0")" "$@" '---' >> "$STUB_LOG"
+if [ "${1:-}" = test ]; then
+  [ -z "${STUB_GO_TEST_CACHE:-}" ] || ls -A "$GOCACHE" > "$STUB_GO_TEST_CACHE"
+  exit "${STUB_GO_TEST_EXIT:-0}"
+fi
 exit "${STUB_GO_EXIT:-0}"
