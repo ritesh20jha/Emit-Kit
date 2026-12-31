@@ -23,12 +23,17 @@ public final class GoSdkGenerator implements Generator {
     // Built per call: the overrides come with the context.
     Templates templates = Templates.forGenerator(templateName(), ctx.templateOverrides());
     String root = sdkRoot(ctx.outputDir());
+    GoTypeRenderer types = new GoTypeRenderer(model, view);
     return List.of(
         new GeneratedFile(root + "go.mod", templates.render("go.mod", view), FileKind.GENERATED),
         new GeneratedFile(
             root + "client.go", templates.render("client.go", view), FileKind.GENERATED),
         new GeneratedFile(
             root + "errors.go", templates.render("errors.go", view), FileKind.GENERATED),
+        new GeneratedFile(
+            root + "models.go",
+            templates.render("models.go", types.models(view.packageName())),
+            FileKind.GENERATED),
         new GeneratedFile(
             root + "custom/doc.go", templates.render("custom-doc.go", view), FileKind.CUSTOM_STUB),
         new GeneratedFile(
