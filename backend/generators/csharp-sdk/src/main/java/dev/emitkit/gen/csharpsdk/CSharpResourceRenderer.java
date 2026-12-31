@@ -123,20 +123,24 @@ final class CSharpResourceRenderer {
 
   private CSharpResourceRenderer() {}
 
-  /** The resource classes of the API, grouped by the type name of their tag, in document order. */
+  /**
+   * The resource classes of the API, in document order of their first operation. Tags whose type
+   * names differ only in case share one class, spelled as the first of their tags.
+   */
   static List<Group> groups(ApiModel model, String clientName) {
     Map<String, List<Operation>> byType = new LinkedHashMap<>();
     for (Operation op : model.operations()) {
-      byType.computeIfAbsent(CSharpNames.typeName(op.tag()), k -> new ArrayList<>()).add(op);
+      String key = CSharpNames.typeName(op.tag()).toLowerCase(Locale.ROOT);
+      byType.computeIfAbsent(key, k -> new ArrayList<>()).add(op);
     }
     Set<String> properties = new HashSet<>();
     List<Group> groups = new ArrayList<>();
-    for (var entry : byType.entrySet()) {
-      String type = entry.getKey();
+    for (List<Operation> ops : byType.values()) {
+      String type = CSharpNames.typeName(ops.get(0).tag());
       String base = CLIENT_MEMBERS.contains(type) || type.equals(clientName) ? type + "Api" : type;
       String property = CSharpNames.unique(base, Set.of(), properties);
       List<Operation> operations =
-          entry.getValue().stream().sorted(Comparator.comparing(Operation::operationId)).toList();
+          ops.stream().sorted(Comparator.comparing(Operation::operationId)).toList();
       groups.add(new Group(type + "Api", property, operations));
     }
     return groups;

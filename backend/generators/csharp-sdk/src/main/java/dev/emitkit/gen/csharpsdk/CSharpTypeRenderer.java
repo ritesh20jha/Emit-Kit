@@ -6,7 +6,6 @@ import dev.emitkit.spec.model.ArraySchema;
 import dev.emitkit.spec.model.EnumSchema;
 import dev.emitkit.spec.model.ObjectSchema;
 import dev.emitkit.spec.model.OneOfSchema;
-import dev.emitkit.spec.model.Operation;
 import dev.emitkit.spec.model.PrimitiveSchema;
 import dev.emitkit.spec.model.PrimitiveType;
 import dev.emitkit.spec.model.RefSchema;
@@ -22,6 +21,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
@@ -135,7 +135,12 @@ final class CSharpTypeRenderer {
 
   private final Map<String, Schema> schemas;
   private final String namespace;
-  private final Set<String> taken = new HashSet<>();
+
+  /**
+   * Every type name in use, compared without case: names that differ only in case would collide as
+   * file names on a case-insensitive file system.
+   */
+  private final Set<String> taken = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
 
   /** Top-level schema name to the C# type that declares it. Holds the named schemas only. */
   private final Map<String, String> namedTypes = new HashMap<>();
@@ -170,8 +175,8 @@ final class CSharpTypeRenderer {
     this.schemas = model.schemas();
     this.namespace = namespace;
     taken.add(clientName);
-    for (Operation operation : model.operations()) {
-      taken.add(CSharpNames.typeName(operation.tag()) + "Api");
+    for (CSharpResourceRenderer.Group group : CSharpResourceRenderer.groups(model, clientName)) {
+      taken.add(group.className());
     }
     for (var entry : schemas.entrySet()) {
       if (entry.getValue() instanceof OneOfSchema u) {
@@ -191,6 +196,32 @@ final class CSharpTypeRenderer {
     }
     for (String union : unions.keySet()) {
       converterNames.put(union, claim(namedTypes.get(union) + "Converter"));
+    }
+    // Each inline type is named by the schema that declares its property, in document order, so
+    // that
+    // an operation or a child schema that reaches a base's property first cannot rename it.
+    for (var entry : schemas.entrySet()) {
+      String owner = namedTypes.get(entry.getKey());
+      if (owner != null) {
+        nameOwnProperties(owner, entry.getValue());
+      }
+    }
+  }
+
+  /**
+   * Renders the types of the properties that {@code schema} declares itself, named after {@code
+   * owner}.
+   */
+  private void nameOwnProperties(String owner, Schema schema) {
+    switch (schema) {
+      case ObjectSchema o ->
+          o.properties()
+              .forEach((raw, property) -> type(property, owner + CSharpNames.typeName(raw)));
+      case AllOfSchema a ->
+          a.parts().stream()
+              .filter(part -> !(part instanceof RefSchema))
+              .forEach(part -> nameOwnProperties(owner, part));
+      default -> {}
     }
   }
 

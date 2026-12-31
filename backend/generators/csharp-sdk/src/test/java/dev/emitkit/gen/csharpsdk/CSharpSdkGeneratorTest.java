@@ -1160,6 +1160,97 @@ class CSharpSdkGeneratorTest {
     assertThat(content(files, ROOT + "PetsClient.cs")).doesNotContain("Resources");
   }
 
+  @Test
+  void schemaNamesThatDifferOnlyInCaseGetDistinctTypes() {
+    List<GeneratedFile> files =
+        generate(
+            ordered(
+                "Metadata", object(Map.of("a", string(false))),
+                "MetaData", object(Map.of("b", string(false)))));
+    assertThat(relativePaths(files)).contains("Models/Metadata.cs", "Models/MetaDataModel.cs");
+    assertThat(content(files, ROOT + "Models/MetaDataModel.cs"))
+        .contains("public sealed record MetaDataModel");
+  }
+
+  @Test
+  void tagNamesThatDifferOnlyInCaseShareOneResourceClass() {
+    List<GeneratedFile> files =
+        generate(
+            Map.of(),
+            operation("listHooks", "GET", "/a", "Webhooks", List.of(), null, null),
+            operation("getHook", "GET", "/b", "WebHooks", List.of(), null, null));
+    assertThat(relativePaths(files))
+        .filteredOn(p -> p.startsWith("Resources/"))
+        .containsExactly("Resources/WebhooksApi.cs");
+    assertThat(content(files, ROOT + "Resources/WebhooksApi.cs"))
+        .contains("ListHooksAsync(", "GetHookAsync(");
+    assertThat(content(files, ROOT + "PetsClient.cs"))
+        .contains("public WebhooksApi Webhooks { get; }")
+        .doesNotContain("WebHooks");
+  }
+
+  @Test
+  void anInlineTypeOfABaseIsNamedByTheBaseNotByAnOperationThatExtendsIt() {
+    Schema page = object(Map.of("meta", object(Map.of("total", integer("int32")))));
+    Schema response =
+        new AllOfSchema(
+            List.of(
+                ref("Page"), object(Map.of("data", new ArraySchema(string(false), false, null)))),
+            false,
+            null);
+    List<GeneratedFile> files =
+        generate(
+            Map.of("Page", page),
+            operation(
+                "listUsers",
+                "GET",
+                "/users",
+                "users",
+                List.of(),
+                null,
+                new Response("200", "ok", response)));
+    assertThat(relativePaths(files))
+        .contains("Models/PageMeta.cs")
+        .doesNotContain("Models/ListUsersResponseMeta.cs");
+    assertThat(content(files, ROOT + "Models/Page.cs"))
+        .contains("public PageMeta? Meta { get; init; }");
+  }
+
+  @Test
+  void aBaseIsNamedItsOwnInlineTypesEvenWhenAChildComesFirst() {
+    Schema base = object(Map.of("meta", object(Map.of("total", integer("int32")))));
+    Schema child =
+        new AllOfSchema(List.of(ref("Base"), object(Map.of("extra", string(false)))), false, null);
+    List<GeneratedFile> files = generate(ordered("Child", child, "Base", base));
+    assertThat(relativePaths(files))
+        .contains("Models/BaseMeta.cs")
+        .doesNotContain("Models/ChildMeta.cs");
+    assertThat(content(files, ROOT + "Models/Child.cs"))
+        .contains("public BaseMeta? Meta { get; init; }");
+  }
+
+  @Test
+  void requiredNullableQueryAndHeaderAreNullableAndNullablePathIsNot() {
+    Schema nullableId = new PrimitiveSchema(PrimitiveType.INTEGER, "int64", true, null);
+    Schema nullableText = new PrimitiveSchema(PrimitiveType.STRING, null, true, null);
+    Schema nullableInt = new PrimitiveSchema(PrimitiveType.INTEGER, "int32", true, null);
+    List<Parameter> params =
+        List.of(
+            param("id", ParamLocation.PATH, true, nullableId),
+            param("q", ParamLocation.QUERY, true, nullableText),
+            param("X-Id", ParamLocation.HEADER, true, nullableInt));
+    assertThat(
+            content(
+                generate(
+                    Map.of(),
+                    operation("getItem", "GET", "/items/{id}", "pets", params, null, null)),
+                ROOT + "Resources/PetsApi.cs"))
+        .contains(
+            "public Task GetItemAsync(long id, string? q, int? xId, CancellationToken cancellationToken = default)",
+            "[new(\"q\", q)]",
+            "if (xId is not null)");
+  }
+
   /**
    * A hand-built operation whose tag and parameters the tests choose; the response has no schema
    * when null.

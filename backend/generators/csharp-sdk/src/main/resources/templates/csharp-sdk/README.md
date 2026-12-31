@@ -27,8 +27,9 @@ A model file is rendered once for each type it declares: a named schema, or an i
 string enum named after its owner and property. A polymorphic union's file also holds its converter.
 
 A resource file holds the operations of one tag; an untagged operation is in `DefaultApi`. Each method
-takes the path, query, header and cookie parameters, then the JSON request body, then the optional
-arguments, and returns the 2xx response, if any. The client has one property per resource class.
+takes its required parameters, then a required body, then an optional body, then its optional
+parameters, then the cancellation token. It returns the 2xx response, if any. The client has one
+property per resource class.
 
 ## Context variables
 
