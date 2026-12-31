@@ -520,16 +520,16 @@ class GoSdkGeneratorTest {
   }
 
   @Test
-  void hundredSchemasWithFiftyRequiredReferencesEachAreGeneratedQuickly() {
+  void twoHundredSchemasWithAHundredRequiredReferencesEachAreGeneratedQuickly() {
     Map<String, Schema> schemas = new LinkedHashMap<>();
-    for (int i = 0; i < 100; i++) {
+    for (int i = 0; i < 200; i++) {
       Map<String, Schema> props = new LinkedHashMap<>();
-      for (int j = 0; j < 50; j++) {
-        props.put("r" + j, ref("Thing" + ((i + j + 1) % 100)));
+      for (int j = 0; j < 100; j++) {
+        props.put("r" + j, ref("Thing" + ((i + j + 1) % 200)));
       }
       schemas.put("Thing" + i, object(props, props.keySet().toArray(String[]::new)));
     }
-    assertThat(modelsWithin(modelOf(schemas), Duration.ofSeconds(10)))
+    assertThat(modelsWithin(modelOf(schemas), Duration.ofSeconds(30)))
         .contains("type Thing0 struct");
   }
 
