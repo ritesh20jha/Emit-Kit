@@ -138,6 +138,15 @@ class TypescriptSdkTestsTest {
     }
   }
 
+  @Test
+  void aSpecWithNoOperationsEmitsNoTestFiles() {
+    var files = generate(FixtureSpecs.load("no-operations"), true);
+    assertThat(files)
+        .noneMatch(f -> TestPaths.isTestFile(f.path().substring(".emitkit/".length())));
+    assertThat(files).noneMatch(f -> f.path().contains("/test/"));
+    assertThat(content(files, "src/client.ts")).isNotEmpty();
+  }
+
   /** The generated test files and package.json of {@code model}, with tests on. */
   private List<GeneratedFile> testFiles(ApiModel model) {
     return generate(model, true).stream()

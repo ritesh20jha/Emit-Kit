@@ -122,6 +122,15 @@ class PythonSdkTestsTest {
     }
   }
 
+  @Test
+  void aSpecWithNoOperationsEmitsNoTestFiles() {
+    var files = generate(FixtureSpecs.load("no-operations"), true);
+    assertThat(files)
+        .noneMatch(f -> TestPaths.isTestFile(f.path().substring(".emitkit/".length())));
+    assertThat(files).noneMatch(f -> f.path().contains("/tests/"));
+    assertThat(files).anyMatch(f -> f.path().endsWith("/pyproject.toml"));
+  }
+
   /** The named golden fixture: apikeys is a python-sdk spec of its own, the others are shared. */
   private static ApiModel fixture(String name) {
     return name.equals("apikeys") ? localSpec(name) : FixtureSpecs.load(name);

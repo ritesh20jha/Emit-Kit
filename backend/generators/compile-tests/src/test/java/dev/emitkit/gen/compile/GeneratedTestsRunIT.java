@@ -34,6 +34,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /**
@@ -124,9 +125,8 @@ class GeneratedTestsRunIT {
             .findFirst()
             .orElseThrow(() -> new AssertionError("no vitest entry in the report"));
     assertThat(vitest.exitCode()).as(vitest.output()).isNotZero();
-    // vitest also prints the titles of passing tests, so only a FAIL line names a failure: exactly
-    // one,
-    // for the broken test in the broken file.
+    // vitest also prints the titles of passing tests, so only a FAIL line names a failure:
+    // exactly one, for the broken test in the broken file.
     List<String> failures =
         vitest.output().lines().filter(line -> line.strip().startsWith("FAIL ")).toList();
     assertThat(failures).as(vitest.output()).hasSize(1);
@@ -134,6 +134,25 @@ class GeneratedTestsRunIT {
         .as(vitest.output())
         .contains("test/pets.test.ts > ")
         .endsWith(title);
+  }
+
+  /** A spec with no operations emits no test files, so no language is listed, and checks pass. */
+  @ParameterizedTest(name = "{0} with no operations")
+  @EnumSource(
+      value = GeneratorId.class,
+      names = {"TS_SDK", "PY_SDK", "JAVA_SDK"})
+  void aSpecWithNoOperationsEmitsNoTests_andTheChecksPass(GeneratorId gen) {
+    Subject subject = SUBJECTS.get(gen);
+    List<GeneratedFile> files = generate(gen, FixtureSpecs.load("no-operations"));
+    assertThat(testLanguages(files)).isEmpty();
+
+    ToolchainContainer.Report report = toolchain.check(files, Set.of(subject.language()), Set.of());
+    assertThat(report.results()).isNotEmpty();
+    assertThat(report.results())
+        .allSatisfy(result ->
+            assertThat(result.exitCode())
+                .as(result.tool() + " in " + result.dir() + "\n" + result.output())
+                .isZero());
   }
 
   /** The output-relative test languages: a language is listed once any of its files is a test. */
