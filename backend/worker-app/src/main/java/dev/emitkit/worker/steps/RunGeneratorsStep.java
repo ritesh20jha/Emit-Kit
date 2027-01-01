@@ -10,14 +10,21 @@ import dev.emitkit.common.secret.SecretCipher;
 import dev.emitkit.common.secret.SecretContext;
 import dev.emitkit.domain.FeatureFlags;
 import dev.emitkit.domain.GenerationRun;
+import dev.emitkit.domain.GenerationRunRepository;
+import dev.emitkit.domain.LintResult;
+import dev.emitkit.domain.LintResultRepository;
 import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectConfig;
 import dev.emitkit.domain.ProjectPublishTargetRepository;
 import dev.emitkit.domain.PublishGenerator;
+import dev.emitkit.domain.Severity;
 import dev.emitkit.domain.SpecSnapshot;
 import dev.emitkit.domain.SpecSnapshotRepository;
 import dev.emitkit.domain.SpecSource;
 import dev.emitkit.domain.StepName;
+import dev.emitkit.domain.TemplateFinding;
+import dev.emitkit.domain.TemplateOverrideSummary;
+import dev.emitkit.domain.TemplateOverridesOutput;
 import dev.emitkit.gen.core.DocsAiAssistant;
 import dev.emitkit.gen.core.GeneratedFile;
 import dev.emitkit.gen.core.Generator;
@@ -25,6 +32,8 @@ import dev.emitkit.gen.core.GeneratorContext;
 import dev.emitkit.gen.core.GeneratorId;
 import dev.emitkit.gen.core.GeneratorOptions;
 import dev.emitkit.gen.core.PackageNames;
+import dev.emitkit.gen.core.TemplateOverrides;
+import dev.emitkit.spec.lint.LintIssue;
 import dev.emitkit.spec.model.ApiModel;
 import dev.emitkit.spec.model.ApiModelJson;
 import dev.emitkit.worker.pipeline.CancelledException;
@@ -45,7 +54,10 @@ import java.util.concurrent.Future;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Runs the selected generators in parallel and writes their files to the work dir (spec v1 §5.1
@@ -64,6 +76,9 @@ public final class RunGeneratorsStep implements PipelineStep {
   private final ChatModelFactory chatModels;
   private final FeatureFlags flags;
   private final ProjectPublishTargetRepository targets;
+  private final GenerationRunRepository runs;
+  private final LintResultRepository lintResults;
+  private final TransactionTemplate transactions;
 
   @Autowired
   public RunGeneratorsStep(
@@ -73,7 +88,10 @@ public final class RunGeneratorsStep implements PipelineStep {
       SecretCipher cipher,
       ChatModelFactory chatModels,
       FeatureFlags flags,
-      ProjectPublishTargetRepository targets) {
+      ProjectPublishTargetRepository targets,
+      GenerationRunRepository runs,
+      LintResultRepository lintResults,
+      PlatformTransactionManager transactionManager) {
     this.registry = registry;
     this.snapshots = snapshots;
     this.workDir = workDir;
@@ -81,6 +99,9 @@ public final class RunGeneratorsStep implements PipelineStep {
     this.chatModels = chatModels;
     this.flags = flags;
     this.targets = targets;
+    this.runs = runs;
+    this.lintResults = lintResults;
+    this.transactions = new TransactionTemplate(transactionManager);
   }
 
   @Override
@@ -98,6 +119,7 @@ public final class RunGeneratorsStep implements PipelineStep {
     Optional<DocsAiAssistant> ai =
         selected.contains(GeneratorId.DOCS) ? assistant(config, ctx.log()) : Optional.empty();
     String outputDir = OutputLayout.outputDir(config.getOutputDir(), ctx.source());
+    TemplateOverrides overrides = templateOverrides(ctx);
     GeneratorContext generatorCtx =
         new GeneratorContext(
                 outputDir,
@@ -105,17 +127,111 @@ public final class RunGeneratorsStep implements PipelineStep {
                 names(ctx.project(), config, ctx.source()),
                 config.getSdkLanguages(),
                 ai)
-            .withOptions(options(ctx.project(), config, run));
+            .withOptions(options(ctx.project(), config, run))
+            .withTemplateOverrides(overrides);
     List<GeneratedFile> files = generate(selected, model, generatorCtx, ctx);
+    TemplateOverridesOutput overridesOutput = null;
+    if (!overrides.entries().isEmpty()) {
+      overridesOutput = templateOverridesOutput(overrides, selected);
+      if (!storeTemplateFindings(run.getId(), overridesOutput.findings())) {
+        return new StepResult.Park();
+      }
+    }
     if (!ctx.source().isDefault()) {
       files = withinSourceDir(files, outputDir, ctx.log());
     }
     String generationId = Ids.newUlid();
     workDir.write(run.getId(), generationId, files);
-    return new StepResult.Continue(new Output(files.size(), generationId));
+    return new StepResult.Continue(new Output(files.size(), generationId, overridesOutput));
   }
 
-  public record Output(int fileCount, String generationId) {}
+  /**
+   * What the step saved. {@code templateOverrides} is null when the run had no template overrides.
+   */
+  public record Output(
+      int fileCount, String generationId, @Nullable TemplateOverridesOutput templateOverrides) {
+
+    public Output(int fileCount, String generationId) {
+      this(fileCount, generationId, null);
+    }
+  }
+
+  /** The overrides FETCH_SPEC read at the run's commit. None when the flag was off. */
+  private static TemplateOverrides templateOverrides(RunContext ctx) {
+    return ctx.output(StepName.FETCH_SPEC, FetchOutput.class)
+        .map(FetchOutput::templateOverrides)
+        .filter(templates -> !templates.isEmpty())
+        .map(TemplateOverrides::fromRepoFiles)
+        .orElse(TemplateOverrides.NONE);
+  }
+
+  /**
+   * A summary of every override, and a finding for each selected generator whose override declares
+   * an outdated contract. An override of a generator that is not selected is summarized, with no
+   * finding.
+   */
+  private TemplateOverridesOutput templateOverridesOutput(
+      TemplateOverrides overrides, List<GeneratorId> selected) {
+    List<TemplateFinding> findings =
+        selected.stream()
+            .map(registry::require)
+            .flatMap(g ->
+                overrides.contractFindings(g.templateName(), g.templateContractVersion()).stream())
+            .map(RunGeneratorsStep::templateFinding)
+            .toList();
+    Set<String> outdated = findings.stream().map(TemplateFinding::path).collect(Collectors.toSet());
+    List<TemplateOverrideSummary> summaries =
+        overrides.entries().stream()
+            .map(e ->
+                new TemplateOverrideSummary(
+                    e.generator(),
+                    e.template(),
+                    e.path(),
+                    e.contractVersion(),
+                    outdated.contains(e.path())))
+            .toList();
+    return new TemplateOverridesOutput(summaries, findings);
+  }
+
+  private static TemplateFinding templateFinding(LintIssue issue) {
+    return new TemplateFinding(
+        issue.ruleId(), issue.severity().name(), issue.jsonPath(), issue.line(), issue.message());
+  }
+
+  /**
+   * In one transaction: replaces the run's template-contract findings with {@code findings}. A
+   * retry does not count them twice, and the findings of other rules stay. Returns false, and
+   * writes nothing, if the run has become terminal.
+   */
+  private boolean storeTemplateFindings(String runId, List<TemplateFinding> findings) {
+    Boolean stored =
+        transactions.execute(tx ->
+            runs.findByIdForUpdate(runId)
+                .filter(run -> !run.getStatus().isTerminal())
+                .map(run -> {
+                  lintResults.deleteByRunIdAndRuleId(runId, TemplateOverrides.OUTDATED_RULE);
+                  lintResults.saveAll(
+                      findings.stream().map(finding -> lintResult(runId, finding)).toList());
+                  return true;
+                })
+                .orElse(false));
+    return Boolean.TRUE.equals(stored);
+  }
+
+  /** The stored finding: the domain severity by name, and the line appended to the message. */
+  private static LintResult lintResult(String runId, TemplateFinding finding) {
+    String message =
+        finding.line() == null
+            ? finding.message()
+            : finding.message() + " (line " + finding.line() + ")";
+    return new LintResult(
+        null,
+        runId,
+        finding.ruleId(),
+        Severity.valueOf(finding.severity()),
+        finding.path(),
+        message);
+  }
 
   private ApiModel apiModel(GenerationRun run) {
     SpecSnapshot snapshot =

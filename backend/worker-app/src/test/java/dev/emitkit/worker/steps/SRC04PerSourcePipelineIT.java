@@ -16,6 +16,7 @@ import dev.emitkit.domain.DomainEventPublisher;
 import dev.emitkit.domain.FeatureFlags;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunRepository;
+import dev.emitkit.domain.LintResultRepository;
 import dev.emitkit.domain.Organization;
 import dev.emitkit.domain.OrganizationRepository;
 import dev.emitkit.domain.OutputKind;
@@ -647,7 +648,10 @@ class SRC04PerSourcePipelineIT {
         mock(SecretCipher.class),
         new ChatModelFactory(new AiProperties("gemini-test", Duration.ofSeconds(30), 1)),
         mock(FeatureFlags.class),
-        mock(ProjectPublishTargetRepository.class));
+        mock(ProjectPublishTargetRepository.class),
+        runs,
+        mock(LintResultRepository.class),
+        mock(PlatformTransactionManager.class));
   }
 
   private RunContext generationContext(GenerationRun run, SpecSource source, RunLogger log) {
