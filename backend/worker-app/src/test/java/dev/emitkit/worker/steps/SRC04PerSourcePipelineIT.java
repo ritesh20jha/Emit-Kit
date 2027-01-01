@@ -233,7 +233,7 @@ class SRC04PerSourcePipelineIT {
     GenerationRun run = queueRun(billing, T1);
 
     StepResult fetched =
-        new FetchSpecStep(runs, transactions)
+        new FetchSpecStep(runs, transactions, mock(FeatureFlags.class))
             .execute(context(reload(run.getId()), billing, () -> vcs));
 
     // FETCH_SPEC records the branch head commit, not the blob sha of the file.
@@ -405,7 +405,7 @@ class SRC04PerSourcePipelineIT {
 
     // The supplier throws, so any VCS use fails the test.
     StepResult result =
-        new FetchSpecStep(runs, transactions)
+        new FetchSpecStep(runs, transactions, mock(FeatureFlags.class))
             .execute(
                 new RunContext(
                     reload(run.getId()),
@@ -726,7 +726,7 @@ class SRC04PerSourcePipelineIT {
    */
   private StepResult calcVersion(GenerationRun run, SpecSource source) throws Exception {
     String id = run.getId();
-    runStep(new FetchSpecStep(runs, transactions), id, source);
+    runStep(new FetchSpecStep(runs, transactions, mock(FeatureFlags.class)), id, source);
     runStep(new ParseSpecStep(runs, snapshots, transactions), id, source);
     runStep(new DiffSpecStep(runs, snapshots, transactions), id, source);
     return runStep(new CalcVersionStep(runs, snapshots, sdkVersions, transactions), id, source);
@@ -787,7 +787,7 @@ class SRC04PerSourcePipelineIT {
   /** A runner with the three real steps and scripted no-op steps for the other ten. */
   private PipelineRunner runner() {
     List<PipelineStep> steps = new ArrayList<>();
-    steps.add(new FetchSpecStep(runs, transactions));
+    steps.add(new FetchSpecStep(runs, transactions, mock(FeatureFlags.class)));
     steps.add(new ParseSpecStep(runs, snapshots, transactions));
     steps.add(new DiffSpecStep(runs, snapshots, transactions));
     for (StepName name : StepName.values()) {
