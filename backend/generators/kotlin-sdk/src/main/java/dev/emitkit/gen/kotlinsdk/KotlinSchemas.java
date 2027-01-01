@@ -48,6 +48,22 @@ final class KotlinSchemas {
     return inner;
   }
 
+  /**
+   * The schema that {@code schema} stands for once its allOf wrappers and the refs to top-level
+   * names are followed. Null when those refs form a cycle.
+   */
+  Schema resolve(Schema schema) {
+    Set<String> seen = new HashSet<>();
+    Schema current = unwrap(schema);
+    while (current instanceof RefSchema ref) {
+      if (!seen.add(ref.name())) {
+        return null;
+      }
+      current = unwrap(find(ref.name()));
+    }
+    return current;
+  }
+
   /** Whether a schema becomes a data class: an object or allOf with at least one property. */
   boolean isRecord(Schema schema) {
     return switch (schema) {

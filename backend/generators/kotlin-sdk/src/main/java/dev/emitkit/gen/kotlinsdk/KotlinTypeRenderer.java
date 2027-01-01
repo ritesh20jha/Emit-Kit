@@ -51,6 +51,17 @@ final class KotlinTypeRenderer {
   /** A model file: its simple name and its full text. */
   record ModelFile(String name, String content) {}
 
+  /**
+   * A type at one use: its Kotlin name without the {@code ?}, and whether the use is nullable, so
+   * that a caller can make a required value non-null or an optional one nullable.
+   */
+  record Typed(String name, boolean nullable) {
+    /** The type as a declaration takes it, with {@code ?} when it is nullable. */
+    String text() {
+      return nullable ? name + "?" : name;
+    }
+  }
+
   /** A type to render: its raw schema name, or null when inline, its Kotlin name and schema. */
   private record Pending(String raw, String name, Schema schema) {}
 
@@ -162,7 +173,12 @@ final class KotlinTypeRenderer {
    * Each call on an inline schema makes a new type, so call it once per use.
    */
   String type(Schema schema, String hint, Set<String> imports) {
-    return type(schema, hint, new Use(imports, null));
+    return typed(schema, hint, imports).text();
+  }
+
+  /** {@link #type} as its name and nullability, so that a caller can change the nullability. */
+  Typed typed(Schema schema, String hint, Set<String> imports) {
+    return new Typed(typeBody(schema, hint, new Use(imports, null)), nullable(schema));
   }
 
   /**
@@ -211,7 +227,7 @@ final class KotlinTypeRenderer {
       boolean optional = !props.required().contains(raw) || nullable(property);
       String type =
           typeBody(property, name + KotlinNames.typeName(raw), use) + (optional ? "?" : "");
-      String member = unique(KotlinNames.memberName(raw), members);
+      String member = KotlinNames.unique(KotlinNames.memberName(raw), members);
       boolean hasSerialName = !member.replace("`", "").equals(raw);
       if (hasSerialName) {
         fileImports.add(SERIAL_NAME);
@@ -269,7 +285,7 @@ final class KotlinTypeRenderer {
       entries.add(
           new EnumEntry(
               KotlinNames.literal(raw),
-              unique(KotlinNames.typeName(raw), used),
+              KotlinNames.unique(KotlinNames.typeName(raw), used),
               i == values.size() - 1));
     }
     var view = new EnumView(modelPackage, List.of(SERIAL_NAME, SERIALIZABLE), name, entries);
@@ -456,18 +472,6 @@ final class KotlinTypeRenderer {
     String unique = KotlinNames.safeTypeName(name, taken);
     taken.add(unique);
     return unique;
-  }
-
-  /**
-   * {@code member} made unique among {@code used}: an underscore is added until the name, without
-   * backticks, is new. A keyword is backticked again.
-   */
-  private String unique(String member, Set<String> used) {
-    String bare = member.replace("`", "");
-    while (!used.add(bare)) {
-      bare += "_";
-    }
-    return KotlinNames.backtickIfKeyword(bare);
   }
 
   /** The imports of a file, without the models of its own package, which need none. */

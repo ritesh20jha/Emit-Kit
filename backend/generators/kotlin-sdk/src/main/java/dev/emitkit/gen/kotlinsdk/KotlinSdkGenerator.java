@@ -64,6 +64,14 @@ public final class KotlinSdkGenerator implements Generator {
                     root + "README.md", templates.render("README.md", view), FileKind.GENERATED)));
     KotlinTypeRenderer types =
         new KotlinTypeRenderer(model, view.packageName(), view.clientName(), templates);
+    // The resources name the inline types of their operations, so they come before the models.
+    for (KotlinResourceRenderer.ResourceFile file :
+        KotlinResourceRenderer.files(
+            model, view.packageName(), view.clientName(), types, templates)) {
+      files.add(
+          new GeneratedFile(
+              src + "resources/" + file.name() + ".kt", file.content(), FileKind.GENERATED));
+    }
     for (KotlinTypeRenderer.ModelFile file : types.files()) {
       files.add(
           new GeneratedFile(

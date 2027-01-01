@@ -1242,6 +1242,433 @@ class KotlinSdkGeneratorTest {
     assertSealedPet(List.of(postWithBody(ref("Wide"))), schemas);
   }
 
+  // Resources and client properties
+
+  private static final String PETS = SRC + "resources/PetsApi.kt";
+
+  @Test
+  void operationIsASuspendFunction() {
+    assertThat(content("petstore", PETS))
+        .contains(
+            "suspend fun getPetById(petId: Long): Pet",
+            "suspend fun listPets(limit: Int? = null): List<Pet> {");
+  }
+
+  @Test
+  void requiredBodyIsPositionalAndNoResponseHasNoReturnType() {
+    assertThat(content("petstore", PETS)).contains("suspend fun createPet(body: Pet) {");
+  }
+
+  @Test
+  void resourceClassIsInternallyConstructedWithTheClient() {
+    assertThat(content("petstore", PETS))
+        .startsWith("package com.acme.petskt.resources\n")
+        .contains(
+            "class PetsApi internal constructor(",
+            "    private val client: PetstoreClient,",
+            ") {");
+  }
+
+  @Test
+  void pathParamIsPathEncoded() {
+    assertThat(content("petstore", PETS))
+        .contains(
+            "\"/pets/${petId.toString().encodeURLPathPart()}\"",
+            "import io.ktor.http.encodeURLPathPart");
+  }
+
+  @Test
+  void pathTextIsEscapedAsAKotlinTemplate() {
+    ApiModel model =
+        model(
+            List.of(
+                op(
+                    "pets",
+                    "get",
+                    "get",
+                    "/a $b/\"x\"/{id}",
+                    List.of(param("id", ParamLocation.PATH, true, integer())),
+                    null,
+                    Map.of())),
+            Map.of());
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "resources/PetsApi.kt"))
+        .contains("\"/a \\$b/\\\"x\\\"/${id.toString().encodeURLPathPart()}\"");
+  }
+
+  @Test
+  void placeholderWithoutAParameterFailsGeneration() {
+    ApiModel model =
+        model(
+            List.of(op("pets", "get", "get", "/x/{missing}", List.of(), null, Map.of())), Map.of());
+
+    assertThatThrownBy(() -> generator.generate(model, ctx()))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("missing");
+  }
+
+  @Test
+  void enumParameterSendsItsWireValue() {
+    assertThat(content("enums", SRC + "resources/DefaultApi.kt"))
+        .contains("\"color\" to color?.toString()", "color: Color? = null");
+  }
+
+  @Test
+  void listParameterIsSentAsCommaSeparatedValues() {
+    assertThat(content("params", SRC + "resources/SearchApi.kt"))
+        .contains("\"tags\" to tags.joinToString(\",\")", "tags: List<String>,");
+  }
+
+  @Test
+  void objectParameterIsSentAsJson() {
+    assertThat(content("params", SRC + "resources/SearchApi.kt"))
+        .contains(
+            "\"filter\" to filter?.let { sdkJson.encodeToString(it) }",
+            "\"/filters/${sdkJson.encodeToString(filter).encodeURLPathPart()}\"",
+            "import com.acme.petskt.sdkJson",
+            "import kotlinx.serialization.encodeToString");
+  }
+
+  @Test
+  void nullOptionalValuesAreLeftOut() {
+    assertThat(content("petstore", PETS)).contains("\"limit\" to limit?.toString()");
+  }
+
+  @Test
+  void droppedHeaderNamesAreNotSent() {
+    ApiModel model =
+        model(
+            List.of(
+                op(
+                    "pets",
+                    "get",
+                    "get",
+                    "/x",
+                    List.of(
+                        param("Accept", ParamLocation.HEADER, false, string()),
+                        param("content-type", ParamLocation.HEADER, false, string()),
+                        param("Authorization", ParamLocation.HEADER, false, string())),
+                    null,
+                    Map.of())),
+            Map.of());
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "resources/PetsApi.kt"))
+        .doesNotContain("Accept", "content-type", "Authorization", "headers");
+  }
+
+  @Test
+  void repeatedParameterKeepsItsFirstDeclaration() {
+    ApiModel model =
+        model(
+            List.of(
+                op(
+                    "pets",
+                    "get",
+                    "get",
+                    "/x",
+                    List.of(
+                        param("q", ParamLocation.QUERY, false, string()),
+                        param("q", ParamLocation.QUERY, true, integer())),
+                    null,
+                    Map.of())),
+            Map.of());
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "resources/PetsApi.kt"))
+        .contains("q: String? = null")
+        .doesNotContain("Long", "q_");
+  }
+
+  @Test
+  void headerAndCookieParametersShareOneCookieHeader() {
+    ApiModel model =
+        model(
+            List.of(
+                op(
+                    "pets",
+                    "get",
+                    "get",
+                    "/x",
+                    List.of(
+                        param("X-Trace", ParamLocation.HEADER, false, string()),
+                        param("session", ParamLocation.COOKIE, true, string()),
+                        param("theme", ParamLocation.COOKIE, false, integer())),
+                    null,
+                    Map.of())),
+            Map.of());
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "resources/PetsApi.kt"))
+        .contains(
+            "\"X-Trace\" to xTrace,",
+            "\"Cookie\" to cookieHeader(\"session\" to session, \"theme\" to theme?.toString()),",
+            "import com.acme.petskt.cookieHeader");
+  }
+
+  @Test
+  void parametersNamedLikeTheBodyOrTheClientAreRenamed() {
+    ApiModel model =
+        model(
+            List.of(
+                op(
+                    "pets",
+                    "post",
+                    "post",
+                    "/x",
+                    List.of(
+                        param("body", ParamLocation.QUERY, true, string()),
+                        param("client", ParamLocation.QUERY, false, string())),
+                    new RequestBody(true, "application/json", ref("Pet")),
+                    Map.of())),
+            named("Pet", object(named("name", string()), "name")));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "resources/PetsApi.kt"))
+        .contains("body_: String,", "body: Pet,", "client_: String? = null,");
+  }
+
+  @Test
+  void jsonBodyIsSentWithItsContentTypeOnlyWhenItIsNotPlainJson() {
+    ApiModel model =
+        model(
+            List.of(
+                op(
+                    "pets",
+                    "post",
+                    "post",
+                    "/plain",
+                    List.of(),
+                    new RequestBody(true, "application/json; charset=utf-8", ref("Pet")),
+                    Map.of()),
+                op(
+                    "pets",
+                    "post",
+                    "post",
+                    "/problem",
+                    List.of(),
+                    new RequestBody(true, "application/problem+json", ref("Pet")),
+                    Map.of())),
+            named("Pet", object(named("name", string()), "name")));
+
+    String api = content(generator.generate(model, ctx()), SRC + "resources/PetsApi.kt");
+    assertThat(api)
+        .contains(
+            "import io.ktor.http.ContentType", "ContentType.parse(\"application/problem+json\")")
+        .containsOnlyOnce("ContentType.parse(");
+  }
+
+  @Test
+  void nonJsonBodyHasNoBodyParameter() {
+    ApiModel model =
+        model(
+            List.of(
+                op(
+                    "files",
+                    "put",
+                    "put",
+                    "/upload",
+                    List.of(),
+                    new RequestBody(true, "text/plain", string()),
+                    Map.of())),
+            Map.of());
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "resources/FilesApi.kt"))
+        .contains("suspend fun put() {", "send<Unit>(")
+        .doesNotContain("body:");
+  }
+
+  @Test
+  void optionalBodyIsANullableParameterWithADefault() {
+    ApiModel model =
+        model(
+            List.of(
+                op(
+                    "pets",
+                    "post",
+                    "post",
+                    "/x",
+                    List.of(),
+                    new RequestBody(false, "application/json", ref("Pet")),
+                    Map.of())),
+            named("Pet", object(named("name", string()), "name")));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "resources/PetsApi.kt"))
+        .contains("suspend fun post(body: Pet? = null) {");
+  }
+
+  @Test
+  void nullableResponseIsANullableReturnType() {
+    ApiModel model =
+        model(
+            List.of(
+                op(
+                    "pets",
+                    "fetch",
+                    "get",
+                    "/x",
+                    List.of(),
+                    null,
+                    Map.of("200", new Response("200", null, new RefSchema("Pet", true, null))))),
+            named("Pet", object(named("name", string()), "name")));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "resources/PetsApi.kt"))
+        .contains("suspend fun fetch(): Pet? {", "client.send<Unit>(", "return response.decode()");
+  }
+
+  @Test
+  void securityLiteralKeepsEmptyAlternatives() {
+    ApiModel model =
+        model(
+            List.of(
+                op(
+                    "pets",
+                    "get",
+                    "get",
+                    "/x",
+                    List.of(),
+                    null,
+                    Map.of(),
+                    List.of(List.of(), List.of("a", "b")))),
+            Map.of());
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "resources/PetsApi.kt"))
+        .contains("listOf(emptyList(), listOf(\"a\", \"b\"))");
+  }
+
+  @Test
+  void operationsWithoutRequirementsSendAnEmptyList() {
+    assertThat(content("auth-schemes", SRC + "resources/DefaultApi.kt"))
+        .contains(
+            "listOf(listOf(\"bearerAuth\"))", "listOf(listOf(\"headerKey\"))", "emptyList(),");
+  }
+
+  @Test
+  void inlineTypesAreNamedAfterTheOperation() {
+    ApiModel model =
+        model(
+            List.of(
+                op(
+                    "pets",
+                    "listThings",
+                    "get",
+                    "/x",
+                    List.of(
+                        param(
+                            "status",
+                            ParamLocation.QUERY,
+                            false,
+                            enumOf(PrimitiveType.STRING, "open", "closed"))),
+                    null,
+                    Map.of(
+                        "200", new Response("200", null, object(named("id", integer()), "id"))))),
+            Map.of());
+    var files = generator.generate(model, ctx());
+
+    assertThat(content(files, SRC + "resources/PetsApi.kt"))
+        .contains(
+            "import com.acme.petskt.model.ListThingsResponse",
+            "import com.acme.petskt.model.ListThingsStatus",
+            "status: ListThingsStatus? = null",
+            ": ListThingsResponse {");
+    assertThat(relativePaths(model))
+        .contains("model/ListThingsResponse.kt", "model/ListThingsStatus.kt");
+  }
+
+  @Test
+  void resourceFilesImportOnlyWhatTheyUse() {
+    assertThat(content("petstore", PETS)).contains("import com.acme.petskt.model.Pet");
+    assertThat(content("auth-schemes", SRC + "resources/DefaultApi.kt"))
+        .doesNotContain("com.acme.petskt.model.", "import com.acme.petskt.cookieHeader");
+  }
+
+  @Test
+  void operationsAreSortedByOperationId() {
+    String api = content("petstore", PETS);
+    assertThat(api.indexOf("fun createPet"))
+        .isLessThan(api.indexOf("fun getPetById"))
+        .isLessThan(api.indexOf("fun listPets"));
+  }
+
+  @Test
+  void duplicateMethodNamesAreMadeUnique() {
+    ApiModel model = model(List.of(operation("pets", "find"), operation("pets", "find")), Map.of());
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "resources/PetsApi.kt"))
+        .contains("suspend fun find() {", "suspend fun find_() {");
+  }
+
+  @Test
+  void tagsGroupIntoOneResourcePerTagAndUntaggedOperationsGoToDefaultApi() {
+    assertThat(relativePaths("multi-tag"))
+        .contains("resources/PetsApi.kt", "resources/StoreApi.kt", "resources/AdminApi.kt");
+    assertThat(relativePaths("auth-schemes")).contains("resources/DefaultApi.kt");
+  }
+
+  @Test
+  void tagsThatDifferOnlyInCaseShareOneResource() {
+    ApiModel model =
+        model(List.of(operation("pets", "listA"), operation("Pets", "listB")), Map.of());
+
+    assertThat(relativePaths(model)).containsOnlyOnce("resources/PetsApi.kt");
+    assertThat(content(generator.generate(model, ctx()), SRC + "resources/PetsApi.kt"))
+        .contains("fun listA()", "fun listB()");
+  }
+
+  @Test
+  void clientExposesOnePropertyPerFirstTag() {
+    assertThat(content("multi-tag", SRC + "MultiTagClient.kt"))
+        .contains(
+            "val pets: PetsApi = PetsApi(this)",
+            "val store: StoreApi = StoreApi(this)",
+            "import com.acme.petskt.resources.PetsApi");
+  }
+
+  @Test
+  void clientPropertyNamesThatCollideWithTheClientGetAnApiSuffix() {
+    ApiModel model =
+        model(
+            List.of(operation("config", "a"), operation("http", "b"), operation("close", "c")),
+            Map.of());
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "ThingsClient.kt"))
+        .contains(
+            "val configApi: ConfigApi = ConfigApi(this)",
+            "val httpApi: HttpApi = HttpApi(this)",
+            "val closeApi: CloseApi = CloseApi(this)");
+  }
+
+  @Test
+  void noOperationsMeansNoResourcesAndNoClientProperties() {
+    ApiModel model = model(Map.of());
+
+    assertThat(relativePaths(model)).noneMatch(path -> path.startsWith("resources/"));
+    assertThat(content(generator.generate(model, ctx()), SRC + "ThingsClient.kt"))
+        .doesNotContain("Api(this)");
+  }
+
+  @Test
+  void clientNameForTheTitleHttpDoesNotClashWithKtor() {
+    ApiModel base = model(Map.of());
+    ApiModel model =
+        new ApiModel(
+            new Info("HTTP", "1.0.0", null, null),
+            base.servers(),
+            base.securitySchemes(),
+            base.tags(),
+            base.operations(),
+            base.schemas());
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "HttpApiClient.kt"))
+        .contains("class HttpApiClient(", "import io.ktor.client.HttpClient");
+  }
+
+  @Test
+  void transportCarriesTheContentTypeAndSharesTheCookieEncoding() {
+    assertThat(content("petstore", SRC + "Transport.kt"))
+        .contains(
+            "headers: List<Pair<String, String?>>",
+            "contentType: ContentType = ContentType.Application.Json",
+            "internal fun cookieHeader(",
+            "internal fun cookieValue(");
+  }
+
   /** A node whose child is an allOf that merges the node again, with a role of its own. */
   private static ObjectSchema compositeNode() {
     return object(named("child", allOf(ref("Node"), object(named("role", string())))));
@@ -1272,6 +1699,47 @@ class KotlinSdkGeneratorTest {
     assertThat(content(files, SRC + "model/Cat.kt"))
         .contains("@SerialName(\"cat\")", ") : Pet")
         .doesNotContain("kind");
+  }
+
+  private static Operation op(
+      String tag,
+      String operationId,
+      String method,
+      String path,
+      List<Parameter> parameters,
+      RequestBody body,
+      Map<String, Response> responses) {
+    return op(tag, operationId, method, path, parameters, body, responses, List.of());
+  }
+
+  private static Operation op(
+      String tag,
+      String operationId,
+      String method,
+      String path,
+      List<Parameter> parameters,
+      RequestBody body,
+      Map<String, Response> responses,
+      List<List<String>> requirements) {
+    List<String> schemes = requirements.stream().flatMap(List::stream).distinct().toList();
+    return new Operation(
+        operationId,
+        false,
+        method,
+        path,
+        tag,
+        null,
+        null,
+        parameters,
+        body,
+        responses,
+        schemes,
+        false,
+        requirements);
+  }
+
+  private static Parameter param(String name, ParamLocation in, boolean required, Schema schema) {
+    return new Parameter(name, in, required, schema, null);
   }
 
   private static Operation postWithBody(Schema body) {

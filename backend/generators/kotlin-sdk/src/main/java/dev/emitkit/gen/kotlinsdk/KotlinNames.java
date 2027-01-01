@@ -151,26 +151,53 @@ final class KotlinNames {
   }
 
   /**
+   * Whether the generated code uses {@code name} as a type, so that no model or client takes it.
+   */
+  static boolean isReservedTypeName(String name) {
+    return RESERVED_TYPE_NAMES.contains(name);
+  }
+
+  /**
    * {@code name} with {@code Model} appended, repeated, until it is neither a name the generated
    * code uses nor one in {@code taken}. The caller adds each result to {@code taken}, a set that
    * compares names case-insensitively.
    */
   static String safeTypeName(String name, Set<String> taken) {
     String result = name;
-    while (RESERVED_TYPE_NAMES.contains(result) || taken.contains(result)) {
+    while (isReservedTypeName(result) || taken.contains(result)) {
       result += "Model";
     }
     return result;
   }
 
   /**
-   * A Kotlin string literal for {@code value}, in double quotes. The backslash, the double quote
-   * and the dollar sign are escaped, as are the line breaks and tabs. Other control characters, the
-   * DEL character and the Unicode line and paragraph separators become Unicode escapes, since a raw
-   * one would end a line. A dollar sign would otherwise start a template.
+   * {@code member} made unique among {@code used}, and added to it: an underscore is added until
+   * the name, without backticks, is new. A keyword is backticked again.
+   */
+  static String unique(String member, Set<String> used) {
+    String bare = member.replace("`", "");
+    while (!used.add(bare)) {
+      bare += "_";
+    }
+    return backtickIfKeyword(bare);
+  }
+
+  /**
+   * A Kotlin string literal for {@code value}, in double quotes. See {@link #templateText} for the
+   * escapes.
    */
   static String literal(String value) {
-    var out = new StringBuilder("\"");
+    return "\"" + templateText(value) + "\"";
+  }
+
+  /**
+   * {@code value} escaped for the inside of a Kotlin string, without the quotes. The backslash, the
+   * double quote and the dollar sign are escaped, as are the line breaks and tabs. Other control
+   * characters, the DEL character and the Unicode line and paragraph separators become Unicode
+   * escapes, since a raw one would end a line. A dollar sign would otherwise start a template.
+   */
+  static String templateText(String value) {
+    var out = new StringBuilder();
     for (char c : value.toCharArray()) {
       switch (c) {
         case '"' -> out.append("\\\"");
@@ -188,7 +215,7 @@ final class KotlinNames {
         }
       }
     }
-    return out.append('"').toString();
+    return out.toString();
   }
 
   /**
