@@ -58,6 +58,7 @@ stub is overwritten on each generation run.
 | `multiline` | boolean | `resource.kt` `methods` section: whether the parameters are written one to a line, which they are when there is more than one |
 | `params` | list | `resource.kt` `methods` section: the parameters in signature order; inside an item `name`, `type` and `optional` apply |
 | `responseType` | string | `resource.kt` `methods` section: the Kotlin return type, with `?` when nullable; absent when the operation has no response |
+| `nest` | string | `resource.kt` `methods` section: the indentation that a call gets after `val response =`, four spaces when the function has a response and empty otherwise |
 | `httpMethod` | string | `resource.kt` `methods` section: the Kotlin expression of the `HttpMethod` that sends the request |
 | `path` | string | `resource.kt` `methods` section: Kotlin source of the request path, a string with its path values encoded |
 | `hasQuery` | boolean | `resource.kt` `methods` section: whether `query` has any item |

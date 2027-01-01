@@ -32,10 +32,12 @@ import java.util.stream.Collectors;
  */
 final class KotlinResourceRenderer {
 
-  /** The import of the function that encodes an object to JSON text with {@code sdkJson}. */
-  private static final String KOTLINX_ENCODE = "kotlinx.serialization.encodeToString";
-
   private static final String ENCODE_PATH_PART = "io.ktor.http.encodeURLPathPart";
+  private static final String CONTENT_TYPE = "io.ktor.http.ContentType";
+
+  /** The function in transport.kt that gives the wire text of a parameter of any type. */
+  private static final String WIRE_TEXT = "wireText";
+
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{([^}]+)}");
 
   /** Header names that OpenAPI says clients ignore. A header parameter with one is not sent. */
@@ -47,13 +49,13 @@ final class KotlinResourceRenderer {
 
   /** Names the generated bodies use, which a parameter may not take. */
   private static final Set<String> RESERVED_PARAMETERS =
-      Set.of("body", "client", "cookieHeader", "emptyList", "listOf", "response", "sdkJson");
+      Set.of("body", "client", "cookieHeader", "emptyList", "listOf", "response", WIRE_TEXT);
 
   /**
    * Names a function of a resource class may not take: those of Any, and the ones its bodies use.
    */
   private static final Set<String> RESERVED_FUNCTIONS =
-      Set.of("equals", "hashCode", "toString", "cookieHeader", "emptyList", "listOf", "sdkJson");
+      Set.of("equals", "hashCode", "toString", "cookieHeader", "emptyList", "listOf", WIRE_TEXT);
 
   /** A resource class: its name, the client property that holds it, and its operations. */
   record Group(String className, String property, List<Operation> operations) {}
@@ -72,16 +74,18 @@ final class KotlinResourceRenderer {
   /**
    * One suspend function. {@code params} are in signature order, and {@code multiline} says whether
    * they are written one to a line. {@code responseType} is null when there is no response. {@code
-   * path} is Kotlin source for the path, {@code security} for the security requirements, and {@code
-   * body} is the body argument, {@code null} when there is none. {@code contentType} is Kotlin
-   * source for a body's content type other than JSON, or null. {@code last} marks the final
-   * function of the class.
+   * nest} is the indentation that a call gets after {@code val response =}, four spaces when there
+   * is a response and none otherwise. {@code path} is Kotlin source for the path, {@code security}
+   * for the security requirements, and {@code body} is the body argument, {@code null} when there
+   * is none. {@code contentType} is Kotlin source for a body's content type other than JSON, or
+   * null. {@code last} marks the final function of the class.
    */
   record Method(
       String name,
       boolean multiline,
       List<Param> params,
       String responseType,
+      String nest,
       String httpMethod,
       String path,
       boolean hasQuery,
@@ -106,6 +110,24 @@ final class KotlinResourceRenderer {
   /** What the function bodies of one file need: the types and the imports that it adds to. */
   private record FileCtx(
       KotlinTypeRenderer types, KotlinSchemas schemas, String packageName, Set<String> imports) {}
+
+  /**
+   * The parameters of one operation, sorted by where they go. {@code pathValues} maps each path
+   * placeholder to the Kotlin source of its value. Cookie parameters are already folded into the
+   * headers.
+   */
+  private record Sent(
+      List<Param> pathParams,
+      List<Param> required,
+      List<Param> optional,
+      List<Entry> query,
+      List<Entry> headers,
+      Map<String, String> pathValues) {}
+
+  /**
+   * The body argument of an operation: its parameter, or null; its argument text; its content type.
+   */
+  private record BodyArg(Param param, String arg, String contentType) {}
 
   private KotlinResourceRenderer() {}
 
@@ -179,84 +201,12 @@ final class KotlinResourceRenderer {
   private static Method method(Operation op, FileCtx file, Set<String> names, boolean last) {
     String base = KotlinNames.typeName(op.operationId());
     String name = KotlinNames.unique(KotlinNames.memberName(op.operationId()), names);
-    Set<String> used = new HashSet<>(RESERVED_PARAMETERS);
-    List<Param> pathParams = new ArrayList<>();
-    List<Param> required = new ArrayList<>();
-    List<Param> optional = new ArrayList<>();
-    Map<String, String> pathValues = new LinkedHashMap<>();
-    List<Entry> query = new ArrayList<>();
-    List<Entry> headers = new ArrayList<>();
-    List<Entry> cookies = new ArrayList<>();
-    for (Parameter p : params(op)) {
-      boolean isPath = p.in() == ParamLocation.PATH;
-      boolean isRequired = p.required() || isPath;
-      String param = KotlinNames.unique(KotlinNames.memberName(p.name()), used);
-      var typed =
-          file.types().typed(p.schema(), base + KotlinNames.typeName(p.name()), file.imports());
-      // A path parameter is always given and never null, whatever its schema says.
-      boolean nullable = !isPath && (!isRequired || typed.nullable());
-      String type = new KotlinTypeRenderer.Typed(typed.name(), nullable).text();
-      if (isPath) {
-        pathValues.put(p.name(), wire(file, p.schema(), param, false) + ".encodeURLPathPart()");
-        file.imports().add(ENCODE_PATH_PART);
-        pathParams.add(new Param(param, type, false));
-        continue;
-      }
-      Entry entry =
-          new Entry(KotlinNames.literal(p.name()), wire(file, p.schema(), param, nullable));
-      if (p.in() == ParamLocation.QUERY) {
-        query.add(entry);
-      } else if (p.in() == ParamLocation.HEADER) {
-        headers.add(entry);
-      } else {
-        cookies.add(entry);
-      }
-      (isRequired ? required : optional).add(new Param(param, type, !isRequired));
-    }
-    if (!cookies.isEmpty()) {
-      // All cookies share one Cookie header, and a header whose cookies are all unset is not sent.
-      String pairs =
-          cookies.stream().map(c -> c.key() + " to " + c.value()).collect(Collectors.joining(", "));
-      headers.add(new Entry(KotlinNames.literal("Cookie"), "cookieHeader(" + pairs + ")"));
-      file.imports().add(file.packageName() + ".cookieHeader");
-    }
+    Sent sent = sent(op, file, base);
+    BodyArg body = body(op, file, base);
+    List<Param> signature = signature(sent, body);
 
-    RequestBody body = op.requestBody();
-    String media = body == null ? "" : mediaType(body.contentType());
-    Param bodyParam = null;
-    String bodyArg = "null";
-    String contentType = null;
-    if (body != null && isJson(media)) {
-      boolean bodyRequired = body.required();
-      var typed = file.types().typed(body.schema(), base + "Request", file.imports());
-      bodyParam =
-          new Param(
-              "body",
-              new KotlinTypeRenderer.Typed(typed.name(), !bodyRequired).text(),
-              !bodyRequired);
-      bodyArg = "body";
-      if (!media.equalsIgnoreCase("application/json")) {
-        contentType = "ContentType.parse(" + KotlinNames.literal(media) + ")";
-        file.imports().add("io.ktor.http.ContentType");
-      }
-    }
-
-    // A required body follows the required parameters. An optional body leads the optional ones.
-    List<Param> signature = new ArrayList<>(pathParams);
-    signature.addAll(required);
-    List<Param> tail = new ArrayList<>();
-    if (bodyParam != null) {
-      if (body.required()) {
-        signature.add(bodyParam);
-      } else {
-        tail.add(bodyParam);
-      }
-    }
-    tail.addAll(optional);
-    signature.addAll(tail);
-
-    Response response = successResponse(op);
     String responseType = null;
+    Response response = successResponse(op);
     if (response != null) {
       responseType =
           file.types().typed(response.schema(), base + "Response", file.imports()).text();
@@ -267,33 +217,132 @@ final class KotlinResourceRenderer {
         signature.size() > 1,
         signature,
         responseType,
+        responseType == null ? "" : "    ",
         httpMethod(op.method()),
-        pathExpression(op.path(), pathValues),
-        !query.isEmpty(),
-        query,
-        !headers.isEmpty(),
-        headers,
+        pathExpression(op.path(), sent.pathValues()),
+        !sent.query().isEmpty(),
+        sent.query(),
+        !sent.headers().isEmpty(),
+        sent.headers(),
         securityLiteral(op.securityRequirements()),
-        bodyArg,
-        bodyParam == null,
-        contentType,
+        body.arg(),
+        body.param() == null,
+        body.contentType(),
         last);
   }
 
   /**
-   * The Kotlin source of a String that sends {@code value} as its wire text, for a value of {@code
-   * schema}: a string as it is, an array as its items joined by commas, and anything else by its
-   * {@code toString}, which an enum overrides with its wire value. An object is encoded as JSON.
-   * {@code value} is nullable when {@code nullable}, and then the text is nullable too.
+   * The parameters of an operation with the text that each one sends. A path parameter that the
+   * path does not use is ignored. Its type is not named, so it adds nothing to the file.
+   */
+  private static Sent sent(Operation op, FileCtx file, String base) {
+    Set<String> used = new HashSet<>(RESERVED_PARAMETERS);
+    Set<String> placeholders = placeholders(op.path());
+    var sent =
+        new Sent(
+            new ArrayList<>(),
+            new ArrayList<>(),
+            new ArrayList<>(),
+            new ArrayList<>(),
+            new ArrayList<>(),
+            new LinkedHashMap<>());
+    List<Entry> cookies = new ArrayList<>();
+    for (Parameter p : params(op)) {
+      boolean isPath = p.in() == ParamLocation.PATH;
+      if (isPath && !placeholders.contains(p.name())) {
+        continue;
+      }
+      boolean isRequired = p.required() || isPath;
+      String param = KotlinNames.unique(KotlinNames.memberName(p.name()), used);
+      var typed =
+          file.types().typed(p.schema(), base + KotlinNames.typeName(p.name()), file.imports());
+      // A path parameter is always given and never null, whatever its schema says.
+      boolean nullable = !isPath && (!isRequired || typed.nullable());
+      String type = new KotlinTypeRenderer.Typed(typed.name(), nullable).text();
+      if (isPath) {
+        sent.pathValues()
+            .put(p.name(), wire(file, p.schema(), param, false) + ".encodeURLPathPart()");
+        file.imports().add(ENCODE_PATH_PART);
+        sent.pathParams().add(new Param(param, type, false));
+        continue;
+      }
+      Entry entry =
+          new Entry(KotlinNames.literal(p.name()), wire(file, p.schema(), param, nullable));
+      if (p.in() == ParamLocation.QUERY) {
+        sent.query().add(entry);
+      } else if (p.in() == ParamLocation.HEADER) {
+        sent.headers().add(entry);
+      } else {
+        cookies.add(entry);
+      }
+      (isRequired ? sent.required() : sent.optional()).add(new Param(param, type, !isRequired));
+    }
+    if (!cookies.isEmpty()) {
+      // All cookies share one Cookie header, and a header whose cookies are all unset is not sent.
+      String pairs =
+          cookies.stream().map(c -> c.key() + " to " + c.value()).collect(Collectors.joining(", "));
+      sent.headers().add(new Entry(KotlinNames.literal("Cookie"), "cookieHeader(" + pairs + ")"));
+      file.imports().add(file.packageName() + ".cookieHeader");
+    }
+    return sent;
+  }
+
+  /**
+   * The body argument of an operation. Only a JSON body has a parameter, and the rest send null.
+   */
+  private static BodyArg body(Operation op, FileCtx file, String base) {
+    RequestBody body = op.requestBody();
+    if (body == null || !isJson(mediaType(body.contentType()))) {
+      return new BodyArg(null, "null", null);
+    }
+    String media = mediaType(body.contentType());
+    var typed = file.types().typed(body.schema(), base + "Request", file.imports());
+    Param param =
+        new Param(
+            "body",
+            new KotlinTypeRenderer.Typed(typed.name(), !body.required()).text(),
+            !body.required());
+    String contentType = null;
+    if (!media.equalsIgnoreCase("application/json")) {
+      contentType = "ContentType.parse(" + KotlinNames.literal(media) + ")";
+      file.imports().add(CONTENT_TYPE);
+    }
+    return new BodyArg(param, "body", contentType);
+  }
+
+  /**
+   * The signature: the path parameters, the required parameters, a required body, then the optional
+   * ones, with an optional body first among them.
+   */
+  private static List<Param> signature(Sent sent, BodyArg body) {
+    List<Param> signature = new ArrayList<>(sent.pathParams());
+    signature.addAll(sent.required());
+    List<Param> tail = new ArrayList<>();
+    if (body.param() != null) {
+      if (body.param().optional()) {
+        tail.add(body.param());
+      } else {
+        signature.add(body.param());
+      }
+    }
+    tail.addAll(sent.optional());
+    signature.addAll(tail);
+    return signature;
+  }
+
+  /**
+   * The Kotlin source of a String that sends {@code value} as its wire text. A string is sent as it
+   * is, an enum or other scalar by its {@code toString}, which an enum overrides with its wire
+   * value, and a list of non-null scalars or enums by its items joined with commas. Anything else,
+   * including a list of nullable items, a nested list, an object or a recursive alias, is sent by
+   * {@code wireText}, which works at run time. {@code value} is nullable when {@code nullable}, and
+   * then the text is nullable too.
    */
   private static String wire(FileCtx file, Schema schema, String value, boolean nullable) {
     Schema target = file.schemas().resolve(schema);
     String safe = nullable ? "?" : "";
-    if (target instanceof ArraySchema array) {
-      String item = wire(file, array.items(), "it", false);
-      boolean plainItem = item.equals("it") || item.equals("it.toString()");
-      String join = "joinToString(\",\")" + (plainItem ? "" : " { " + item + " }");
-      return value + safe + "." + join;
+    if (target instanceof ArraySchema array && plainItems(file, array.items())) {
+      return value + safe + ".joinToString(\",\")";
     }
     if (target instanceof PrimitiveSchema p && p.type() == PrimitiveType.STRING) {
       return value;
@@ -301,22 +350,27 @@ final class KotlinResourceRenderer {
     if (target instanceof PrimitiveSchema || target instanceof EnumSchema) {
       return value + safe + ".toString()";
     }
-    file.imports().add(file.packageName() + ".sdkJson");
-    file.imports().add(KOTLINX_ENCODE);
-    return nullable
-        ? value + "?.let { sdkJson.encodeToString(it) }"
-        : "sdkJson.encodeToString(" + value + ")";
+    file.imports().add(file.packageName() + "." + WIRE_TEXT);
+    return nullable ? value + "?.let { " + WIRE_TEXT + "(it) }" : WIRE_TEXT + "(" + value + ")";
+  }
+
+  /**
+   * Whether the items of an array are non-null scalars or enums. Only the items are resolved, one
+   * level, so a recursive alias does not recurse here.
+   */
+  private static boolean plainItems(FileCtx file, Schema items) {
+    Schema target = file.schemas().resolve(items);
+    boolean scalar = target instanceof PrimitiveSchema || target instanceof EnumSchema;
+    return scalar && !file.types().nullable(items);
   }
 
   /**
    * The Kotlin string for a path: its literal text, and each {@code {name}} replaced by its value
-   * in a template. A placeholder with no parameter, or a parameter the path does not use, is an
-   * error.
+   * in a template. A placeholder with no parameter is an error.
    */
   private static String pathExpression(String path, Map<String, String> values) {
     Matcher matcher = PLACEHOLDER.matcher(path);
     StringBuilder text = new StringBuilder();
-    Set<String> found = new HashSet<>();
     int from = 0;
     while (matcher.find()) {
       text.append(KotlinNames.templateText(path.substring(from, matcher.start())));
@@ -326,17 +380,21 @@ final class KotlinResourceRenderer {
         throw new IllegalArgumentException(
             "path parameter " + name + " of " + path + " is not declared");
       }
-      found.add(name);
       text.append("${").append(value).append('}');
       from = matcher.end();
     }
-    for (String name : values.keySet()) {
-      if (!found.contains(name)) {
-        throw new IllegalArgumentException("path parameter " + name + " is not in " + path);
-      }
-    }
     text.append(KotlinNames.templateText(path.substring(from)));
     return "\"" + text + "\"";
+  }
+
+  /** The names between the braces of a path template. */
+  private static Set<String> placeholders(String path) {
+    Matcher matcher = PLACEHOLDER.matcher(path);
+    Set<String> names = new HashSet<>();
+    while (matcher.find()) {
+      names.add(matcher.group(1));
+    }
+    return names;
   }
 
   /** The HttpMethod that sends an operation: a constant, or parsed when Ktor has no constant. */

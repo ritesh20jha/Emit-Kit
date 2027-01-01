@@ -96,7 +96,8 @@ class KotlinSdkGeneratorTest {
             "ktlint_standard_filename = disabled",
             "ktlint_standard_property-naming = disabled",
             "ktlint_standard_enum-entry-name-case = disabled",
-            "ktlint_standard_class-naming = disabled");
+            "ktlint_standard_class-naming = disabled",
+            "ktlint_standard_function-naming = disabled");
   }
 
   @Test
@@ -1320,13 +1321,156 @@ class KotlinSdkGeneratorTest {
   }
 
   @Test
-  void objectParameterIsSentAsJson() {
+  void objectParameterIsSentAsItsWireText() {
     assertThat(content("params", SRC + "resources/SearchApi.kt"))
         .contains(
-            "\"filter\" to filter?.let { sdkJson.encodeToString(it) }",
-            "\"/filters/${sdkJson.encodeToString(filter).encodeURLPathPart()}\"",
-            "import com.acme.petskt.sdkJson",
-            "import kotlinx.serialization.encodeToString");
+            "\"filter\" to filter?.let { wireText(it) }",
+            "\"/filters/${wireText(filter).encodeURLPathPart()}\"",
+            "import com.acme.petskt.wireText")
+        .doesNotContain("sdkJson", "import kotlinx.serialization.encodeToString");
+  }
+
+  @Test
+  void listWithNullableItemsIsSentAsWireText() {
+    ApiModel model =
+        model(
+            List.of(
+                op(
+                    "pets",
+                    "fetchItems",
+                    "get",
+                    "/x",
+                    List.of(param("ids", ParamLocation.QUERY, true, array(nullableString()))),
+                    null,
+                    Map.of())),
+            Map.of());
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "resources/PetsApi.kt"))
+        .contains("\"ids\" to wireText(ids)", "ids: List<String?>");
+  }
+
+  @Test
+  void nestedArrayIsSentAsWireTextWhenOptional() {
+    ApiModel model =
+        model(
+            List.of(
+                op(
+                    "pets",
+                    "fetchGrid",
+                    "get",
+                    "/x",
+                    List.of(param("grid", ParamLocation.QUERY, false, array(array(integer())))),
+                    null,
+                    Map.of())),
+            Map.of());
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "resources/PetsApi.kt"))
+        .contains("\"grid\" to grid?.let { wireText(it) }", "grid: List<List<Long>>? = null");
+  }
+
+  @Test
+  void pathParameterOfAUnionIsSentAsItsWireText() {
+    ApiModel model =
+        model(
+            List.of(
+                op(
+                    "pets",
+                    "fetchById",
+                    "get",
+                    "/x/{id}",
+                    List.of(
+                        param(
+                            "id",
+                            ParamLocation.PATH,
+                            true,
+                            union(null, Map.of(), string(), integer()))),
+                    null,
+                    Map.of())),
+            Map.of());
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "resources/PetsApi.kt"))
+        .contains("\"/x/${wireText(id).encodeURLPathPart()}\"");
+  }
+
+  @Test
+  @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void recursiveAliasParameterTerminatesAndIsSentAsWireText() {
+    ApiModel model =
+        model(
+            List.of(
+                op(
+                    "pets",
+                    "fetchTree",
+                    "get",
+                    "/x",
+                    List.of(param("tree", ParamLocation.QUERY, true, ref("Tree"))),
+                    null,
+                    Map.of())),
+            named("Tree", array(ref("Tree"))));
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "resources/PetsApi.kt"))
+        .contains("\"tree\" to wireText(tree)");
+  }
+
+  @Test
+  void pathParameterThatThePathDoesNotUseIsIgnored() {
+    ApiModel model =
+        model(
+            List.of(
+                op(
+                    "pets",
+                    "fetchPlain",
+                    "get",
+                    "/x",
+                    List.of(param("id", ParamLocation.PATH, true, integer())),
+                    null,
+                    Map.of())),
+            Map.of());
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "resources/PetsApi.kt"))
+        .contains("suspend fun fetchPlain() {", "\"/x\",")
+        .doesNotContain("id: Int");
+  }
+
+  @Test
+  void traceOperationIsSentWithAParsedMethod() {
+    ApiModel model =
+        model(
+            List.of(op("pets", "traceItems", "trace", "/x", List.of(), null, Map.of())), Map.of());
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "resources/PetsApi.kt"))
+        .contains("HttpMethod.parse(\"TRACE\")");
+  }
+
+  @Test
+  void lintSensitiveFunctionNamesAreKeptAndTheEditorconfigAllowsThem() {
+    ApiModel model =
+        model(
+            List.of(
+                op("pets", "getUser", "get", "/a", List.of(), null, Map.of()),
+                op("pets", "getUser_", "get", "/b", List.of(), null, Map.of()),
+                op("pets", "toString_", "get", "/c", List.of(), null, Map.of()),
+                op("pets", "_2fa", "get", "/d", List.of(), null, Map.of())),
+            Map.of());
+    var files = generator.generate(model, ctx());
+
+    // memberName drops the underscore of getUser_, so it clashes with getUser and gets a suffix.
+    assertThat(content(files, SRC + "resources/PetsApi.kt"))
+        .contains(
+            "suspend fun getUser() {",
+            "suspend fun getUser_() {",
+            "suspend fun toString_() {",
+            "suspend fun _2fa() {");
+    assertThat(content(files, ROOT + ".editorconfig"))
+        .contains("ktlint_standard_function-naming = disabled");
+  }
+
+  @Test
+  void eachFunctionWritesItsCallOnce() {
+    String text = content("petstore", PETS);
+
+    // Three operations, so three calls: split leaves one more piece than there are calls.
+    assertThat(text.split("client\\.send", -1)).hasSize(4);
   }
 
   @Test
@@ -1667,6 +1811,16 @@ class KotlinSdkGeneratorTest {
             "contentType: ContentType = ContentType.Application.Json",
             "internal fun cookieHeader(",
             "internal fun cookieValue(");
+  }
+
+  @Test
+  void wireTextSkipsNullItemsAndSendsPrimitivesWithoutQuotes() {
+    assertThat(content("petstore", SRC + "Transport.kt"))
+        .contains(
+            "internal inline fun <reified T> wireText(value: T): String",
+            "is JsonPrimitive -> element.content",
+            "filter { it !is JsonNull }",
+            "import kotlinx.serialization.json.JsonNull");
   }
 
   /** A node whose child is an allOf that merges the node again, with a role of its own. */

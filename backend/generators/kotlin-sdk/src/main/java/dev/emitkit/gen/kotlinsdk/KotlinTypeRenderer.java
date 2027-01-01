@@ -452,7 +452,8 @@ final class KotlinTypeRenderer {
     }
   }
 
-  private boolean nullable(Schema schema) {
+  /** Whether a schema is nullable, directly or through the refs that it names. */
+  boolean nullable(Schema schema) {
     return nullable(schema, new HashSet<>());
   }
 

@@ -14,6 +14,11 @@ import io.ktor.http.content.TextContent
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.encodeToJsonElement
 import java.net.URLEncoder
 import java.util.Base64
 
@@ -73,6 +78,18 @@ internal suspend inline fun <reified B> {{clientName}}.send(
 
 // decode reads the body of a response as JSON into T.
 internal suspend inline fun <reified T> HttpResponse.decode(): T = sdkJson.decodeFromString(bodyAsText())
+
+// wireText is the text that a query, header or path parameter of any type sends: a primitive as its content, an
+// array as its non-null items joined with commas, and an object as its JSON.
+internal inline fun <reified T> wireText(value: T): String = wireElement(sdkJson.encodeToJsonElement(value))
+
+// wireElement gives the text of a JSON value for wireText.
+internal fun wireElement(element: JsonElement): String =
+    when (element) {
+        is JsonPrimitive -> element.content
+        is JsonArray -> element.filter { it !is JsonNull }.joinToString(",") { wireElement(it) }
+        else -> element.toString()
+    }
 
 // applyCredentials applies the first alternative whose schemes all have a credential, and nothing else. An
 // empty alternative is satisfied at once. When no alternative is satisfied, the request carries no credential.

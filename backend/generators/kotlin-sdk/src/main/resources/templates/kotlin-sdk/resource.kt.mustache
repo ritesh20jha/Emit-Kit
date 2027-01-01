@@ -17,47 +17,28 @@ class {{className}} internal constructor(
     {{/multiline}}{{^multiline}}{{#params}}{{{name}}}: {{{type}}}{{#optional}} = null{{/optional}}{{/params}}{{/multiline}}){{#responseType}}: {{{responseType}}}{{/responseType}} {
 {{#responseType}}
         val response =
-            client.send{{#nullBody}}<Unit>{{/nullBody}}(
-                {{{httpMethod}}},
-                {{{path}}},
-                {{#hasQuery}}listOf(
-{{#query}}
-                    {{{key}}} to {{{value}}},
-{{/query}}
-                ){{/hasQuery}}{{^hasQuery}}emptyList(){{/hasQuery}},
-                {{#hasHeaders}}listOf(
-{{#headers}}
-                    {{{key}}} to {{{value}}},
-{{/headers}}
-                ){{/hasHeaders}}{{^hasHeaders}}emptyList(){{/hasHeaders}},
-                {{{security}}},
-                {{{body}}},
-{{#contentType}}
-                {{{contentType}}},
-{{/contentType}}
-            )
-        return response.decode()
 {{/responseType}}
-{{^responseType}}
-        client.send{{#nullBody}}<Unit>{{/nullBody}}(
-            {{{httpMethod}}},
-            {{{path}}},
-            {{#hasQuery}}listOf(
+        {{{nest}}}client.send{{#nullBody}}<Unit>{{/nullBody}}(
+            {{{nest}}}{{{httpMethod}}},
+            {{{nest}}}{{{path}}},
+            {{{nest}}}{{#hasQuery}}listOf(
 {{#query}}
-                {{{key}}} to {{{value}}},
+                {{{nest}}}{{{key}}} to {{{value}}},
 {{/query}}
-            ){{/hasQuery}}{{^hasQuery}}emptyList(){{/hasQuery}},
-            {{#hasHeaders}}listOf(
+            {{{nest}}}){{/hasQuery}}{{^hasQuery}}emptyList(){{/hasQuery}},
+            {{{nest}}}{{#hasHeaders}}listOf(
 {{#headers}}
-                {{{key}}} to {{{value}}},
+                {{{nest}}}{{{key}}} to {{{value}}},
 {{/headers}}
-            ){{/hasHeaders}}{{^hasHeaders}}emptyList(){{/hasHeaders}},
-            {{{security}}},
-            {{{body}}},
+            {{{nest}}}){{/hasHeaders}}{{^hasHeaders}}emptyList(){{/hasHeaders}},
+            {{{nest}}}{{{security}}},
+            {{{nest}}}{{{body}}},
 {{#contentType}}
-            {{{contentType}}},
+            {{{nest}}}{{{contentType}}},
 {{/contentType}}
-        )
+        {{{nest}}})
+{{#responseType}}
+        return response.decode()
 {{/responseType}}
     }
 {{^last}}
