@@ -300,7 +300,10 @@ if [ "$t_ts" -eq 1 ]; then
   if [ -s "$TMP/tsdirs" ]; then
     while IFS= read -r d; do
       # Node counts the host's CPUs, not the 1-CPU cgroup, so the default pool would start one fork per host core inside 1 GiB.
-      run_tool vitest "$d" env VITEST_MAX_FORKS=1 VITEST_MIN_FORKS=1 vitest run --no-color
+      # --reporter=dot prints no line per passing file, so a failing test's name lands inside the 200 lines the worker logs.
+      # --no-isolate runs every file in one process: a fresh process per file took 125 s for 253 files, against 10 s, out of
+      # a 300 s limit. The generated tests share no globals.
+      run_tool vitest "$d" env VITEST_MAX_FORKS=1 VITEST_MIN_FORKS=1 vitest run --no-color --reporter=dot --no-isolate
       rm -rf "$SRC/$d/node_modules/.vite" # vitest's cache stays out of the 512 MiB /work tmpfs and out of out.tar
     done < "$TMP/tsdirs"
   else

@@ -304,11 +304,11 @@ bin_outputs_outside_cli() {
   tool_output vitest | grep -Fq 'FAIL x.test.ts'
 }
 
-@test "vitest runs with one fork and argv vitest run --no-color" {
+@test "vitest runs with one fork, one process and argv vitest run --no-color --reporter=dot --no-isolate" {
   export STUB_LOG=$BATS_TEST_TMPDIR/argv.log STUB_VITEST_ENV=$BATS_TEST_TMPDIR/vitest.env
   TEST_LANGS=typescript run_full typescript
   assert_status 0
-  [ "$(calls | grep '^vitest ')" = "vitest run --no-color" ]
+  [ "$(calls | grep '^vitest ')" = "vitest run --no-color --reporter=dot --no-isolate" ]
   grep -Fxq VITEST_MAX_FORKS=1 "$STUB_VITEST_ENV"
   grep -Fxq VITEST_MIN_FORKS=1 "$STUB_VITEST_ENV"
   # the stub wrote its cache; the test phase removes it, and out.tar never holds it
