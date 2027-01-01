@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
@@ -44,7 +45,6 @@ public final class JavaTests {
   public static final String JUNIT = "5.13.4";
 
   private static final int MAX_LINE = 100;
-  private static final char[] HEX = "0123456789ABCDEF".toCharArray();
   private static final String TOKEN = "test-token";
   private static final Pattern IDENTIFIER = Pattern.compile("(?<![\\w.])[A-Za-z_][A-Za-z0-9_]*");
 
@@ -70,32 +70,44 @@ public final class JavaTests {
 
   private JavaTests() {}
 
-  /** The fake HttpClient and one test class per resource group, under the SDK's src/test tree. */
+  /**
+   * The fake HttpClient and one test class per resource group, under the SDK's src/test tree. A
+   * group with no call gets no class, and with no test class there are no tests at all, so nothing
+   * is emitted: the JUnit console fails when it finds no test.
+   */
   static List<GeneratedFile> files(
       ApiModel model, JavaClientView view, Templates templates, String sdkRoot) {
     JavaTypeRenderer types = new JavaTypeRenderer(model, view.packageName());
     String dir = sdkRoot + "src/test/java/" + view.packagePath() + "/";
-    List<GeneratedFile> files = new ArrayList<>();
-    files.add(
-        new GeneratedFile(
-            dir + "FakeHttpClient.java",
-            templates.render("FakeHttpClient.java", view),
-            FileKind.GENERATED));
+    List<GeneratedFile> classes = new ArrayList<>();
     for (JavaResourceRenderer.Group group : JavaResourceRenderer.groups(model)) {
       List<JavaResourceRenderer.Call> calls =
           JavaResourceRenderer.calls(group, types, view, model.securitySchemes());
+      if (calls.isEmpty()) {
+        continue;
+      }
       List<TestView> tests =
           calls.stream().map(call -> test(types, group, call, model.securitySchemes())).toList();
       String imports = JavaTypeRenderer.importBlock(imports(types, view, group, calls));
       TestClassView context =
           new TestClassView(
               view.packageName(), imports, view.className(), group.className(), tests);
-      files.add(
+      classes.add(
           new GeneratedFile(
               dir + group.className() + "Test.java",
               templates.render("ResourceTest.java", context),
               FileKind.GENERATED));
     }
+    if (classes.isEmpty()) {
+      return List.of();
+    }
+    List<GeneratedFile> files = new ArrayList<>();
+    files.add(
+        new GeneratedFile(
+            dir + "FakeHttpClient.java",
+            templates.render("FakeHttpClient.java", view),
+            FileKind.GENERATED));
+    files.addAll(classes);
     return List.copyOf(files);
   }
 
@@ -243,22 +255,39 @@ public final class JavaTests {
   }
 
   /**
-   * The path with each path parameter's wire value percent-encoded in place, or null when one of
-   * them is not assertable.
+   * The path as the client sends it: each literal piece percent-encoded as {@link
+   * PathEncoding#encodeLiteral} does, and each path parameter's wire value percent-encoded in
+   * place. Null when one of the parameters is not assertable.
    */
   private static @Nullable String expandedPath(
       JavaTypeRenderer types, Operation op, List<JavaResourceRenderer.Arg> params) {
-    String path = op.path();
-    for (JavaResourceRenderer.Arg arg : params) {
-      if (arg.param().in() == ParamLocation.PATH) {
-        String wire = wire(types, arg.param().schema());
-        if (wire == null) {
-          return null;
-        }
-        path = path.replace("{" + arg.param().name() + "}", segmentEncode(wire));
+    String template = op.path();
+    Matcher placeholder = Pattern.compile("\\{([^}]+)}").matcher(template);
+    StringBuilder path = new StringBuilder();
+    int from = 0;
+    while (placeholder.find()) {
+      path.append(PathEncoding.encodeLiteral(template.substring(from, placeholder.start())));
+      from = placeholder.end();
+      Optional<JavaResourceRenderer.Arg> arg = pathParam(params, placeholder.group(1));
+      if (arg.isEmpty()) {
+        path.append(placeholder.group());
+        continue;
       }
+      String wire = wire(types, arg.get().param().schema());
+      if (wire == null) {
+        return null;
+      }
+      path.append(segmentEncode(wire));
     }
-    return path;
+    path.append(PathEncoding.encodeLiteral(template.substring(from)));
+    return path.toString();
+  }
+
+  private static Optional<JavaResourceRenderer.Arg> pathParam(
+      List<JavaResourceRenderer.Arg> params, String name) {
+    return params.stream()
+        .filter(arg -> arg.param().in() == ParamLocation.PATH && arg.param().name().equals(name))
+        .findFirst();
   }
 
   /** The example JSON an argument is built from, in argument mode. */
@@ -637,7 +666,7 @@ public final class JavaTests {
       } else if (b == ' ' && spaceAsPlus) {
         out.append('+');
       } else {
-        out.append('%').append(HEX[(b >> 4) & 0xF]).append(HEX[b & 0xF]);
+        PathEncoding.appendPercentByte(out, b);
       }
     }
     return out.toString();

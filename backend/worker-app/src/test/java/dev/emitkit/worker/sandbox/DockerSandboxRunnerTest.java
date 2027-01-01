@@ -94,7 +94,7 @@ class DockerSandboxRunnerTest {
     assertThat(host.getRuntime()).isEqualTo("runsc");
     assertThat(host.getNetworkMode()).isEqualTo("none");
     assertThat(host.getReadonlyRootfs()).isTrue();
-    assertThat(host.getTmpFs()).containsOnly(entry("/work", "rw,size=512m,uid=10001"));
+    assertThat(host.getTmpFs()).containsOnly(entry("/work", "rw,exec,size=512m,uid=10001"));
     assertThat(host.getNanoCPUs()).isEqualTo(1_000_000_000L);
     assertThat(host.getMemory()).isEqualTo(1L << 30);
     assertThat(host.getMemorySwap()).isEqualTo(1L << 30);

@@ -45,6 +45,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -70,6 +71,7 @@ class WRK07SyntaxCheckTest {
   private static final String TS_CLIENT = ".emitkit/sdk/typescript/src/client.ts";
   private static final String PY_INIT = ".emitkit/sdk/python/pkg/__init__.py";
   private static final String TS_LINK = ".emitkit/sdk/typescript/src/link.ts";
+  private static final String TS_TEST = ".emitkit/sdk/typescript/test/pets.test.ts";
 
   @TempDir Path root;
 
@@ -170,6 +172,9 @@ class WRK07SyntaxCheckTest {
         .isInstanceOfSatisfying(
             StepResult.Fail.class,
             fail -> assertThat(fail.code()).isEqualTo(ErrorCode.SANDBOX_TIMEOUT));
+    assertThat(result)
+        .isEqualTo(
+            new StepResult.Fail(ErrorCode.SANDBOX_TIMEOUT, "syntax check timed out after 180 s"));
   }
 
   @Test
@@ -381,14 +386,23 @@ class WRK07SyntaxCheckTest {
   }
 
   @Test
-  void generatedTestFilesAreNotSentToSandbox() throws Exception {
-    String pets = ".emitkit/sdk/typescript/test/pets.test.ts";
-    workDir.write(
-        runId,
-        "generation-2",
-        List.of(
-            new GeneratedFile(TS_CLIENT, "const a=1\n", FileKind.GENERATED),
-            new GeneratedFile(pets, "export {}\n", FileKind.GENERATED)));
+  void testsPresent_writesTestsTxtAndUsesLongTimeout() throws Exception {
+    writeWithTypeScriptTest();
+    Path out = outTar(Map.of());
+    String report =
+        report("{\"tool\":\"tsc\",\"dir\":\"sdk/typescript\",\"exitCode\":0,\"output\":\"\"}");
+    FakeRunner runner = new FakeRunner(req -> new SandboxResult(out, report, false));
+
+    StepResult result = step(runner).execute(context());
+
+    assertThat(result).isEqualTo(new StepResult.Continue(new SyntaxCheckStep.Output(0)));
+    assertThat(runner.request.timeout()).isEqualTo(Duration.ofSeconds(300));
+    assertThat(runner.sent).containsEntry("tests.txt", "typescript\n");
+  }
+
+  @Test
+  void generatedTestFilesAreSentToSandbox() throws Exception {
+    writeWithTypeScriptTest();
     Path out = outTar(Map.of());
     String report =
         report("{\"tool\":\"tsc\",\"dir\":\"sdk/typescript\",\"exitCode\":0,\"output\":\"\"}");
@@ -397,10 +411,105 @@ class WRK07SyntaxCheckTest {
     step(runner).execute(context());
 
     assertThat(runner.sent)
-        .containsKey("src/" + TS_CLIENT)
-        .doesNotContainKey("src/" + pets)
+        .containsKey("src/" + TS_TEST)
+        .containsEntry("src/" + TS_TEST, "export {}\n")
         .containsEntry(Tars.LANGUAGES, "typescript\n");
-    assertThat(workDir.filesDir(runId).resolve(pets)).hasContent("export {}\n");
+    assertThat(workDir.filesDir(runId).resolve(TS_TEST)).hasContent("export {}\n");
+  }
+
+  @Test
+  void noTestFiles_noTestsTxtAndShortTimeout() throws Exception {
+    Path out = outTar(Map.of());
+    String report =
+        report("{\"tool\":\"tsc\",\"dir\":\"sdk/typescript\",\"exitCode\":0,\"output\":\"\"}");
+    FakeRunner runner = new FakeRunner(req -> new SandboxResult(out, report, false));
+
+    step(runner).execute(context());
+
+    assertThat(runner.sent).doesNotContainKey("tests.txt");
+    assertThat(runner.request.timeout()).isEqualTo(Duration.ofSeconds(180));
+  }
+
+  @Test
+  void testsTxtListsEveryLanguageWithTestFiles() throws Exception {
+    workDir.write(
+        runId,
+        "generation-2",
+        List.of(
+            new GeneratedFile(
+                ".emitkit/sdk/python/tests/test_pets.py", "def test(): pass\n", FileKind.GENERATED),
+            new GeneratedFile(
+                ".emitkit/sdk/go/pets_service_test.go", "package x\n", FileKind.GENERATED),
+            new GeneratedFile(
+                ".emitkit/sdk/kotlin/src/test/kotlin/PetsApiTest.kt",
+                "class PetsApiTest\n",
+                FileKind.GENERATED)));
+    Path out = outTar(Map.of());
+    String report =
+        report("{\"tool\":\"go vet\",\"dir\":\"sdk/go\",\"exitCode\":0,\"output\":\"\"}");
+    FakeRunner runner = new FakeRunner(req -> new SandboxResult(out, report, false));
+
+    step(runner).execute(context());
+
+    assertThat(runner.sent).containsEntry("tests.txt", "go\nkotlin\npython\n");
+  }
+
+  @Test
+  void testsUnderSlugRoot_writeTestsTxt() throws Exception {
+    String billingTest = ".emitkit/billing/sdk/typescript/test/pets.test.ts";
+    workDir.write(
+        runId,
+        "generation-2",
+        List.of(
+            new GeneratedFile(
+                ".emitkit/billing/sdk/typescript/src/client.ts", "const a=1\n", FileKind.GENERATED),
+            new GeneratedFile(billingTest, "export {}\n", FileKind.GENERATED)));
+    Path out = outTar(Map.of());
+    String report = report("{\"tool\":\"tsc\",\"dir\":\"sdk/typescript\",\"exitCode\":0}");
+    FakeRunner runner = new FakeRunner(req -> new SandboxResult(out, report, false));
+
+    step(runner).execute(context(billing()));
+
+    assertThat(runner.sent).containsEntry("tests.txt", "typescript\n");
+    assertThat(runner.request.timeout()).isEqualTo(Duration.ofSeconds(300));
+  }
+
+  @Test
+  void fourArgWriteInput_writesNoTestsTxt() throws Exception {
+    Path inTar = root.resolve("four-arg.tar");
+
+    Tars.writeInput(inTar, workDir.filesDir(runId), List.of(TS_CLIENT), Set.of("typescript"));
+
+    assertThat(readTar(inTar)).containsOnlyKeys("src/" + TS_CLIENT, Tars.LANGUAGES);
+  }
+
+  @Test
+  void timeoutWithTestFiles_failsWithLongTimeoutMessage() throws Exception {
+    writeWithTypeScriptTest();
+    FakeRunner runner = new FakeRunner(req -> new SandboxResult(null, null, true));
+
+    StepResult result = step(runner).execute(context());
+
+    assertThat(result)
+        .isEqualTo(
+            new StepResult.Fail(ErrorCode.SANDBOX_TIMEOUT, "syntax check timed out after 300 s"));
+  }
+
+  @Test
+  void failedTestTool_failsRunWithCheckFailed_logsOutput() throws Exception {
+    writeWithTypeScriptTest();
+    String report =
+        report(
+            "{\"tool\":\"vitest\",\"dir\":\"sdk/typescript\",\"exitCode\":1,"
+                + "\"output\":\"FAIL pets > list\\n\"}");
+    FakeRunner runner = new FakeRunner(req -> new SandboxResult(null, report, false));
+
+    StepResult result = step(runner).execute(context());
+
+    assertThat(result)
+        .isEqualTo(new StepResult.Fail(ErrorCode.CHECK_FAILED, "vitest failed in sdk/typescript"));
+    assertThat(log.errors).contains("vitest in sdk/typescript exited with 1:");
+    assertThat(log.errors).contains("FAIL pets > list");
   }
 
   @Test
@@ -425,6 +534,16 @@ class WRK07SyntaxCheckTest {
     assertThat(runner.sent)
         .containsOnlyKeys("src/" + billingPy, "src/" + billingTs, Tars.LANGUAGES)
         .containsEntry(Tars.LANGUAGES, "python\ntypescript\n");
+  }
+
+  /** Adds a generated TypeScript test file, which makes the run request the test phase. */
+  private void writeWithTypeScriptTest() {
+    workDir.write(
+        runId,
+        "generation-2",
+        List.of(
+            new GeneratedFile(TS_CLIENT, "const a=1\n", FileKind.GENERATED),
+            new GeneratedFile(TS_TEST, "export {}\n", FileKind.GENERATED)));
   }
 
   private SyntaxCheckStep step(SandboxRunner runner) {

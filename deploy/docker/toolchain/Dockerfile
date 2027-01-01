@@ -1,10 +1,16 @@
 # syntax=docker/dockerfile:1.7
-# GEN-12 toolchain image (spec 5.6), extended by GEN-19 with Go 1.23, .NET 8 and Kotlin 2.1. Run from the repo root;
-# deploy/docker/toolchain is the build context:
+# GEN-12 toolchain image (spec 5.6), extended by GEN-19 with Go 1.23, .NET 8 and Kotlin 2.1, and by GEN-29 with the
+# offline test runners. Run from the repo root; deploy/docker/toolchain is the build context:
 #   docker build -t emitkit/toolchain:test deploy/docker/toolchain
 # Final stage is the pinned python:3.12 base with Node 20, Temurin 21, Go 1.23 and the .NET 8 SDK copied in from pinned
-# images, plus Kotlin 2.1 and ktlint. Hono and the mock server modules are installed offline next to Node's tools.
-# All tools are baked in: the container runs with --network none.
+# images, plus Kotlin 2.1, ktlint, vitest, pytest, the JUnit console launcher, kotlin.test and an offline NuGet feed for
+# the xUnit tests. Hono and the mock server modules are installed offline next to Node's tools.
+# All tools are baked in: the container runs with --network none. Test runners need no network either: vitest and
+# pytest are installed here, Go tests are stdlib-only, JUnit and kotlin.test are in /opt/vendor, and .NET restores
+# only from /opt/nuget/feed. test.sh section 6 checks that these run under the worker's limits.
+
+# The .NET 8 SDK image, named so that the final stage and the nugetfeed stage share one pinned base.
+FROM mcr.microsoft.com/dotnet/sdk:8.0.428-bookworm-slim@sha256:1b955f179b02df4f0eb5fadedaa898cbe44d620a64aab52eec72c8e91d1355b5 AS dotnetsdk
 
 # Global Node tools. Installed under /opt/node so the final stage copies only the modules, not npm.
 FROM node:20.20.2-bookworm-slim AS nodetools
@@ -12,15 +18,42 @@ RUN npm install -g --prefix /opt/node \
       typescript@5.9.3 prettier@3.10.1 @types/node@20.19.43 \
       commander@11.1.0 @modelcontextprotocol/sdk@1.32.2 \
       hono@4.6.14 @hono/node-server@1.13.7 ajv@8.17.1 ajv-formats@3.0.1 \
+      vitest@3.2.4 \
  && npm cache clean --force
 
 # Python tools in a venv, so the final stage can drop pip.
 FROM python:3.12.16-slim-bookworm AS pytools
 RUN python -m venv /opt/venv \
- && /opt/venv/bin/pip install --no-cache-dir ruff==0.17.5 httpx==0.28.1 pydantic==2.14.4 \
+ && /opt/venv/bin/pip install --no-cache-dir ruff==0.17.5 httpx==0.28.1 pydantic==2.14.4 pytest==8.4.1 \
  && rm -rf /opt/venv/bin/pip* /opt/venv/lib/python3.12/site-packages/pip*
 
-# Jackson 2 jars for the javac classpath, the google-java-format jar, and the Kotlin SDK's ktor and serialization jars.
+# Offline NuGet feed for the generated xUnit tests. A seed project restores exactly the test project's packages into
+# /feed, in the <id>/<version>/ layout a folder feed reads. The restore runs on the same pinned SDK as the final stage.
+# Only the files a folder feed reads are kept: .nupkg, .nupkg.sha512 and .nuspec.
+FROM dotnetsdk AS nugetfeed
+RUN <<EOF
+set -e
+mkdir /seed && cd /seed
+cat > seed.csproj <<'XML'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+</Project>
+XML
+dotnet restore --packages /feed
+find /feed -type f ! \( -name '*.nupkg' -o -name '*.nupkg.sha512' -o -name '*.nuspec' \) -delete
+find /feed -mindepth 1 -type d -empty -delete
+rm -rf /seed
+EOF
+
+# Jackson 2 and the JUnit console jars for javac and the test runner, the google-java-format jar, and the Kotlin SDK's
+# ktor and serialization jars plus kotlin.test (all declared in vendor/build.gradle.kts).
 FROM gradle:8.14.7-jdk21-jammy AS vendor
 WORKDIR /src
 COPY vendor/ ./
@@ -49,15 +82,16 @@ COPY ruff.toml /etc/xdg/ruff/ruff.toml
 # Go 1.23: stdlib only (the generated Go SDK has no requires). Pin the full 1.23.x tag by digest.
 COPY --from=golang:1.23.12-bookworm@sha256:167053a2bb901972bf2c1611f8f52c44d5fe7e762e5cab213708d82c421614db /usr/local/go /opt/go
 # .NET 8 SDK. Invariant globalization, so no ICU. The SDK's packs/ hold the net8.0 targeting pack.
-COPY --from=mcr.microsoft.com/dotnet/sdk:8.0.428-bookworm-slim@sha256:1b955f179b02df4f0eb5fadedaa898cbe44d620a64aab52eec72c8e91d1355b5 /usr/share/dotnet /opt/dotnet
+COPY --from=dotnetsdk /usr/share/dotnet /opt/dotnet
 COPY --from=kotlintool /opt/kotlin /opt/kotlin
 COPY --from=kotlintool /opt/tools/ktlint /usr/local/bin/ktlint
 COPY nuget.config /opt/nuget/nuget.config
+COPY --from=nugetfeed /feed /opt/nuget/feed
 
 # NODE_PATH serves node at runtime. tsc ignores NODE_PATH, so /node_modules (an ancestor of every
 # /work path) links to the global modules for module resolution and @types auto-inclusion.
 RUN ln -s /opt/node/lib/node_modules /node_modules \
- && ln -s /opt/dotnet/dotnet /usr/local/bin/dotnet && mkdir -p /opt/nuget/feed \
+ && ln -s /opt/dotnet/dotnet /usr/local/bin/dotnet \
  && rm -rf /usr/local/bin/pip* /usr/local/lib/python3.12/site-packages/pip* \
           /usr/local/lib/python3.12/site-packages/setuptools* /usr/local/lib/python3.12/site-packages/wheel* \
           /usr/bin/apt* /usr/bin/dpkg* \

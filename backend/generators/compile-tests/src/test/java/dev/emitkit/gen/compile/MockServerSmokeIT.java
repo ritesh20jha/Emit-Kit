@@ -3,8 +3,6 @@ package dev.emitkit.gen.compile;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
-import static org.junit.jupiter.api.Assertions.fail;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import dev.emitkit.gen.core.GeneratedFile;
 import dev.emitkit.gen.core.GeneratorContext;
@@ -37,14 +35,7 @@ class MockServerSmokeIT {
 
   @BeforeAll
   static void requireToolchain() {
-    String reason = new ToolchainContainer().unavailableReason();
-    if (reason == null) {
-      return;
-    }
-    if (Boolean.getBoolean("compile-tests.required")) {
-      fail("compile-tests.required=true but " + reason);
-    }
-    assumeTrue(false, reason);
+    ToolchainContainer.requireToolchainImage();
   }
 
   static List<String> fixtures() {

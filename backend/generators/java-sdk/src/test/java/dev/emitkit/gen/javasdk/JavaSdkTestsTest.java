@@ -358,6 +358,13 @@ class JavaSdkTestsTest {
     return calls.stream().filter(c -> c.method().equals(method)).findFirst().orElseThrow();
   }
 
+  @Test
+  void aSpecWithNoOperationsEmitsNoTestSources() {
+    var files = generate("no-operations", true);
+    assertThat(files).noneMatch(f -> f.path().contains("/src/test/"));
+    assertThat(files).anyMatch(f -> f.path().contains("/src/main/java/"));
+  }
+
   private List<GeneratedFile> testFiles(String fixture) {
     return generate(fixture, true).stream()
         .filter(

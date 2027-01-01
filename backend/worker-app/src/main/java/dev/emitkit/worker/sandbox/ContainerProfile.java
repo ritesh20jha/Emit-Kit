@@ -34,11 +34,16 @@ record ContainerProfile(
       "cp /io/in.tar /work/in.tar && %s; rc=$?; "
           + "cp /work/out.tar /work/report.json /io/out/ 2>/dev/null; exit $rc";
 
-  /** The check container: no network, a 512 MiB {@code /work}, no environment, no stdin. */
+  /**
+   * The check container: no network, a 512 MiB executable {@code /work}, no environment, no stdin.
+   */
   static ContainerProfile check(SandboxProperties properties) {
     return new ContainerProfile(
         "none",
-        Map.of("/work", "rw,size=512m,uid=10001"),
+        Map.of(
+            // exec: Docker makes a tmpfs noexec unless asked, and go test runs its compiled test
+            // binary from /work (as PublishSandboxRunner does).
+            "/work", "rw,exec,size=512m,uid=10001"),
         List.of(),
         false,
         CHECK_WRAPPER.replace("%s", properties.checkCommand()));

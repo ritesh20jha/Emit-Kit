@@ -59,15 +59,14 @@ public final class PyTests {
 
   private PyTests() {}
 
-  /** The test files under {@code root}: the fixture, then one module per resource module. */
+  /**
+   * The test files under {@code root}: the fixture, then one module per resource module. A module
+   * with no call gets no file, and with no module file there are no tests at all, so nothing is
+   * emitted: pytest exits 5 when it collects no test.
+   */
   static List<GeneratedFile> files(
       ApiModel model, PyTypeRenderer types, PyClientView view, String root, Templates templates) {
-    List<GeneratedFile> files = new ArrayList<>();
-    files.add(
-        new GeneratedFile(
-            root + "tests/conftest.py",
-            templates.render("conftest.py", Map.of()),
-            FileKind.GENERATED));
+    List<GeneratedFile> modules = new ArrayList<>();
     Map<String, String> attributes = new HashMap<>();
     for (PyClientView.Resource resource : view.resources()) {
       attributes.put(resource.module(), resource.attribute());
@@ -79,6 +78,9 @@ public final class PyTests {
         throw new IllegalStateException("no resource attribute for module " + module);
       }
       List<Call> calls = PyResources.calls(entry.getValue(), types);
+      if (calls.isEmpty()) {
+        continue;
+      }
       Set<String> models = new TreeSet<>();
       calls.forEach(call -> models.addAll(call.models()));
       // A model that shares the client's name would shadow it, so the client is imported under an
@@ -91,7 +93,7 @@ public final class PyTests {
       String body = String.join("\n\n\n", tests);
       Set<String> used = identifiers(body);
       models.retainAll(used);
-      files.add(
+      modules.add(
           new GeneratedFile(
               root + "tests/test_" + module + ".py",
               templates.render(
@@ -99,6 +101,16 @@ public final class PyTests {
                   Map.of("imports", imports(used, models, view, client), "tests", body)),
               FileKind.GENERATED));
     }
+    if (modules.isEmpty()) {
+      return List.of();
+    }
+    List<GeneratedFile> files = new ArrayList<>();
+    files.add(
+        new GeneratedFile(
+            root + "tests/conftest.py",
+            templates.render("conftest.py", Map.of()),
+            FileKind.GENERATED));
+    files.addAll(modules);
     return List.copyOf(files);
   }
 
