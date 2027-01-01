@@ -1,5 +1,8 @@
 package com.acme.petskt
 
+import com.acme.petskt.resources.AdminApi
+import com.acme.petskt.resources.PetsApi
+import com.acme.petskt.resources.StoreApi
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 
@@ -17,6 +20,12 @@ class MultiTagClient(
     internal val http: HttpClient = config.httpClient ?: HttpClient(CIO)
 
     private val ownsHttp: Boolean = config.httpClient == null
+
+    val pets: PetsApi = PetsApi(this)
+
+    val admin: AdminApi = AdminApi(this)
+
+    val store: StoreApi = StoreApi(this)
 
     /** Closes the HTTP client the SDK created; a supplied httpClient is left open. */
     override fun close() {

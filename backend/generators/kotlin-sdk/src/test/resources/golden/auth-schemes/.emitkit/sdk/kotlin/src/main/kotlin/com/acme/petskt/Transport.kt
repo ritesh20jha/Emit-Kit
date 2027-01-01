@@ -14,6 +14,11 @@ import io.ktor.http.content.TextContent
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.encodeToJsonElement
 import java.net.URLEncoder
 import java.util.Base64
 
@@ -29,14 +34,16 @@ internal val sdkJson =
 
 // send builds and sends one request, and throws ApiException for a status other than 2xx. The headers are set
 // in this order, each later value replacing an earlier one with the same name: Accept, the ClientConfig
-// headers, the call's headers and then the credentials.
+// headers, the call's headers and then the credentials. A query or header pair with a null value is not sent.
+// contentType is the type of a body.
 internal suspend inline fun <reified B> AuthSchemesClient.send(
     method: HttpMethod,
     path: String,
     query: List<Pair<String, String?>>,
-    headers: Map<String, String>,
+    headers: List<Pair<String, String?>>,
     security: List<List<String>>,
     body: B?,
+    contentType: ContentType = ContentType.Application.Json,
 ): HttpResponse {
     check(config.baseUrl.isNotBlank()) { "baseUrl is required" }
     val builder = HttpRequestBuilder()
@@ -54,11 +61,13 @@ internal suspend inline fun <reified B> AuthSchemesClient.send(
         builder.headers.set(name, value)
     }
     for ((name, value) in headers) {
-        builder.headers.set(name, value)
+        if (value != null) {
+            builder.headers.set(name, value)
+        }
     }
     applyCredentials(builder, security)
     if (body != null) {
-        builder.setBody(TextContent(sdkJson.encodeToString(body), ContentType.Application.Json))
+        builder.setBody(TextContent(sdkJson.encodeToString(body), contentType))
     }
     val response = http.request(builder)
     if (response.status.value !in 200..299) {
@@ -69,6 +78,24 @@ internal suspend inline fun <reified B> AuthSchemesClient.send(
 
 // decode reads the body of a response as JSON into T.
 internal suspend inline fun <reified T> HttpResponse.decode(): T = sdkJson.decodeFromString(bodyAsText())
+
+// decodeOrNull reads the body of a response as JSON into T, or returns null when the body is empty.
+internal suspend inline fun <reified T> HttpResponse.decodeOrNull(): T? {
+    val text = bodyAsText()
+    return if (text.isBlank()) null else sdkJson.decodeFromString(text)
+}
+
+// wireText is the text that a query, header or path parameter of any type sends: a primitive as its content, an
+// array as its non-null items joined with commas, and an object as its JSON.
+internal inline fun <reified T> wireText(value: T): String = wireElement(sdkJson.encodeToJsonElement(value))
+
+// wireElement gives the text of a JSON value for wireText.
+internal fun wireElement(element: JsonElement): String =
+    when (element) {
+        is JsonPrimitive -> element.content
+        is JsonArray -> element.filter { it !is JsonNull }.joinToString(",") { wireElement(it) }
+        else -> element.toString()
+    }
 
 // applyCredentials applies the first alternative whose schemes all have a credential, and nothing else. An
 // empty alternative is satisfied at once. When no alternative is satisfied, the request carries no credential.
@@ -111,14 +138,22 @@ internal fun basicToken(
     password: String,
 ): String = Base64.getEncoder().encodeToString("$username:$password".toByteArray(Charsets.UTF_8))
 
+// cookieValue percent-encodes a cookie value, so that it cannot end the cookie or start another one.
+internal fun cookieValue(value: String): String = URLEncoder.encode(value, Charsets.UTF_8).replace("+", "%20")
+
+// cookieHeader joins the cookies that have a value into one Cookie header value, or returns null when none has one.
+internal fun cookieHeader(vararg cookies: Pair<String, String?>): String? {
+    val pairs = cookies.mapNotNull { (name, value) -> value?.let { "$name=${cookieValue(it)}" } }
+    return if (pairs.isEmpty()) null else pairs.joinToString("; ")
+}
+
 // appendCookie adds name=value to the Cookie header, after the cookies already there. The value is percent-encoded.
 internal fun appendCookie(
     request: HttpRequestBuilder,
     name: String,
     value: String,
 ) {
-    val encoded = URLEncoder.encode(value, Charsets.UTF_8).replace("+", "%20")
-    val cookie = "$name=$encoded"
+    val cookie = "$name=${cookieValue(value)}"
     val existing = request.headers.get(HttpHeaders.Cookie)
     request.headers.set(HttpHeaders.Cookie, if (existing == null) cookie else "$existing; $cookie")
 }
