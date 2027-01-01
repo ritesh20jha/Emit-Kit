@@ -9,6 +9,7 @@ import dev.emitkit.spec.model.Operation;
 import dev.emitkit.spec.model.Parameter;
 import dev.emitkit.spec.model.PrimitiveSchema;
 import dev.emitkit.spec.model.RefSchema;
+import dev.emitkit.spec.model.RequestBody;
 import dev.emitkit.spec.model.Schema;
 import java.util.Collections;
 import java.util.HashSet;
@@ -17,16 +18,31 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * The option classes that the SDK encodes as themselves. A request body or a parameter whose schema
- * reaches an option class directly sends it on its own, and kotlinx writes the discriminator only
- * when the static type is the sealed interface. So the union of such a class stays a JsonElement,
- * and the class keeps every property it has. A class reached as an option of a union is not a use
- * of its own, and neither is a part merged into another class by an allOf.
+ * The option classes that the SDK encodes under their own type. Such a class, reached where its own
+ * type is encoded, is a direct use: kotlinx writes the discriminator only when the static type is
+ * the sealed interface, so the union of such a class stays a JsonElement, and the class keeps every
+ * property it has. The walk starts at the JSON body and the parameters that the SDK sends ({@link
+ * SentRequest}). A whole body that is an option, or a list of options, is not a direct use: the
+ * resource passes the union as the type argument, so the discriminator is written. A class reached
+ * as an option of a union is not a use of its own, and neither is a part merged into another class
+ * by an allOf.
  */
 final class DirectUses {
 
-  /** A schema reached at one position: a ref by name, and whether it is an option of a union. */
-  private record Visit(String name, boolean option) {}
+  /**
+   * Where a schema is sent. {@code WHOLE} is the body itself, {@code ITEM} an item of a body that
+   * is a list, {@code NESTED} anything encoded inside a value or a parameter, and {@code OPTION} an
+   * option of a union. Only {@code NESTED} makes an option class a direct use.
+   */
+  private enum Place {
+    WHOLE,
+    ITEM,
+    NESTED,
+    OPTION
+  }
+
+  /** A schema reached at one place: a ref by name. */
+  private record Visit(String name, Place place) {}
 
   private final KotlinSchemas schemas;
   private final Set<String> optionClasses;
@@ -46,7 +62,7 @@ final class DirectUses {
   }
 
   /**
-   * The option classes, out of {@code optionClasses}, that a request body or a parameter schema of
+   * The option classes, out of {@code optionClasses}, that a JSON body or a sent parameter of
    * {@code operations} uses directly.
    */
   static Set<String> of(
@@ -56,31 +72,32 @@ final class DirectUses {
     }
     DirectUses walk = new DirectUses(schemas, optionClasses);
     for (Operation operation : operations) {
-      if (operation.requestBody() != null) {
-        walk.walk(operation.requestBody().schema(), false);
+      RequestBody body = SentRequest.jsonBody(operation);
+      if (body != null) {
+        walk.walk(body.schema(), Place.WHOLE);
       }
-      for (Parameter parameter : operation.parameters()) {
-        walk.walk(parameter.schema(), false);
+      for (Parameter parameter : SentRequest.parameters(operation)) {
+        walk.walk(parameter.schema(), Place.NESTED);
       }
     }
     return walk.direct;
   }
 
-  /** Walks a schema at a position that is an option when {@code option} holds. */
-  private void walk(Schema schema, boolean option) {
+  /** Walks a schema at a place. An alias or a one-part allOf keeps the place it has. */
+  private void walk(Schema schema, Place place) {
     switch (schema) {
-      case RefSchema r -> walkRef(r.name(), option);
+      case RefSchema r -> walkRef(r.name(), place);
       case ObjectSchema o -> {
         if (schemas.isRecord(o)) {
           walkProperties(o);
         } else if (o.additionalProperties() != null) {
-          walk(o.additionalProperties(), false);
+          walk(o.additionalProperties(), Place.NESTED);
         }
       }
-      case ArraySchema a -> walk(a.items(), false);
+      case ArraySchema a -> walk(a.items(), place == Place.WHOLE ? Place.ITEM : Place.NESTED);
       case AllOfSchema a -> {
         if (a.parts().size() == 1) {
-          walk(a.parts().get(0), option);
+          walk(a.parts().get(0), place);
         } else {
           walkProperties(a);
         }
@@ -92,13 +109,13 @@ final class DirectUses {
     }
   }
 
-  private void walkRef(String name, boolean option) {
-    if (!visited.add(new Visit(name, option))) {
+  private void walkRef(String name, Place place) {
+    if (!visited.add(new Visit(name, place))) {
       return;
     }
     Schema target = schemas.find(name);
     if (schemas.isRecord(target)) {
-      if (!option && optionClasses.contains(name)) {
+      if (place == Place.NESTED && optionClasses.contains(name)) {
         direct.add(name);
       }
       walkProperties(target);
@@ -106,10 +123,10 @@ final class DirectUses {
         && union.discriminator() != null) {
       // The options of a discriminated union are walked as options, so they are not direct uses.
       for (Schema member : union.options()) {
-        walk(member, true);
+        walk(member, Place.OPTION);
       }
     } else {
-      walk(target, option);
+      walk(target, place);
     }
   }
 
@@ -117,6 +134,6 @@ final class DirectUses {
     if (!expanded.add(schema)) {
       return;
     }
-    schemas.props(schema).properties().values().forEach(property -> walk(property, false));
+    schemas.props(schema).properties().values().forEach(property -> walk(property, Place.NESTED));
   }
 }

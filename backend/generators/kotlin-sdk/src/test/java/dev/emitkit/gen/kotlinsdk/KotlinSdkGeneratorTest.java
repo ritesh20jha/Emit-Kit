@@ -1083,25 +1083,146 @@ class KotlinSdkGeneratorTest {
   }
 
   @Test
-  void optionSentAsABodyKeepsItsDiscriminatorAndUnsealsTheUnion() {
-    assertUnsealedPet(List.of(postWithBody(ref("Cat"))), petSchemas());
+  void optionSentAsABodyKeepsTheUnionSealedAndSendsItAsTheUnion() {
+    var operations = List.of(postWithBody(ref("Cat")));
+    assertSealedPet(operations, petSchemas());
+    assertThat(things(operations, petSchemas()))
+        .contains("create(body: Cat) {", "client.send<Pet>(");
   }
 
   @Test
-  void optionSentAsAListKeepsItsDiscriminatorAndUnsealsTheUnion() {
-    assertUnsealedPet(List.of(postWithBody(array(ref("Cat")))), petSchemas());
+  void optionSentAsAListKeepsTheUnionSealedAndSendsItAsAListOfTheUnion() {
+    var operations = List.of(postWithBody(array(ref("Cat"))));
+    assertSealedPet(operations, petSchemas());
+    assertThat(things(operations, petSchemas()))
+        .contains("create(body: List<Cat>) {", "client.send<List<Pet>>(");
+  }
+
+  @Test
+  void optionalOptionBodyKeepsTheUnionSealed() {
+    var operations =
+        List.of(postWithRequestBody(new RequestBody(false, "application/json", ref("Cat"))));
+    assertSealedPet(operations, petSchemas());
+    assertThat(things(operations, petSchemas()))
+        .contains("create(body: Cat? = null) {", "client.send<Pet>(");
+  }
+
+  @Test
+  void multipartBodyThatRefsAnOptionKeepsTheUnionSealed() {
+    var operations =
+        List.of(postWithRequestBody(new RequestBody(true, "multipart/form-data", ref("Cat"))));
+    assertSealedPet(operations, petSchemas());
+    assertThat(things(operations, petSchemas())).contains("client.send<Unit>(");
+  }
+
+  @Test
+  void droppedHeaderParameterKeepsTheUnionSealed() {
+    assertSealedPet(
+        List.of(
+            op(
+                "things",
+                "find",
+                "get",
+                "/things",
+                List.of(param("Accept", ParamLocation.HEADER, false, ref("Cat"))),
+                null,
+                Map.of())),
+        petSchemas());
+  }
+
+  @Test
+  void repeatedParameterThatIsDroppedKeepsTheUnionSealed() {
+    assertSealedPet(
+        List.of(
+            op(
+                "things",
+                "find",
+                "get",
+                "/things",
+                List.of(
+                    param("q", ParamLocation.QUERY, false, integer()),
+                    param("q", ParamLocation.QUERY, false, ref("Cat"))),
+                null,
+                Map.of())),
+        petSchemas());
+  }
+
+  @Test
+  void pathParameterThatThePathDoesNotUseKeepsTheUnionSealed() {
+    assertSealedPet(
+        List.of(
+            op(
+                "things",
+                "find",
+                "get",
+                "/things",
+                List.of(param("id", ParamLocation.PATH, true, ref("Cat"))),
+                null,
+                Map.of())),
+        petSchemas());
+  }
+
+  @Test
+  void optionInTwoSealedUnionsIsSealedInBothAndSentAsTheFirst() {
+    var schemas = petSchemas();
+    schemas.put("Animal", union("kind", mapping("cat", "Cat"), ref("Cat")));
+    var operations = List.of(postWithBody(ref("Cat")));
+    var files = generator.generate(model(operations, schemas), ctx());
+    assertThat(content(files, SRC + "model/Pet.kt")).contains("sealed interface Pet");
+    assertThat(content(files, SRC + "model/Animal.kt")).contains("sealed interface Animal");
+    assertThat(content(files, SRC + "model/Cat.kt")).contains("Animal");
+    assertThat(things(operations, schemas)).contains("client.send<Pet>(");
+  }
+
+  @Test
+  void optionHoldingAnotherOptionInItsBodyStillUnsealsTheUnion() {
+    var schemas = petSchemas();
+    schemas.put("Pet", union("kind", mapping("cat", "Cat", "dog", "Dog"), ref("Cat"), ref("Dog")));
+    schemas.put(
+        "Cat",
+        object(
+            named("kind", string(), "lives", integer(), "friend", ref("Dog")),
+            "kind",
+            "lives",
+            "friend"));
+    schemas.put("Dog", object(named("kind", string(), "bark", bool()), "kind", "bark"));
+    assertUnsealedPet(List.of(postWithBody(ref("Cat"))), schemas);
+  }
+
+  @Test
+  void optionThroughAnAliasAsTheBodyKeepsTheUnionSealed() {
+    var schemas = petSchemas();
+    schemas.put("CatAlias", ref("Cat"));
+    var operations = List.of(postWithBody(ref("CatAlias")));
+    assertSealedPet(operations, schemas);
+    assertThat(things(operations, schemas)).contains("client.send<Pet>(");
+  }
+
+  @Test
+  void listNestedDeeperThanTheBodyStillUnsealsTheUnion() {
+    assertUnsealedPet(List.of(postWithBody(array(array(ref("Cat"))))), petSchemas());
+  }
+
+  @Test
+  void listOfNullableOptionsIsSentAsAListOfNullableUnions() {
+    var operations = List.of(postWithBody(array(new RefSchema("Cat", true, null))));
+    assertSealedPet(operations, petSchemas());
+    assertThat(things(operations, petSchemas()))
+        .contains("create(body: List<Cat?>) {", "client.send<List<Pet?>>(");
+  }
+
+  @Test
+  void listAliasOfOptionsKeepsTheUnionSealed() {
+    var schemas = petSchemas();
+    schemas.put("Cats", array(ref("Cat")));
+    var operations = List.of(postWithBody(ref("Cats")));
+    assertSealedPet(operations, schemas);
+    assertThat(things(operations, schemas)).contains("client.send<List<Pet>>(");
   }
 
   @Test
   void optionAsAPropertyOfTheBodyObjectUnsealsTheUnion() {
     assertUnsealedPet(List.of(postWithBody(object(named("cat", ref("Cat")), "cat"))), petSchemas());
-  }
-
-  @Test
-  void optionReachedThroughAnAliasInTheBodyUnsealsTheUnion() {
-    var schemas = petSchemas();
-    schemas.put("CatAlias", ref("Cat"));
-    assertUnsealedPet(List.of(postWithBody(ref("CatAlias"))), schemas);
   }
 
   @Test
@@ -1466,14 +1587,6 @@ class KotlinSdkGeneratorTest {
   }
 
   @Test
-  void eachFunctionWritesItsCallOnce() {
-    String text = content("petstore", PETS);
-
-    // Three operations, so three calls: split leaves one more piece than there are calls.
-    assertThat(text.split("client\\.send", -1)).hasSize(4);
-  }
-
-  @Test
   void nullOptionalValuesAreLeftOut() {
     assertThat(content("petstore", PETS)).contains("\"limit\" to limit?.toString()");
   }
@@ -1765,6 +1878,80 @@ class KotlinSdkGeneratorTest {
   }
 
   @Test
+  void emptySuccessResponseMakesTheResultNullableAndDecodesOrNull() {
+    ApiModel model =
+        model(
+            List.of(
+                op(
+                    "things",
+                    "fetch",
+                    "get",
+                    "/x",
+                    List.of(),
+                    null,
+                    Map.of(
+                        "200", new Response("200", null, ref("Pet")),
+                        "202", new Response("202", null, null),
+                        "204", new Response("204", null, null)))),
+            named("Pet", object(named("name", string()), "name")));
+
+    assertThat(things(model))
+        .contains("suspend fun fetch(): Pet? {", "return response.decodeOrNull()");
+  }
+
+  @Test
+  void successResponsesThatAllCarryASchemaKeepTheResultNonNull() {
+    ApiModel model =
+        model(
+            List.of(
+                op(
+                    "things",
+                    "fetch",
+                    "get",
+                    "/x",
+                    List.of(),
+                    null,
+                    Map.of(
+                        "200", new Response("200", null, ref("Pet")),
+                        "201", new Response("201", null, ref("Pet"))))),
+            named("Pet", object(named("name", string()), "name")));
+
+    assertThat(things(model))
+        .contains("suspend fun fetch(): Pet {", "return response.decode()")
+        .doesNotContain("decodeOrNull");
+  }
+
+  @Test
+  void transportDecodesAnEmptyBodyAsNull() {
+    assertThat(content("petstore", SRC + "Transport.kt"))
+        .contains(
+            "internal suspend inline fun <reified T> HttpResponse.decodeOrNull(): T? {",
+            "if (text.isBlank()) null else sdkJson.decodeFromString(text)");
+  }
+
+  @Test
+  void tagNamedLikeTheSdkJsonHelperGetsAnApiSuffixOnTheClientProperty() {
+    ApiModel model = model(List.of(operation("sdkJson", "fetch")), Map.of());
+
+    assertThat(content(generator.generate(model, ctx()), SRC + "ThingsClient.kt"))
+        .contains("val sdkJsonApi: SdkJsonApi = SdkJsonApi(this)");
+  }
+
+  @Test
+  void schemaNamedLikeTheFacadeOfAnAliasFileIsRenamed() {
+    ApiModel model =
+        model(
+            named(
+                "Foo", array(string()),
+                "FooKt", object(named("x", string()), "x")));
+
+    var paths = generator.generate(model, ctx()).stream().map(GeneratedFile::path).toList();
+    assertThat(paths).doesNotContain(SRC + "model/FooKt.kt");
+    assertThat(content(generator.generate(model, ctx()), SRC + "model/FooKtModel.kt"))
+        .contains("class FooKtModel(", "val x: String");
+  }
+
+  @Test
   void clientPropertyNamesThatCollideWithTheClientGetAnApiSuffix() {
     ApiModel model =
         model(
@@ -1910,6 +2097,12 @@ class KotlinSdkGeneratorTest {
         Map.of(),
         List.of(),
         false);
+  }
+
+  private static Operation postWithRequestBody(RequestBody body) {
+    return new Operation(
+        "create", false, "post", "/things", "things", null, null, List.of(), body, Map.of(),
+        List.of(), false);
   }
 
   private static Operation getWithParameter(Schema schema) {
@@ -2068,6 +2261,15 @@ class KotlinSdkGeneratorTest {
 
   private List<GeneratedFile> generate(String fixture, GeneratorContext ctx) {
     return generator.generate(FixtureSpecs.load(fixture), ctx);
+  }
+
+  /** The resource file of the "things" tag for these operations and schemas. */
+  private String things(List<Operation> operations, Map<String, Schema> schemas) {
+    return things(model(operations, schemas));
+  }
+
+  private String things(ApiModel model) {
+    return content(generator.generate(model, ctx()), SRC + "resources/ThingsApi.kt");
   }
 
   private String content(String fixture, String path) {

@@ -50,14 +50,15 @@ stub is overwritten on each generation run.
 | `condition` | string | `credentials` section of `transport.kt`: Kotlin source of the expression that is true when the credential is set |
 | `apply` | string | `credentials` section of `transport.kt`: Kotlin source of the statement that sends the credential on `request` |
 | `imports` | list | `client.kt`, `resource.kt`, `model.kt`, `model-enum.kt` and `model-union.kt`: the fully qualified names the file imports, one per `import` line, sorted; empty when none. `client.kt` always has the Ktor client imports |
-| `hasImports` | boolean | `model.kt` and `model-enum.kt`: whether `imports` has any item |
+| `hasImports` | boolean | `model.kt`: whether `imports` has any item |
 | `resources` | list | `client.kt`: one item per resource class, in order, each a client property; inside it `name` is the property's Kotlin name and `className` the class |
 | `className` | string | `resource.kt`: the resource class name, `{Tag}Api`; `client.kt` `resources` section: the resource class name |
 | `client` | string | `resource.kt`: the client class name that the resource holds |
 | `methods` | list | `resource.kt`: one item per operation, sorted by operation id; `last` marks the final item |
 | `multiline` | boolean | `resource.kt` `methods` section: whether the parameters are written one to a line, which they are when there is more than one |
 | `params` | list | `resource.kt` `methods` section: the parameters in signature order; inside an item `name`, `type` and `optional` apply |
-| `responseType` | string | `resource.kt` `methods` section: the Kotlin return type, with `?` when nullable; absent when the operation has no response |
+| `responseType` | string | `resource.kt` `methods` section: the Kotlin return type, with `?` when nullable, which a 2xx response with no body makes it; absent when the operation has no response |
+| `decoder` | string | `resource.kt` `methods` section: the function of `transport.kt` that reads the response: `decode`, or `decodeOrNull` when the result is nullable because of an empty 2xx response |
 | `nest` | string | `resource.kt` `methods` section: the indentation that a call gets after `val response =`, four spaces when the function has a response and empty otherwise |
 | `httpMethod` | string | `resource.kt` `methods` section: the Kotlin expression of the `HttpMethod` that sends the request |
 | `path` | string | `resource.kt` `methods` section: Kotlin source of the request path, a string with its path values encoded |
@@ -69,7 +70,7 @@ stub is overwritten on each generation run.
 | `headers` | list | `resource.kt` `methods` section: one item per header parameter and one for the `Cookie` header, in order; inside an item `key` and `value` apply |
 | `security` | string | `resource.kt` `methods` section: Kotlin source of the security requirements, one list of scheme names per alternative |
 | `body` | string | `resource.kt` `methods` section: the body argument, `body` or `null` |
-| `nullBody` | boolean | `resource.kt` `methods` section: whether the body is `null`, which needs the `Unit` type argument |
+| `typeArgument` | string | `resource.kt` `methods` section: the type argument of the send call: `<Unit>` when the body is `null`, `<T>` (or `<List<T>>`) when the body is a sealed option or a list of them, which kotlinx writes with its discriminator, and empty otherwise |
 | `contentType` | string | `resource.kt` `methods` section: Kotlin source of the body's content type when it is not JSON, else absent |
 | `dataClass` | object | `model.kt`: the class to write, a data class or a plain class; absent for a typealias |
 | `alias` | object | `model.kt`: the typealias to write; absent for a class |

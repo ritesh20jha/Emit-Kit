@@ -110,11 +110,7 @@ final class KotlinTypeRenderer {
   record Alias(String name, String target) {}
 
   /** The view of a {@code model-enum.kt} enum class. */
-  record EnumView(String packageName, List<String> imports, String name, List<EnumEntry> entries) {
-    boolean hasImports() {
-      return !imports.isEmpty();
-    }
-  }
+  record EnumView(String packageName, List<String> imports, String name, List<EnumEntry> entries) {}
 
   /**
    * An enum entry: its wire value and its Kotlin name, both as Kotlin source. {@code last} entries
@@ -156,7 +152,13 @@ final class KotlinTypeRenderer {
     this.templates = templates;
     taken.add(clientName);
     for (Operation operation : model.operations()) {
-      taken.add(KotlinNames.typeName(operation.tag()) + "Api");
+      taken.add(KotlinResourceRenderer.className(operation.tag()));
+    }
+    // A file with only a typealias gets a file class named after it, so that name is taken.
+    for (var entry : model.schemas().entrySet()) {
+      if (rendersAsAlias(entry.getKey(), entry.getValue())) {
+        taken.add(KotlinNames.typeName(entry.getKey()) + "Kt");
+      }
     }
     for (var entry : model.schemas().entrySet()) {
       String name = claim(KotlinNames.typeName(entry.getKey()));
@@ -179,6 +181,22 @@ final class KotlinTypeRenderer {
   /** {@link #type} as its name and nullability, so that a caller can change the nullability. */
   Typed typed(Schema schema, String hint, Set<String> imports) {
     return new Typed(typeBody(schema, hint, new Use(imports, null)), nullable(schema));
+  }
+
+  /** The membership of the option class {@code cls} in the sealed unions that list it, if any. */
+  Optional<KotlinUnions.Membership> membershipOf(String cls) {
+    return unions.membershipOf(cls);
+  }
+
+  /**
+   * Whether {@link #render} makes a file with only a typealias for the schema: one that is neither
+   * an enum, a data class nor a sealed interface.
+   */
+  private boolean rendersAsAlias(String raw, Schema schema) {
+    if (KotlinSchemas.unwrap(schema) instanceof EnumSchema e && e.type() == PrimitiveType.STRING) {
+      return false;
+    }
+    return !schemas.isRecord(schema) && !unions.isSealed(raw);
   }
 
   /**
@@ -381,9 +399,9 @@ final class KotlinTypeRenderer {
 
   /**
    * The schemas that rendering {@code schema} expands into. The properties come from {@link
-   * #propsOf}, the same merge that {@link #renderDataClass} renders, so the walk and the rendering
-   * cannot disagree. A ref is followed only where {@code propsOf} merges it, and otherwise ends the
-   * walk, since it names a top-level type that is rendered on its own.
+   * KotlinSchemas#props}, the same merge that {@link #renderDataClass} renders, so the walk and the
+   * rendering cannot disagree. A ref is followed only where {@code props} merges it, and otherwise
+   * ends the walk, since it names a top-level type that is rendered on its own.
    */
   private List<Schema> expansion(Schema schema) {
     return switch (schema) {

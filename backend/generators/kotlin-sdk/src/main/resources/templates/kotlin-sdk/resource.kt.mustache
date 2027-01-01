@@ -18,7 +18,7 @@ class {{className}} internal constructor(
 {{#responseType}}
         val response =
 {{/responseType}}
-        {{{nest}}}client.send{{#nullBody}}<Unit>{{/nullBody}}(
+        {{{nest}}}client.send{{{typeArgument}}}(
             {{{nest}}}{{{httpMethod}}},
             {{{nest}}}{{{path}}},
             {{{nest}}}{{#hasQuery}}listOf(
@@ -38,7 +38,7 @@ class {{className}} internal constructor(
 {{/contentType}}
         {{{nest}}})
 {{#responseType}}
-        return response.decode()
+        return response.{{{decoder}}}()
 {{/responseType}}
     }
 {{^last}}

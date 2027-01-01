@@ -79,6 +79,12 @@ internal suspend inline fun <reified B> ReservedWordsClient.send(
 // decode reads the body of a response as JSON into T.
 internal suspend inline fun <reified T> HttpResponse.decode(): T = sdkJson.decodeFromString(bodyAsText())
 
+// decodeOrNull reads the body of a response as JSON into T, or returns null when the body is empty.
+internal suspend inline fun <reified T> HttpResponse.decodeOrNull(): T? {
+    val text = bodyAsText()
+    return if (text.isBlank()) null else sdkJson.decodeFromString(text)
+}
+
 // wireText is the text that a query, header or path parameter of any type sends: a primitive as its content, an
 // array as its non-null items joined with commas, and an object as its JSON.
 internal inline fun <reified T> wireText(value: T): String = wireElement(sdkJson.encodeToJsonElement(value))

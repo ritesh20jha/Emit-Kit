@@ -9,6 +9,7 @@ import dev.emitkit.spec.model.ParamLocation;
 import dev.emitkit.spec.model.Parameter;
 import dev.emitkit.spec.model.PrimitiveSchema;
 import dev.emitkit.spec.model.PrimitiveType;
+import dev.emitkit.spec.model.RefSchema;
 import dev.emitkit.spec.model.RequestBody;
 import dev.emitkit.spec.model.Response;
 import dev.emitkit.spec.model.Schema;
@@ -40,12 +41,12 @@ final class KotlinResourceRenderer {
 
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{([^}]+)}");
 
-  /** Header names that OpenAPI says clients ignore. A header parameter with one is not sent. */
-  private static final Set<String> IGNORED_HEADERS =
-      Set.of("accept", "content-type", "authorization");
-
-  /** Client members that a resource property may not take, so a tag with one of these gets Api. */
-  private static final Set<String> CLIENT_MEMBERS = Set.of("config", "http", "ownsHttp", "close");
+  /**
+   * Client members that a resource property may not take, so a tag with one of these gets Api. The
+   * last one is the top-level sdkJson, which send uses, and which a member would shadow.
+   */
+  private static final Set<String> CLIENT_MEMBERS =
+      Set.of("config", "http", "ownsHttp", "close", "sdkJson");
 
   /** Names the generated bodies use, which a parameter may not take. */
   private static final Set<String> RESERVED_PARAMETERS =
@@ -73,18 +74,23 @@ final class KotlinResourceRenderer {
 
   /**
    * One suspend function. {@code params} are in signature order, and {@code multiline} says whether
-   * they are written one to a line. {@code responseType} is null when there is no response. {@code
-   * nest} is the indentation that a call gets after {@code val response =}, four spaces when there
-   * is a response and none otherwise. {@code path} is Kotlin source for the path, {@code security}
-   * for the security requirements, and {@code body} is the body argument, {@code null} when there
-   * is none. {@code contentType} is Kotlin source for a body's content type other than JSON, or
-   * null. {@code last} marks the final function of the class.
+   * they are written one to a line. {@code responseType} is null when there is no response, and
+   * {@code decoder} is the function of transport.kt that reads the response into it. {@code
+   * typeArgument} is the type argument of the send call: {@code <Unit>} for no body, {@code <T>}
+   * for a body that kotlinx must write as the union T, and empty otherwise. {@code nest} is the
+   * indentation that a call gets after {@code val response =}, four spaces when there is a response
+   * and none otherwise. {@code path} is Kotlin source for the path, {@code security} for the
+   * security requirements, and {@code body} is the body argument, {@code null} when there is none.
+   * {@code contentType} is Kotlin source for a body's content type other than JSON, or null. {@code
+   * last} marks the final function of the class.
    */
   record Method(
       String name,
       boolean multiline,
       List<Param> params,
       String responseType,
+      String decoder,
+      String typeArgument,
       String nest,
       String httpMethod,
       String path,
@@ -94,7 +100,6 @@ final class KotlinResourceRenderer {
       List<Entry> headers,
       String security,
       String body,
-      boolean nullBody,
       String contentType,
       boolean last) {}
 
@@ -125,11 +130,17 @@ final class KotlinResourceRenderer {
       Map<String, String> pathValues) {}
 
   /**
-   * The body argument of an operation: its parameter, or null; its argument text; its content type.
+   * The body argument of an operation: its parameter, or null; its argument text; its content type,
+   * or null; and the Kotlin type it is sent as when that is a sealed union, or null.
    */
-  private record BodyArg(Param param, String arg, String contentType) {}
+  private record BodyArg(Param param, String arg, String contentType, String sendType) {}
 
   private KotlinResourceRenderer() {}
+
+  /** The name of the resource class of a tag. */
+  static String className(String tag) {
+    return KotlinNames.typeName(tag) + "Api";
+  }
 
   /**
    * The resource classes of the API, in order of first appearance. Tags whose type names differ
@@ -148,7 +159,7 @@ final class KotlinResourceRenderer {
       String property = KotlinNames.unique(propertyBase(tag), properties);
       List<Operation> sorted =
           ops.stream().sorted(Comparator.comparing(Operation::operationId)).toList();
-      groups.add(new Group(KotlinNames.typeName(tag) + "Api", property, sorted));
+      groups.add(new Group(className(tag), property, sorted));
     }
     return groups;
   }
@@ -206,17 +217,28 @@ final class KotlinResourceRenderer {
     List<Param> signature = signature(sent, body);
 
     String responseType = null;
+    String decoder = "decode";
     Response response = successResponse(op);
     if (response != null) {
-      responseType =
-          file.types().typed(response.schema(), base + "Response", file.imports()).text();
-      file.imports().add(file.packageName() + ".decode");
+      // A 2xx response with no body next to one with a body: the result is null when the body is
+      // empty.
+      boolean empty = hasEmptySuccess(op);
+      var typed = file.types().typed(response.schema(), base + "Response", file.imports());
+      responseType = new KotlinTypeRenderer.Typed(typed.name(), typed.nullable() || empty).text();
+      decoder = empty ? "decodeOrNull" : "decode";
+      file.imports().add(file.packageName() + "." + decoder);
     }
+    String typeArgument =
+        body.param() == null
+            ? "<Unit>"
+            : body.sendType() == null ? "" : "<" + body.sendType() + ">";
     return new Method(
         name,
         signature.size() > 1,
         signature,
         responseType,
+        decoder,
+        typeArgument,
         responseType == null ? "" : "    ",
         httpMethod(op.method()),
         pathExpression(op.path(), sent.pathValues()),
@@ -226,18 +248,16 @@ final class KotlinResourceRenderer {
         sent.headers(),
         securityLiteral(op.securityRequirements()),
         body.arg(),
-        body.param() == null,
         body.contentType(),
         last);
   }
 
   /**
-   * The parameters of an operation with the text that each one sends. A path parameter that the
-   * path does not use is ignored. Its type is not named, so it adds nothing to the file.
+   * The parameters of an operation with the text that each one sends. The parameters are the ones
+   * that {@link SentRequest} sends.
    */
   private static Sent sent(Operation op, FileCtx file, String base) {
     Set<String> used = new HashSet<>(RESERVED_PARAMETERS);
-    Set<String> placeholders = placeholders(op.path());
     var sent =
         new Sent(
             new ArrayList<>(),
@@ -247,11 +267,8 @@ final class KotlinResourceRenderer {
             new ArrayList<>(),
             new LinkedHashMap<>());
     List<Entry> cookies = new ArrayList<>();
-    for (Parameter p : params(op)) {
+    for (Parameter p : SentRequest.parameters(op)) {
       boolean isPath = p.in() == ParamLocation.PATH;
-      if (isPath && !placeholders.contains(p.name())) {
-        continue;
-      }
       boolean isRequired = p.required() || isPath;
       String param = KotlinNames.unique(KotlinNames.memberName(p.name()), used);
       var typed =
@@ -291,11 +308,11 @@ final class KotlinResourceRenderer {
    * The body argument of an operation. Only a JSON body has a parameter, and the rest send null.
    */
   private static BodyArg body(Operation op, FileCtx file, String base) {
-    RequestBody body = op.requestBody();
-    if (body == null || !isJson(mediaType(body.contentType()))) {
-      return new BodyArg(null, "null", null);
+    RequestBody body = SentRequest.jsonBody(op);
+    if (body == null) {
+      return new BodyArg(null, "null", null, null);
     }
-    String media = mediaType(body.contentType());
+    String media = SentRequest.mediaType(body.contentType());
     var typed = file.types().typed(body.schema(), base + "Request", file.imports());
     Param param =
         new Param(
@@ -307,7 +324,49 @@ final class KotlinResourceRenderer {
       contentType = "ContentType.parse(" + KotlinNames.literal(media) + ")";
       file.imports().add(CONTENT_TYPE);
     }
-    return new BodyArg(param, "body", contentType);
+    return new BodyArg(param, "body", contentType, sealedSendType(file, body.schema()));
+  }
+
+  /**
+   * The Kotlin type that a body is sent as when it is an option of a sealed union, or a list of
+   * them, so that kotlinx writes the discriminator; null otherwise. The first union in document
+   * order is named, since R3 makes the value and discriminator agree across sealed unions.
+   */
+  private static String sealedSendType(FileCtx file, Schema body) {
+    Schema items = listItems(file.schemas(), body);
+    String option = sealedOption(file, items != null ? items : body);
+    if (option == null) {
+      return null;
+    }
+    String union = file.types().membershipOf(option).orElseThrow().unions().get(0);
+    String name = file.types().type(new RefSchema(union, false, null), "", file.imports());
+    if (items == null) {
+      return name;
+    }
+    return "List<" + new KotlinTypeRenderer.Typed(name, file.types().nullable(items)).text() + ">";
+  }
+
+  /** The items of a body that is a list, through alias refs and one-part allOfs, else null. */
+  private static Schema listItems(KotlinSchemas schemas, Schema body) {
+    Schema current = body;
+    Set<String> seen = new HashSet<>();
+    while (KotlinSchemas.unwrap(current) instanceof RefSchema ref && seen.add(ref.name())) {
+      current = schemas.find(ref.name());
+    }
+    return KotlinSchemas.unwrap(current) instanceof ArraySchema array ? array.items() : null;
+  }
+
+  /**
+   * The class of a schema when it is a sealed option, directly or through alias refs, else null.
+   */
+  private static String sealedOption(FileCtx file, Schema schema) {
+    if (KotlinSchemas.unwrap(schema) instanceof RefSchema ref) {
+      String cls = file.schemas().classOf(ref.name());
+      if (cls != null && file.types().membershipOf(cls).isPresent()) {
+        return cls;
+      }
+    }
+    return null;
   }
 
   /**
@@ -387,16 +446,6 @@ final class KotlinResourceRenderer {
     return "\"" + text + "\"";
   }
 
-  /** The names between the braces of a path template. */
-  private static Set<String> placeholders(String path) {
-    Matcher matcher = PLACEHOLDER.matcher(path);
-    Set<String> names = new HashSet<>();
-    while (matcher.find()) {
-      names.add(matcher.group(1));
-    }
-    return names;
-  }
-
   /** The HttpMethod that sends an operation: a constant, or parsed when Ktor has no constant. */
   private static String httpMethod(String method) {
     String upper = method.toUpperCase(Locale.ROOT);
@@ -427,24 +476,6 @@ final class KotlinResourceRenderer {
         .collect(Collectors.joining(", ", "listOf(", ")"));
   }
 
-  /**
-   * The parameters that are sent. Header parameters that OpenAPI says clients ignore are dropped,
-   * and a repeated name in one location keeps its first declaration.
-   */
-  private static List<Parameter> params(Operation op) {
-    Set<String> seen = new HashSet<>();
-    List<Parameter> out = new ArrayList<>();
-    for (Parameter p : op.parameters()) {
-      boolean ignored =
-          p.in() == ParamLocation.HEADER
-              && IGNORED_HEADERS.contains(p.name().toLowerCase(Locale.ROOT));
-      if (!ignored && seen.add(p.in() + " " + p.name())) {
-        out.add(p);
-      }
-    }
-    return out;
-  }
-
   /** The 2xx response that carries a body, the first in document order, or null. */
   private static Response successResponse(Operation op) {
     return op.responses().values().stream()
@@ -453,16 +484,9 @@ final class KotlinResourceRenderer {
         .orElse(null);
   }
 
-  /** The media type of a content type: its part before any parameter, trimmed. */
-  private static String mediaType(String contentType) {
-    return contentType.split(";", 2)[0].strip();
-  }
-
-  /**
-   * Whether a media type is JSON: {@code application/json} or a {@code +json} type, in any case.
-   */
-  private static boolean isJson(String mediaType) {
-    String lower = mediaType.toLowerCase(Locale.ROOT);
-    return lower.equals("application/json") || lower.endsWith("+json");
+  /** Whether an operation has a 2xx response with no body. */
+  private static boolean hasEmptySuccess(Operation op) {
+    return op.responses().values().stream()
+        .anyMatch(r -> r.status().startsWith("2") && r.schema() == null);
   }
 }
