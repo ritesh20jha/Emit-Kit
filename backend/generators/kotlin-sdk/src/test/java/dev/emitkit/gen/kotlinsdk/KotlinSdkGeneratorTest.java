@@ -1152,6 +1152,101 @@ class KotlinSdkGeneratorTest {
     assertUnsealedPet(List.of(postWithBody(ref("Loop"))), schemas);
   }
 
+  @Test
+  void optionAsAMapValueUnsealsTheUnion() {
+    assertUnsealedPet(
+        List.of(postWithBody(new ObjectSchema(Map.of(), Set.of(), ref("Cat"), false, null))),
+        petSchemas());
+  }
+
+  @Test
+  void optionInheritedThroughAMultiPartAllOfUnsealsTheUnion() {
+    var schemas = petSchemas();
+    schemas.put("Owner", object(named("cat", ref("Cat")), "cat"));
+    assertUnsealedPet(
+        List.of(postWithBody(allOf(ref("Owner"), object(named("age", integer()))))), schemas);
+  }
+
+  @Test
+  void optionInsideAnotherOptionUnsealsTheUnion() {
+    var schemas = petSchemas();
+    schemas.put("Pet", union("kind", mapping("cat", "Cat", "dog", "Dog"), ref("Cat"), ref("Dog")));
+    schemas.put("Dog", object(named("kind", string(), "friend", ref("Cat")), "kind"));
+    assertUnsealedPet(List.of(postWithBody(ref("Pet"))), schemas);
+  }
+
+  @Test
+  @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void recursiveCompositeBodyInASpecWithNoUnionsTerminates() {
+    var schemas = named("Node", compositeNode());
+    var files = generator.generate(model(List.of(postWithBody(ref("Node"))), schemas), ctx());
+    assertThat(content(files, SRC + "model/Node.kt")).contains("class Node");
+  }
+
+  @Test
+  @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void recursiveCompositeBodyInASpecWithAUnionKeepsTheUnionSealed() {
+    var schemas = petSchemas();
+    schemas.put("Node", compositeNode());
+    assertSealedPet(List.of(postWithBody(ref("Node"))), schemas);
+  }
+
+  @Test
+  @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void recursiveCompositeBodyThatReachesAnOptionDirectlyUnsealsTheUnion() {
+    var schemas = petSchemas();
+    schemas.put(
+        "Node",
+        object(
+            named("child", allOf(ref("Node"), object(named("role", string()))), "cat", ref("Cat")),
+            "cat"));
+    assertUnsealedPet(List.of(postWithBody(ref("Node"))), schemas);
+  }
+
+  @Test
+  @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void recursiveCompositeInAnArrayBodyTerminates() {
+    var schemas = petSchemas();
+    schemas.put("Node", compositeNode());
+    assertSealedPet(List.of(postWithBody(array(ref("Node")))), schemas);
+  }
+
+  @Test
+  @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void recursiveCompositeInAMapValueBodyTerminates() {
+    var schemas = petSchemas();
+    schemas.put("Node", compositeNode());
+    assertSealedPet(
+        List.of(postWithBody(new ObjectSchema(Map.of(), Set.of(), ref("Node"), false, null))),
+        schemas);
+  }
+
+  @Test
+  @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void mutuallyRecursiveCompositeBodyTerminatesAndKeepsTheUnionSealed() {
+    var schemas = petSchemas();
+    schemas.put("A", object(named("b", allOf(ref("B"), object(named("x", string()))))));
+    schemas.put("B", object(named("a", allOf(ref("A"), object(named("y", string()))))));
+    assertSealedPet(List.of(postWithBody(ref("A"))), schemas);
+  }
+
+  @Test
+  @Timeout(value = 10, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void wideRecursiveCompositeBodyTerminatesAndKeepsTheUnionSealed() {
+    var schemas = petSchemas();
+    var wide = new LinkedHashMap<String, Schema>();
+    for (int i = 1; i <= 9; i++) {
+      wide.put("p" + i, allOf(ref("Wide"), object(named("x" + i, string()))));
+    }
+    schemas.put("Wide", object(wide));
+    assertSealedPet(List.of(postWithBody(ref("Wide"))), schemas);
+  }
+
+  /** A node whose child is an allOf that merges the node again, with a role of its own. */
+  private static ObjectSchema compositeNode() {
+    return object(named("child", allOf(ref("Node"), object(named("role", string())))));
+  }
+
   /**
    * Pet, a union over Cat by mapping, and Cat, which has the discriminator and a lives property.
    */

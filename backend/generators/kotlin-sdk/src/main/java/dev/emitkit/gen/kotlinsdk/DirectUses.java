@@ -10,7 +10,9 @@ import dev.emitkit.spec.model.Parameter;
 import dev.emitkit.spec.model.PrimitiveSchema;
 import dev.emitkit.spec.model.RefSchema;
 import dev.emitkit.spec.model.Schema;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
 
@@ -31,6 +33,13 @@ final class DirectUses {
   private final Set<String> direct = new HashSet<>();
   private final Set<Visit> visited = new HashSet<>();
 
+  /**
+   * The schemas whose properties are already merged and walked. The walk of a schema does not
+   * depend on where it was reached from, so each is walked once. Identity, not equality, since an
+   * inline allOf that merges its own ref reaches the same instance again.
+   */
+  private final Set<Schema> expanded = Collections.newSetFromMap(new IdentityHashMap<>());
+
   private DirectUses(KotlinSchemas schemas, Set<String> optionClasses) {
     this.schemas = schemas;
     this.optionClasses = optionClasses;
@@ -42,6 +51,9 @@ final class DirectUses {
    */
   static Set<String> of(
       KotlinSchemas schemas, Set<String> optionClasses, List<Operation> operations) {
+    if (optionClasses.isEmpty()) {
+      return Set.of();
+    }
     DirectUses walk = new DirectUses(schemas, optionClasses);
     for (Operation operation : operations) {
       if (operation.requestBody() != null) {
@@ -102,6 +114,9 @@ final class DirectUses {
   }
 
   private void walkProperties(Schema schema) {
+    if (!expanded.add(schema)) {
+      return;
+    }
     schemas.props(schema).properties().values().forEach(property -> walk(property, false));
   }
 }
