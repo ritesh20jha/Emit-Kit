@@ -9,26 +9,63 @@ import java.util.stream.Collectors;
 /** Names and C# literals for the generated SDK. */
 final class CSharpNames {
 
-  /** Type names the generated code uses; a schema with one of these names gets {@code Model}. */
+  /**
+   * Type names the generated code uses, and the members of a generated enum or converter, which a
+   * type of the same name would clash with. A schema with one of these names gets {@code Model}.
+   */
   private static final Set<String> RESERVED_TYPE_NAMES =
       Set.of(
+          "Array",
           "ApiException",
           "CancellationToken",
           "ClientOptions",
+          "Convert",
+          "Converter",
           "DateOnly",
           "DateTimeOffset",
+          "Clone",
           "Dictionary",
+          "Encoding",
+          "Enumerable",
+          "EqualityContract",
+          "Equals",
           "Exception",
+          "Finalize",
+          "GetHashCode",
+          "GetType",
           "HttpClient",
           "HttpMethod",
+          "JsonArray",
+          "JsonConverter",
+          "JsonDocument",
+          "JsonElement",
+          "JsonException",
+          "JsonIgnore",
+          "JsonIgnoreCondition",
           "JsonNode",
+          "JsonObject",
+          "JsonPropertyName",
+          "JsonSerializer",
+          "JsonSerializerOptions",
+          "JsonTokenType",
+          "JsonValueKind",
           "KeyValuePair",
           "List",
+          "MemberwiseClone",
           "Object",
+          "PrintMembers",
+          "ReferenceEquals",
+          "StringBuilder",
+          "StringContent",
           "String",
           "Task",
+          "ToString",
           "Transport",
-          "Uri");
+          "Type",
+          "Uri",
+          "Utf8JsonReader",
+          "Utf8JsonWriter",
+          "Value");
 
   private static final NameStrategy CSHARP = NameStrategy.forLanguage(Language.CSHARP);
 
@@ -65,13 +102,81 @@ final class CSharpNames {
     return result;
   }
 
+  /** The C# type name for a spec name, made of identifier characters only. */
+  static String typeName(String raw) {
+    return sanitised(CSHARP.type(raw));
+  }
+
+  /** The C# member name for a spec name, made of identifier characters only. */
+  static String memberName(String raw) {
+    return sanitised(CSHARP.member(raw));
+  }
+
+  /**
+   * {@code name} with only the characters a C# identifier can hold: letters, decimal and letter
+   * digits, and underscores, all in the basic plane. The NameStrategy keeps other numbers such as
+   * superscripts, and letters above U+FFFF, which C# rejects (CS1056). A leading {@code @} is kept,
+   * an underscore goes in front of a leading decimal digit, and a name with nothing left becomes
+   * {@code Value}.
+   */
+  private static String sanitised(String name) {
+    boolean escaped = name.startsWith("@");
+    String kept =
+        name.substring(escaped ? 1 : 0)
+            .codePoints()
+            .filter(c ->
+                c <= 0xFFFF
+                    && (Character.isLetter(c)
+                        || c == '_'
+                        || Character.getType(c) == Character.LETTER_NUMBER
+                        || Character.getType(c) == Character.DECIMAL_DIGIT_NUMBER))
+            .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
+            .toString();
+    if (kept.isEmpty()) {
+      return "Value";
+    }
+    boolean digitFirst = Character.getType(kept.codePointAt(0)) == Character.DECIMAL_DIGIT_NUMBER;
+    return (escaped ? "@" : "") + (digitFirst ? "_" + kept : kept);
+  }
+
   /**
    * A C# regular string literal for {@code value}. Quotes and backslashes are escaped, as are the
    * control characters, U+2028 and U+2029: C# reads those last two as new lines, so a raw one would
    * end a literal or a {@code //} comment.
    */
   static String literal(String value) {
-    var out = new StringBuilder("\"");
+    return "\"" + escaped(value) + "\"";
+  }
+
+  /**
+   * {@code value} as the text of a C# interpolated string: the literal's escapes, with braces
+   * doubled.
+   */
+  static String interpolatedText(String value) {
+    return escaped(value).replace("{", "{{").replace("}", "}}");
+  }
+
+  /** Whether {@code name} is a C# keyword, which a parameter name must escape with {@code @}. */
+  static boolean isKeyword(String name) {
+    return CSHARP.isReserved(name);
+  }
+
+  /**
+   * {@code base} with {@code _} appended until it is neither in {@code reserved} nor in {@code
+   * used}, which it joins.
+   */
+  static String unique(String base, Set<String> reserved, Set<String> used) {
+    String name = base;
+    while (reserved.contains(name) || used.contains(name)) {
+      name += "_";
+    }
+    used.add(name);
+    return name;
+  }
+
+  /** {@code value} with the C# escapes applied, without the quotes. */
+  private static String escaped(String value) {
+    var out = new StringBuilder();
     for (char c : value.toCharArray()) {
       switch (c) {
         case '"' -> out.append("\\\"");
@@ -88,7 +193,7 @@ final class CSharpNames {
         }
       }
     }
-    return out.append('"').toString();
+    return out.toString();
   }
 
   /** Control characters (C0, DEL, C1) and the Unicode line and paragraph separators. */

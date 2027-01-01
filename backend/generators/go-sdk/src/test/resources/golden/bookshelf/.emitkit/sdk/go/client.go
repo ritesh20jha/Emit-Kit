@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
+	"strconv"
 	"strings"
 )
 
@@ -27,6 +29,10 @@ type BookshelfApiClient struct {
 	header      http.Header // from WithHeader
 	editors     []RequestEditor
 	credentials map[string]func(req *http.Request) // scheme name to the function that applies it
+
+	Books   *BooksService
+	Authors *AuthorsService
+	Loans   *LoansService
 }
 
 // NewBookshelfApiClient returns a client configured by opts.
@@ -38,6 +44,9 @@ func NewBookshelfApiClient(opts ...Option) *BookshelfApiClient {
 		header:      http.Header{},
 		credentials: map[string]func(req *http.Request){},
 	}
+	c.Books = &BooksService{client: c}
+	c.Authors = &AuthorsService{client: c}
+	c.Loans = &LoansService{client: c}
 	for _, opt := range opts {
 		opt(c)
 	}
@@ -200,6 +209,23 @@ func (c *BookshelfApiClient) hasCredentials(alternative []string) bool {
 		}
 	}
 	return true
+}
+
+// joinValues joins the values of an array parameter that is sent as one comma-separated value.
+func joinValues[T any](values []T) string {
+	parts := make([]string, len(values))
+	for i, v := range values {
+		parts[i] = formatValue(v)
+	}
+	return strings.Join(parts, ",")
+}
+
+// formatValue returns v as a parameter value. A float is written in decimal, never with an exponent.
+func formatValue(v any) string {
+	if rv := reflect.ValueOf(v); rv.Kind() == reflect.Float64 {
+		return strconv.FormatFloat(rv.Float(), 'f', -1, 64)
+	}
+	return fmt.Sprint(v)
 }
 
 // replaceHeader copies src into dst. For each key in src, the values already in dst are replaced by

@@ -36,4 +36,25 @@ class CSharpNamesTest {
     assertThat(CSharpNames.oneLine("Pets\u2028Store\u0085Api\u2029 v2"))
         .isEqualTo("Pets Store Api v2");
   }
+
+  @Test
+  void typeNameKeepsOnlyCharactersThatCanBeInAnIdentifier() {
+    assertThat(CSharpNames.typeName("m²")).isEqualTo("M");
+    assertThat(CSharpNames.typeName("²")).isEqualTo("Value");
+    assertThat(CSharpNames.typeName("²1")).isEqualTo("_1");
+  }
+
+  @Test
+  void typeAndMemberNamesDropCharactersAboveTheBasicPlane() {
+    // U+1D400 is a letter that C# rejects in an identifier (CS1056).
+    assertThat(CSharpNames.typeName("x\uD835\uDC00")).isEqualTo("X");
+    assertThat(CSharpNames.memberName("x\uD835\uDC00")).isEqualTo("X");
+  }
+
+  @Test
+  void memberNameUsesTheSameRules() {
+    assertThat(CSharpNames.memberName("m²")).isEqualTo("M");
+    assertThat(CSharpNames.memberName("²")).isEqualTo("Value");
+    assertThat(CSharpNames.memberName("1st")).isEqualTo("_1st");
+  }
 }

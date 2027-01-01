@@ -23,7 +23,15 @@ record GoClientView(
     String defaultBaseUrl,
     String defaultBaseUrlLiteral,
     boolean hasDefaultBaseUrl,
-    List<GoSecurity.SecurityOption> securityOptions) {
+    List<GoSecurity.SecurityOption> securityOptions,
+    List<ServiceField> services,
+    boolean hasServices) {
+
+  /**
+   * A service the client holds. {@code name} is the field, {@code type} the service type, and
+   * {@code pad} the spaces after the name that align the field names of the struct.
+   */
+  record ServiceField(String name, String type, String pad) {}
 
   private static final Pattern ABSOLUTE_HTTP_URL = Pattern.compile("https?://[^{}\\s]+");
 
@@ -92,7 +100,25 @@ record GoClientView(
         defaultUrl,
         goString(defaultUrl),
         !defaultUrl.isEmpty(),
-        GoSecurity.options(model.securitySchemes(), clientName));
+        GoSecurity.options(model.securitySchemes(), clientName),
+        List.of(),
+        false);
+  }
+
+  /** This view with the services that the client holds, in the given order. */
+  GoClientView withServices(List<ServiceField> services) {
+    return new GoClientView(
+        packageName,
+        modulePath,
+        clientName,
+        title,
+        version,
+        defaultBaseUrl,
+        defaultBaseUrlLiteral,
+        hasDefaultBaseUrl,
+        securityOptions,
+        services,
+        !services.isEmpty());
   }
 
   /**
@@ -139,6 +165,7 @@ record GoClientView(
         case '\n' -> out.append("\\n");
         case '\r' -> out.append("\\r");
         case '\t' -> out.append("\\t");
+        case '\uFEFF' -> out.append("\\ufeff");
         default -> {
           if (c < 0x20 || c == 0x7F) {
             out.append(String.format("\\u%04x", (int) c));
