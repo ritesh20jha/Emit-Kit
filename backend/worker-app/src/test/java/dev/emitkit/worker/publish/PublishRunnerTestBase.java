@@ -53,6 +53,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
@@ -207,11 +208,10 @@ abstract class PublishRunnerTestBase {
     var registry =
         new PublishRegistryProperties(
             new PublishRegistryProperties.Npm(npmUrl()),
-            new PublishRegistryProperties.Pypi(
-                "https://upload.pypi.org/legacy/", "https://pypi.org/project/"),
+            new PublishRegistryProperties.Pypi(pypiUrl(), pypiProjectUrl()),
             new PublishRegistryProperties.MavenCentral(
                 "https://central.sonatype.com", "https://repo1.maven.org/maven2"));
-    planner = plannerWith(List.of(new NpmPublisher(registry)));
+    planner = plannerWith(publishers(registry));
     finisher = spy(new PublishJobFinisher(jobs));
     runner = runnerFor(planner);
 
@@ -220,17 +220,18 @@ abstract class PublishRunnerTestBase {
         .thenReturn(
             Optional.of(
                 new ProjectPublishTarget(
-                    TARGET,
-                    PROJECT,
-                    "src1",
-                    PublishGenerator.TYPESCRIPT,
-                    CREDENTIAL,
-                    PublishMode.ON_MERGE)));
+                    TARGET, PROJECT, "src1", generator(), CREDENTIAL, PublishMode.ON_MERGE)));
     when(credentials.findById(CREDENTIAL))
         .thenReturn(
             Optional.of(
                 new PublishCredential(
-                    CREDENTIAL, ORG, PublishRegistry.NPM, "npm", CIPHERTEXT, "{}", "user1")));
+                    CREDENTIAL,
+                    ORG,
+                    registry(),
+                    registry().name().toLowerCase(Locale.ROOT),
+                    CIPHERTEXT,
+                    "{}",
+                    "user1")));
     project = mock(Project.class);
     when(project.getOrgId()).thenReturn(ORG);
     when(project.getRepoFullName()).thenReturn(REPO);
@@ -257,7 +258,7 @@ abstract class PublishRunnerTestBase {
         .thenAnswer(this::sandboxRuns);
 
     vcs.createRepo("acme", "api", false);
-    seed(REPO, TAG, Map.of(DIR + "package.json", packageJson()));
+    seed(REPO, TAG, packageFiles());
   }
 
   @AfterEach
@@ -285,6 +286,41 @@ abstract class PublishRunnerTestBase {
   /** The package.json at the release tag. */
   String packageJson() {
     return PACKAGE_JSON;
+  }
+
+  /** The publishers the planner knows, built from the registry endpoints. npm by default. */
+  List<RegistryPublisher> publishers(PublishRegistryProperties registries) {
+    return List.of(new NpmPublisher(registries));
+  }
+
+  /** The PyPI upload endpoint the publisher targets. */
+  String pypiUrl() {
+    return "https://upload.pypi.org/legacy/";
+  }
+
+  /** The PyPI project page prefix the publisher links to. */
+  String pypiProjectUrl() {
+    return "https://pypi.org/project/";
+  }
+
+  /** The generator of the target. */
+  PublishGenerator generator() {
+    return PublishGenerator.TYPESCRIPT;
+  }
+
+  /** The registry of the target and of its credential. */
+  PublishRegistry registry() {
+    return PublishRegistry.NPM;
+  }
+
+  /** The package directory at the release tag, with a trailing slash. */
+  String packageDir() {
+    return DIR;
+  }
+
+  /** The package files at the release tag, keyed by their full path. */
+  Map<String, String> packageFiles() {
+    return Map.of(packageDir() + "package.json", packageJson());
   }
 
   // helpers
