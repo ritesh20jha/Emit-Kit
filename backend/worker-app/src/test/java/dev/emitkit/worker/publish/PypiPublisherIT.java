@@ -7,8 +7,6 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import ch.qos.logback.classic.Level;
-import ch.qos.logback.classic.Logger;
 import dev.emitkit.common.publish.PublishSecrets;
 import dev.emitkit.domain.PublishGenerator;
 import dev.emitkit.domain.PublishJobStatus;
@@ -23,29 +21,21 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.slf4j.LoggerFactory;
 
 /**
  * Runs the PyPI publisher's real command through the real publish sandbox runner, against a
- * pypiserver that checks the token, on the publish network. The package is a hatchling package
- * whose build prints the credentials file and the token's Base64, so the redaction is tested on
- * real output. Skipped when Docker or docker compose is absent.
+ * pypiserver that checks the token, on the publish network. The capture job's package is a
+ * hatchling package whose build prints the credentials file and the token's Base64, so the
+ * redaction is tested on real output. Skipped when Docker or docker compose is absent.
  */
 class PypiPublisherIT extends PublishRunnerTestBase {
 
@@ -58,13 +48,15 @@ class PypiPublisherIT extends PublishRunnerTestBase {
   /** The built package's name as the build prints it, with the underscore the wheel uses. */
   private static final String BUILT = "emitkit_it";
 
+  /** Printed between the sdist listing and the dist/ listing, so the checks can find the latter. */
+  private static final String LISTING = "dist-listing";
+
   /**
    * Runs after the upload, so the checks see the sdist and dist/ as twine left them. The exit
    * status is still the upload's, since each check runs only after the one before succeeds.
    */
-  private static final String CHECKS = " && tar tzf /work/dist/*.tar.gz && ls /work/dist";
-
-  private static final Duration INSPECT_FOR = Duration.ofMinutes(2);
+  private static final String CHECKS =
+      " && tar tzf /work/dist/*.tar.gz && echo " + LISTING + " && ls -A /work/dist";
 
   /**
    * The build waits, then prints the credentials file and the token's Base64. The real output path
@@ -95,9 +87,6 @@ class PypiPublisherIT extends PublishRunnerTestBase {
 
   @TempDir static Path tmp;
 
-  private Logger wire;
-  private Level previousWire;
-
   @BeforeAll
   static void startStack() {
     assumeTrue(PublishStack.available(), "Docker and docker compose are required");
@@ -117,17 +106,14 @@ class PypiPublisherIT extends PublishRunnerTestBase {
     }
   }
 
-  /** The shipped config pins the HTTP wire log to INFO; the test does the same. */
   @BeforeEach
-  void pinWireLog() {
-    wire = (Logger) LoggerFactory.getLogger("org.apache.hc.client5.http.wire");
-    previousWire = wire.getLevel();
-    wire.setLevel(Level.INFO);
+  void setWireLog() {
+    pinWireLog();
   }
 
   @AfterEach
-  void restoreWireLog() {
-    wire.setLevel(previousWire);
+  void resetWireLog() {
+    restoreWireLog();
   }
 
   @Override
@@ -170,10 +156,11 @@ class PypiPublisherIT extends PublishRunnerTestBase {
     return PACKAGE_DIR;
   }
 
+  /** The job's package: the capture fixture, whose build prints the token. */
   @Override
   Map<String, String> packageFiles() {
     Map<String, String> files = new LinkedHashMap<>();
-    fixture(VERSION).forEach((name, content) -> files.put(PACKAGE_DIR + name, content));
+    fixture(VERSION, true).forEach((name, content) -> files.put(PACKAGE_DIR + name, content));
     return files;
   }
 
@@ -187,13 +174,18 @@ class PypiPublisherIT extends PublishRunnerTestBase {
         .isEqualTo(
             new PublishOutcome(PublishOutcome.Status.SUCCEEDED, PROJECT_URL + PACKAGE + "/1.0.0/"));
 
-    // The sdist holds no temp entry, and dist/ holds only the two built files: a stale file in
-    // dist/ would reach twine, which refuses it.
+    // The sdist holds no temp entry and no stale file. dist/ holds only the two built files after
+    // the upload: a stale file there would reach twine, which refuses it.
     List<String> lines = result.output().lines().toList();
     List<String> sdist = lines.stream().filter(line -> line.startsWith(BUILT + "-1.0.0/")).toList();
     assertThat(sdist).as("sdist entries").contains(BUILT + "-1.0.0/PKG-INFO");
     assertThat(sdist).as("sdist entries in a temp dir").noneMatch(line -> line.contains("/tmp"));
-    assertThat(lines.subList(lines.size() - 2, lines.size()))
+    assertThat(sdist)
+        .as("sdist entries naming a stale file")
+        .noneMatch(line -> line.contains("stale"));
+    assertThat(lines).as("dist/ listing marker").contains(LISTING);
+    int marker = lines.lastIndexOf(LISTING);
+    assertThat(lines.subList(marker + 1, lines.size()))
         .as("dist/ after the upload")
         .containsExactlyInAnyOrder(BUILT + "-1.0.0-py3-none-any.whl", BUILT + "-1.0.0.tar.gz");
   }
@@ -216,7 +208,8 @@ class PypiPublisherIT extends PublishRunnerTestBase {
     PublishSandboxResult result = upload("3.0.0", WRONG_TOKEN);
 
     assertThat(result.exitCode()).isNotZero();
-    assertThat(result.output()).doesNotContain(WRONG_TOKEN);
+    // The refusal is the 403 of the token check, not some other failure.
+    assertThat(result.output()).doesNotContain(WRONG_TOKEN).contains("403 Forbidden");
     assertThat(publisher.classify(result.exitCode(), result.output()))
         .isEqualTo(new PublishOutcome(PublishOutcome.Status.FAILED, null));
   }
@@ -225,22 +218,8 @@ class PypiPublisherIT extends PublishRunnerTestBase {
   void pypiToken_neverLogged() throws Exception {
     String encoded = encodedToken(PYPI_TOKEN);
     assertThat(PYPI_TOKEN).hasSizeGreaterThanOrEqualTo(20);
-    var finished = new AtomicBoolean(false);
-    List<String> readings;
-    try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
-      Future<List<String>> inspected = pool.submit(() -> inspectWhileRunning(finished));
-      try {
-        runner.run(JOB, 1, false);
-      } finally {
-        finished.set(true);
-      }
-      readings = inspected.get(60, TimeUnit.SECONDS);
-    }
+    runJobInspecting(stack::runningSandboxConfigs, PYPI_TOKEN);
 
-    assertThat(readings).as("sandbox containers inspected while running").isNotEmpty();
-    for (String reading : readings) {
-      assertThat(reading).doesNotContain(PYPI_TOKEN).doesNotContain(encoded);
-    }
     assertThat(job.getStatus()).isEqualTo(PublishJobStatus.SUCCEEDED);
     assertThat(job.getRegistryUrl()).isEqualTo(PROJECT_URL + PACKAGE + "/1.2.3/");
     assertThat(storage.objects).containsKey(LOG_KEY);
@@ -284,10 +263,13 @@ class PypiPublisherIT extends PublishRunnerTestBase {
             new CancellationToken());
   }
 
-  /** The fixture package at {@code version} as a package archive, as the publish flow sends it. */
+  /**
+   * The fixture package at {@code version} as a package archive, as the publish flow sends it. It
+   * has no build hook, so the upload tests do not wait for the capture build.
+   */
   private static Path packageTar(String version) {
     Map<String, byte[]> files = new LinkedHashMap<>();
-    fixture(version).forEach((name, content) -> files.put(name, content.getBytes(UTF_8)));
+    fixture(version, false).forEach((name, content) -> files.put(name, content.getBytes(UTF_8)));
     Path archive = tmp.resolve("pkg-" + version + ".tar");
     try {
       Files.write(archive, PublishStack.tarOf(files));
@@ -299,54 +281,38 @@ class PypiPublisherIT extends PublishRunnerTestBase {
 
   /**
    * A hatchling package like the generated one, with no dependencies. It ships a {@code dist/} with
-   * a stale file, which the publish must not upload.
+   * a stale file, which the publish must not upload. The capture fixture also has the build hook.
    */
-  private static Map<String, String> fixture(String version) {
-    return Map.of(
-        "pyproject.toml",
-        """
-        [build-system]
-        requires = ["hatchling"]
-        build-backend = "hatchling.build"
-
-        [project]
-        name = "%s"
-        version = "%s"
-        description = "PUB-05 fixture"
-        readme = "README.md"
-        requires-python = ">=3.9"
-
-        [tool.hatch.build.targets.wheel]
-        packages = ["%s"]
-
-        [tool.hatch.build.hooks.custom]
-        """
-            .formatted(PACKAGE, version, BUILT),
-        "README.md",
-        "# emitkit-it\n",
-        "hatch_build.py",
-        HOOK,
-        BUILT + "/__init__.py",
-        "\"\"\"PUB-05 fixture.\"\"\"\n",
-        "dist/stale.txt",
-        "stale\n");
-  }
-
-  /**
-   * Reads the configuration of the running sandbox containers until {@code finished} is set, and
-   * returns every reading.
-   */
-  private List<String> inspectWhileRunning(AtomicBoolean finished) throws InterruptedException {
-    long deadline = System.nanoTime() + INSPECT_FOR.toNanos();
-    List<String> readings = new ArrayList<>();
-    while (!finished.get() && System.nanoTime() < deadline) {
-      readings.addAll(stack.runningSandboxConfigs());
-      Thread.sleep(100);
+  private static Map<String, String> fixture(String version, boolean capture) {
+    Map<String, String> files = new LinkedHashMap<>();
+    files.put("pyproject.toml", pyproject(version, capture));
+    files.put("README.md", "# emitkit-it\n");
+    files.put(BUILT + "/__init__.py", "\"\"\"PUB-05 fixture.\"\"\"\n");
+    files.put("dist/stale.txt", "stale\n");
+    if (capture) {
+      files.put("hatch_build.py", HOOK);
     }
-    return readings;
+    return files;
   }
 
-  private static String encodedToken(String secret) {
-    return Base64.getEncoder().encodeToString(secret.getBytes(UTF_8)).replaceAll("=+$", "");
+  private static String pyproject(String version, boolean capture) {
+    String hook = capture ? "\n[tool.hatch.build.hooks.custom]\n" : "";
+    return """
+    [build-system]
+    requires = ["hatchling"]
+    build-backend = "hatchling.build"
+
+    [project]
+    name = "%s"
+    version = "%s"
+    description = "PUB-05 fixture"
+    readme = "README.md"
+    requires-python = ">=3.9"
+
+    [tool.hatch.build.targets.wheel]
+    packages = ["%s"]
+    """
+            .formatted(PACKAGE, version, BUILT)
+        + hook;
   }
 }

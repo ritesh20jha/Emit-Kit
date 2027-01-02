@@ -366,13 +366,14 @@ public final class PublishStack implements AutoCloseable {
     } catch (IOException e) {
       throw new IllegalStateException(e);
     }
+    // Recorded before the build, so a build that fails part way still has its tag removed.
+    builtImages.add(image);
     docker
         .buildImageCmd()
         .withTags(Set.of(image))
         .withTarInputStream(new ByteArrayInputStream(context.toByteArray()))
         .exec(new BuildImageResultCallback())
         .awaitImageId();
-    builtImages.add(image);
   }
 
   /** The registry on the publish network at its alias, with its config files copied in. */
@@ -512,23 +513,35 @@ public final class PublishStack implements AutoCloseable {
   }
 
   /**
-   * Runs a docker CLI command against the sandbox daemon; a non-zero exit fails with its output.
+   * Runs a docker CLI command against the sandbox daemon. A non-zero exit fails with its output. A
+   * run past {@code within} is killed and fails too. The output goes to a file, so the wait is not
+   * blocked by a full pipe, and the limit applies to the whole run.
    */
   private static void run(Duration within, List<String> command) {
+    Path output = null;
+    String name = command.get(0) + " " + command.get(1);
     try {
-      var builder = new ProcessBuilder(command).redirectErrorStream(true);
+      output = Files.createTempFile("pubstack-cli-", ".log");
+      var builder =
+          new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(output.toFile());
       builder.environment().put("DOCKER_HOST", DOCKER_HOST);
       Process process = builder.start();
-      String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-      if (!process.waitFor(within.toSeconds(), TimeUnit.SECONDS) || process.exitValue() != 0) {
-        throw new IllegalStateException(
-            command.get(0) + " " + command.get(1) + " failed: " + output);
+      if (!process.waitFor(within.toMillis(), TimeUnit.MILLISECONDS)) {
+        process.destroyForcibly();
+        throw new IllegalStateException(name + " timed out after " + within);
+      }
+      if (process.exitValue() != 0) {
+        throw new IllegalStateException(name + " failed: " + Files.readString(output));
       }
     } catch (IOException e) {
       throw new IllegalStateException(e);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new IllegalStateException(e);
+    } finally {
+      if (output != null) {
+        deleteQuietly(output);
+      }
     }
   }
 
