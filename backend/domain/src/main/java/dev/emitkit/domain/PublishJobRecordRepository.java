@@ -23,4 +23,7 @@ public interface PublishJobRecordRepository extends JpaRepository<PublishJobReco
 
   /** Whether any job, in any state, was ever queued for this target. */
   boolean existsByTargetId(String targetId);
+
+  /** Whether any job, in any state, was ever queued for this run and target. */
+  boolean existsByRunIdAndTargetId(String runId, String targetId);
 }
