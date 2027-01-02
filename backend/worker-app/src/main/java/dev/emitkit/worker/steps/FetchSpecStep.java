@@ -161,6 +161,7 @@ public class FetchSpecStep implements PipelineStep {
     Map<String, String> templates = new TreeMap<>();
     long bytes = 0;
     for (String path : paths.stream().sorted().toList()) {
+      ctx.checkCancelled();
       FileContent file;
       try {
         file = vcs.getFile(repo, path, commitSha);

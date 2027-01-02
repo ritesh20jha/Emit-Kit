@@ -11,6 +11,7 @@ import tools.jackson.databind.node.ObjectNode;
 public final class StepOutputs {
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
+  private static final String TEMPLATE_OVERRIDES = "templateOverrides";
 
   private StepOutputs() {}
 
@@ -32,6 +33,25 @@ public final class StepOutputs {
     for (StepName step : steps) {
       root.remove(step.name());
     }
+    return JSON.writeValueAsString(root);
+  }
+
+  /**
+   * Returns {@code json} with the template overrides of the FETCH_SPEC output emptied, and the
+   * commit and everything else kept. Returns {@code json} itself when FETCH_SPEC is absent, null,
+   * not an object, or has no or an empty {@code templateOverrides}, so other outputs stay
+   * byte-identical.
+   */
+  public static String withoutTemplateOverrides(String json) {
+    ObjectNode root = parse(json);
+    if (!(root.get(StepName.FETCH_SPEC.name()) instanceof ObjectNode fetch)) {
+      return json;
+    }
+    JsonNode overrides = fetch.get(TEMPLATE_OVERRIDES);
+    if (overrides == null || !overrides.isObject() || overrides.isEmpty()) {
+      return json;
+    }
+    fetch.putObject(TEMPLATE_OVERRIDES);
     return JSON.writeValueAsString(root);
   }
 

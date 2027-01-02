@@ -34,7 +34,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * Parses the fetched spec into a snapshot shared by content hash within its spec source (spec v1
  * §5.1, step 2). The run then points at the snapshot, and the content is dropped from the
- * FETCH_SPEC output.
+ * FETCH_SPEC output. The template overrides stay in that output until COMMIT_OUTPUT is saved or the
+ * run fails, and the pipeline then empties them.
  */
 @Component
 @ConditionalOnProperty(prefix = "emitkit.worker.pipeline", name = "enabled", havingValue = "true")
@@ -125,8 +126,8 @@ public class ParseSpecStep implements PipelineStep {
   /**
    * In one transaction: stores {@code fresh} unless the hash is already stored for the spec source,
    * in which case the stored row is repaired to match it. Points the run at the snapshot, and
-   * replaces the FETCH_SPEC output with its commit and template overrides. Returns null, and writes
-   * nothing, if the run has become terminal.
+   * replaces the FETCH_SPEC output with its commit and template overrides, which the pipeline
+   * empties later. Returns null, and writes nothing, if the run has become terminal.
    */
   private @Nullable String storeAndPoint(
       String runId, String sourceId, String hash, SpecSnapshot fresh, FetchOutput fetched) {
@@ -165,7 +166,8 @@ public class ParseSpecStep implements PipelineStep {
   /**
    * Replaces the FETCH_SPEC output of a run that failed to parse with its commit and template
    * overrides, in its own transaction. A failed run is never resumed, so the spec text is not kept
-   * in the run row. Writes nothing if the run has become terminal.
+   * in the run row. The pipeline empties the overrides when it marks the run failed. Writes nothing
+   * if the run has become terminal.
    */
   private void trimFetchOutput(String runId, FetchOutput fetched) {
     transactions.executeWithoutResult(tx ->

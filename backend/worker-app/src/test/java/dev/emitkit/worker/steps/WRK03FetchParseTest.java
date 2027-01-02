@@ -1,6 +1,7 @@
 package dev.emitkit.worker.steps;
 
 import static dev.emitkit.common.flags.FeatureFlag.TEMPLATE_OVERRIDES;
+import static dev.emitkit.domain.StepName.COMMIT_OUTPUT;
 import static dev.emitkit.domain.StepName.FETCH_SPEC;
 import static dev.emitkit.domain.StepName.PARSE_SPEC;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -51,6 +52,7 @@ import dev.emitkit.vcs.error.VcsServerException;
 import dev.emitkit.vcs.fake.InMemoryVcsClient;
 import dev.emitkit.vcs.ratelimit.RateLimitPolicy;
 import dev.emitkit.worker.pipeline.CancellationRegistry;
+import dev.emitkit.worker.pipeline.CancelledException;
 import dev.emitkit.worker.pipeline.PipelineRunner;
 import dev.emitkit.worker.pipeline.PipelineStep;
 import dev.emitkit.worker.pipeline.RunContext;
@@ -207,6 +209,8 @@ class WRK03FetchParseTest {
   private final InMemoryVcsClient vcs = new InMemoryVcsClient();
   private final RunLogger log = mock(RunLogger.class);
   private VcsClient projectClient;
+  private CancellationRegistry cancellation;
+  private FetchOutput fetchSeenByCommit;
 
   /** What the TEMPLATE_OVERRIDES flag answers for the test's organization. */
   private boolean templatesOn;
@@ -469,7 +473,7 @@ class WRK03FetchParseTest {
   }
 
   @Test
-  void fetchAndParse_storeSnapshot_andKeepOnlyTheCommitInFetchOutput() {
+  void fetchAndParse_storeSnapshot_andKeepTheCommitAndOverridesInFetchOutput() {
     queueRun(repo, SPEC_PATH);
     String head = commit(SPEC_PATH, SPEC);
 
@@ -522,7 +526,7 @@ class WRK03FetchParseTest {
     runner().run(runId);
 
     assertThat(reload().getCurrentStep()).isEqualTo(StepName.FINALIZE);
-    assertThat(templateOverridesOf(reload())).isEqualTo(Map.of(TS_CLIENT, "A", CURL, "B"));
+    assertThat(fetchedTemplates()).isEqualTo(Map.of(TS_CLIENT, "A", CURL, "B"));
     verify(log).warn(contains(".emitkit/templates/README.md"));
     verify(log).warn(contains(".emitkit/templates/x/y.md"));
     verify(log, times(2)).warn(anyString());
@@ -538,7 +542,7 @@ class WRK03FetchParseTest {
 
     runner().run(runId);
 
-    assertThat(templateOverridesOf(reload())).isEqualTo(Map.of(TS_CLIENT, "old"));
+    assertThat(fetchedTemplates()).isEqualTo(Map.of(TS_CLIENT, "old"));
     assertThat(vcs.file(repo, TS_CLIENT).content()).isEqualTo("new");
   }
 
@@ -602,21 +606,89 @@ class WRK03FetchParseTest {
 
     GenerationRun run = reload();
     assertThat(run.getCurrentStep()).isEqualTo(StepName.FINALIZE);
-    assertThat(templateOverridesOf(run)).hasSize(200);
+    assertThat(fetchedTemplates()).hasSize(200);
   }
 
   @Test
-  void overridesSurviveAFailedParse() {
+  void overridesAreDroppedAfterAFailedParse() {
     templatesOn = true;
     queueRun(repo, SPEC_PATH);
-    commitFiles(Map.of(SPEC_PATH, unresolvedRefs(1), TS_CLIENT, "A"));
+    String head = commitFiles(Map.of(SPEC_PATH, unresolvedRefs(1), TS_CLIENT, "A"));
 
     runner().run(runId);
 
     GenerationRun run = reload();
     assertThat(run.getStatus()).isEqualTo(RunStatus.FAILED);
     assertThat(run.getFailureCode()).isEqualTo("SPEC_INVALID");
-    assertThat(templateOverridesOf(run)).isEqualTo(Map.of(TS_CLIENT, "A"));
+    // The failed run is never resumed, so its template contents are not kept; the commit is.
+    assertThat(templateOverridesOf(run)).isEmpty();
+    assertThat(StepOutputs.read(run.getStepOutputs(), FETCH_SPEC, Map.class))
+        .hasValue(Map.of("commitSha", head, "templateOverrides", Map.of()));
+  }
+
+  @Test
+  void overridesAreListedAtTheRunCommit_notTheBranchName() {
+    templatesOn = true;
+    queueRun(repo, SPEC_PATH);
+    String head = commitFiles(Map.of(SPEC_PATH, SPEC, TS_CLIENT, "A"));
+    List<Object[]> listings = new ArrayList<>();
+    projectClient =
+        (VcsClient)
+            Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[] {VcsClient.class},
+                (proxy, method, args) -> {
+                  if (method.getName().equals("listBlobShas")) {
+                    listings.add(args.clone());
+                  }
+                  try {
+                    return method.invoke(vcs, args);
+                  } catch (InvocationTargetException e) {
+                    throw e.getCause();
+                  }
+                });
+
+    runner().run(runId);
+
+    assertThat(listings)
+        .singleElement()
+        .satisfies(args -> assertThat(args).containsExactly(repo, head, ".emitkit/templates/"));
+  }
+
+  @Test
+  void cancelAfterTheFirstTemplateRead_stopsReadingTheRest() {
+    templatesOn = true;
+    queueRun(repo, SPEC_PATH);
+    commitFiles(
+        Map.of(
+            SPEC_PATH,
+            SPEC,
+            ".emitkit/templates/typescript-sdk/a.mustache",
+            "A",
+            ".emitkit/templates/typescript-sdk/b.mustache",
+            "B"));
+    projectClient =
+        (VcsClient)
+            Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[] {VcsClient.class},
+                (proxy, method, args) -> {
+                  try {
+                    Object result = method.invoke(vcs, args);
+                    if (method.getName().equals("getFile")
+                        && args[1].toString().startsWith(".emitkit/templates/")) {
+                      cancellation.add(runId);
+                    }
+                    return result;
+                  } catch (InvocationTargetException e) {
+                    throw e.getCause();
+                  }
+                });
+
+    assertThatThrownBy(() -> runner().run(runId)).isInstanceOf(CancelledException.class);
+
+    // The spec and a are read. The cancel after a stops the read of b.
+    assertThat(vcs.calls("getFile")).hasSize(2);
   }
 
   @Test
@@ -629,7 +701,7 @@ class WRK03FetchParseTest {
 
     // Postgres jsonb cannot store U+0000, so the file is not kept. The run still completes.
     assertThat(reload().getCurrentStep()).isEqualTo(StepName.FINALIZE);
-    assertThat(templateOverridesOf(reload())).isEqualTo(Map.of(CURL, "B"));
+    assertThat(fetchedTemplates()).isEqualTo(Map.of(CURL, "B"));
     verify(log).warn(contains(TS_CLIENT));
     verify(log, times(1)).warn(anyString());
   }
@@ -638,6 +710,14 @@ class WRK03FetchParseTest {
   void twoArgFetchOutput_hasEmptyTemplateMap() {
     assertThat(new FetchOutput("sha", "x").templateOverrides()).isEmpty();
     assertThat(new FetchOutput("sha", "x", null).templateOverrides()).isEmpty();
+  }
+
+  /**
+   * The template overrides FETCH_SPEC held when COMMIT_OUTPUT ran. A finished run has none, since
+   * the pipeline drops them once COMMIT_OUTPUT is saved.
+   */
+  private Map<String, String> fetchedTemplates() {
+    return fetchSeenByCommit.templateOverrides();
   }
 
   /** The template overrides FETCH_SPEC saved on a run. */
@@ -724,13 +804,16 @@ class WRK03FetchParseTest {
   }
 
   private PipelineRunner runner(SpecSnapshotRepository snapshotRepo) {
+    cancellation = new CancellationRegistry(runs);
     FeatureFlags flags = mock(FeatureFlags.class);
     when(flags.isEnabled(TEMPLATE_OVERRIDES, org.getId())).thenAnswer(call -> templatesOn);
     List<PipelineStep> steps = new ArrayList<>();
     steps.add(new FetchSpecStep(runs, transactions, flags));
     steps.add(new ParseSpecStep(runs, snapshotRepo, transactions));
     for (StepName name : StepName.values()) {
-      if (name != FETCH_SPEC && name != PARSE_SPEC) {
+      if (name == COMMIT_OUTPUT) {
+        steps.add(commitRecordingFetch());
+      } else if (name != FETCH_SPEC && name != PARSE_SPEC) {
         steps.add(noOp(name));
       }
     }
@@ -742,12 +825,28 @@ class WRK03FetchParseTest {
         specSources,
         provider(),
         transactions,
-        new CancellationRegistry(runs),
+        cancellation,
         runId -> log,
         InstantSource.system(),
         new WorkDir(Path.of(System.getProperty("java.io.tmpdir"), "emitkit-wrk03")),
         mock(StepTimings.class),
         new RunEvents(mock(DomainEventPublisher.class), projects));
+  }
+
+  /** A COMMIT_OUTPUT that records the FETCH_SPEC output it sees, then continues. */
+  private PipelineStep commitRecordingFetch() {
+    return new PipelineStep() {
+      @Override
+      public StepName name() {
+        return COMMIT_OUTPUT;
+      }
+
+      @Override
+      public StepResult execute(RunContext ctx) {
+        fetchSeenByCommit = ctx.output(FETCH_SPEC, FetchOutput.class).orElseThrow();
+        return new StepResult.Continue(COMMIT_OUTPUT.name() + "-out");
+      }
+    };
   }
 
   private static PipelineStep noOp(StepName name) {

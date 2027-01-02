@@ -110,6 +110,7 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.util.FileSystemUtils;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -998,6 +999,56 @@ class WRK01PipelineRunnerTest {
     }
 
     @Test
+    void finishedRun_keepsTheSummaryAndDropsTheTemplateContents() {
+      configure(List.of(OutputKind.CLI), List.of(), null);
+      withFetchOutput(Map.of(CLI_INDEX, "X"));
+
+      runner().run(runId);
+
+      assertThat(reload().getCurrentStep()).isEqualTo(FINALIZE);
+      assertThat(StepOutputs.read(reload().getStepOutputs(), FETCH_SPEC, FetchOutput.class))
+          .hasValueSatisfying(fetched -> {
+            assertThat(fetched.commitSha()).isEqualTo("sha");
+            assertThat(fetched.templateOverrides()).isEmpty();
+          });
+      assertThat(runOutput().templateOverrides()).isNotNull();
+    }
+
+    @Test
+    void failedRun_dropsTheTemplateContents() {
+      configure(List.of(OutputKind.CLI), List.of(), null);
+      withFetchOutput(Map.of(CLI_INDEX, "X"));
+      scripts.put(PARSE_SPEC, ctx -> new StepResult.Fail(ErrorCode.SPEC_INVALID, "bad spec"));
+
+      runner().run(runId);
+
+      assertThat(reload().getStatus()).isEqualTo(RunStatus.FAILED);
+      assertThat(StepOutputs.read(reload().getStepOutputs(), FETCH_SPEC, FetchOutput.class))
+          .hasValueSatisfying(fetched -> {
+            assertThat(fetched.commitSha()).isEqualTo("sha");
+            assertThat(fetched.templateOverrides()).isEmpty();
+          });
+    }
+
+    @Test
+    void redeliveredBeforeCommit_withoutWorkDir_regeneratesWithTheOverrides() throws Exception {
+      configure(List.of(OutputKind.CLI), List.of(), null);
+      withFetchOutput(Map.of(CLI_INDEX, "X"));
+      // The first attempt parks after RUN_GENERATORS has saved, before COMMIT_OUTPUT.
+      scripts.put(SYNTAX_CHECK, ctx -> new StepResult.Park());
+      runner().run(runId);
+      assertThat(contexts).hasSize(1);
+      FileSystemUtils.deleteRecursively(workRoot.resolve(runId));
+      scripts.remove(SYNTAX_CHECK);
+
+      runner().run(runId);
+
+      assertThat(contexts).hasSize(2);
+      assertThat(contexts.getLast().templateOverrides().sourceOf("cli", "index.ts")).isPresent();
+      assertThat(reload().getCurrentStep()).isEqualTo(FINALIZE);
+    }
+
+    @Test
     void retriedStep_doesNotDuplicateLintResultsAndKeepsLintSpecRows() {
       configure(List.of(OutputKind.CLI), List.of(), null);
       withFetchOutput(Map.of(CLI_INDEX, "X"));
@@ -1013,6 +1064,7 @@ class WRK01PipelineRunnerTest {
 
       runner().run(runId);
 
+      assertThat(contexts).hasSize(2);
       assertThat(reload().getCurrentStep()).isEqualTo(FINALIZE);
       assertThat(outdatedRows()).hasSize(1);
       assertThat(lintResults.findByRunId(runId))
