@@ -6,6 +6,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -26,6 +28,7 @@ import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunRepository;
 import dev.emitkit.domain.Organization;
 import dev.emitkit.domain.OrganizationRepository;
+import dev.emitkit.domain.OutboxEventRepository;
 import dev.emitkit.domain.OutputKind;
 import dev.emitkit.domain.OutputMode;
 import dev.emitkit.domain.Project;
@@ -51,6 +54,7 @@ import dev.emitkit.domain.UserRepository;
 import dev.emitkit.domain.VersionStrategy;
 import dev.emitkit.vcs.VcsProvider;
 import dev.emitkit.vcs.fake.InMemoryVcsClient;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -65,6 +69,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.amqp.AmqpConnectException;
 import org.springframework.amqp.core.AmqpAdmin;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -80,6 +85,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -139,6 +145,7 @@ class PUB07PublishTriggersIT {
   @Autowired private PublishCredentialRepository credentials;
   @Autowired private ProjectPublishTargetRepository targets;
   @Autowired private PublishJobRecordRepository jobs;
+  @Autowired private OutboxEventRepository outbox;
 
   @MockitoBean private VcsProvider vcsProvider;
   @MockitoSpyBean private RabbitTemplate rabbit;
@@ -252,8 +259,11 @@ class PUB07PublishTriggersIT {
     GenerationRun run = webhookRun(project, defaultSourceId(project));
     String merge = commit(repo, "merged");
 
-    deliver(delivery("pull_request", pullRequest(repo, "closed", true, run, merge)));
+    Response response =
+        deliver(delivery("pull_request", pullRequest(repo, "closed", true, run, merge)));
 
+    assertThat(response.status()).isEqualTo(200);
+    assertThat(response.body()).isEqualTo("{\"status\":\"tagged\"}");
     assertThat(jobsOf(run)).isEmpty();
     assertSent();
   }
@@ -271,8 +281,11 @@ class PUB07PublishTriggersIT {
     GenerationRun run = webhookRun(project, defaultSourceId(project));
     String merge = commit(repo, "merged");
 
-    deliver(delivery("pull_request", pullRequest(repo, "closed", true, run, merge)));
+    Response response =
+        deliver(delivery("pull_request", pullRequest(repo, "closed", true, run, merge)));
 
+    assertThat(response.status()).isEqualTo(200);
+    assertThat(response.body()).isEqualTo("{\"status\":\"tagged\"}");
     assertThat(jobsOf(run)).isEmpty();
     assertSent();
   }
@@ -363,6 +376,44 @@ class PUB07PublishTriggersIT {
 
     assertThat(rowVisibleAtSend).containsExactly(true);
     assertSent(jobsOf(run).get(0).getId());
+  }
+
+  @Test
+  void failedSend_marksJobFailed_andWebhookAnswers500() throws Exception {
+    String repo = newRepo("failed-send");
+    Project project = connect(repo);
+    target(
+        project, defaultSourceId(project), PublishGenerator.TYPESCRIPT, PublishMode.ON_MERGE, true);
+    GenerationRun run = webhookRun(project, defaultSourceId(project));
+    String merge = commit(repo, "merged");
+    doThrow(new AmqpConnectException(new IOException("broker down")))
+        .when(rabbit)
+        .convertAndSend(
+            eq(Queues.PUBLISH_EXCHANGE), eq(Queues.PUBLISH_ROUTING_KEY), any(PublishJob.class));
+
+    Response response;
+    try {
+      response = deliver(delivery("pull_request", pullRequest(repo, "closed", true, run, merge)));
+    } finally {
+      // Put the spy back so the send works for the tests after this one.
+      doCallRealMethod()
+          .when(rabbit)
+          .convertAndSend(
+              eq(Queues.PUBLISH_EXCHANGE), eq(Queues.PUBLISH_ROUTING_KEY), any(PublishJob.class));
+    }
+
+    assertThat(response.status()).isEqualTo(500);
+    String jobId = jobsOf(run).get(0).getId();
+    // The test thread holds no transaction once the request has returned, so these reads see
+    // only what committed.
+    Map<String, Object> row =
+        jdbc.queryForMap("select status, finished_at from publish_jobs where id = ?", jobId);
+    assertThat(row.get("status")).isEqualTo("FAILED");
+    assertThat(row.get("finished_at")).isNotNull();
+    List<JsonNode> events = publishFinishedFor(jobId);
+    assertThat(events).hasSize(1);
+    assertThat(events.get(0).get("status").asString()).isEqualTo("FAILED");
+    assertThat(events.get(0).get("failureCode").asString()).isEqualTo("INTERNAL");
   }
 
   /** A new repository in the fake VCS, named uniquely so no test sees another's data. */
@@ -468,8 +519,8 @@ class PUB07PublishTriggersIT {
 
   /**
    * Whether the job's row is committed, as another connection sees it. The count runs on a new
-   * thread: on the request thread, JDBC would reuse the webhook's open transaction and see its own
-   * uncommitted row.
+   * thread: on the request thread, JDBC would reuse the open transaction of {@code enqueueOnMerge},
+   * which has not committed yet, and see its own uncommitted row.
    */
   private boolean jobRowCommitted(String jobId) {
     Integer count =
@@ -506,6 +557,15 @@ class PUB07PublishTriggersIT {
       }
     }
     return ids;
+  }
+
+  /** The PublishFinished event data for one job, as committed to the outbox. */
+  private List<JsonNode> publishFinishedFor(String jobId) {
+    return outbox.findAll().stream()
+        .filter(row -> "PublishFinished".equals(row.getType()))
+        .map(row -> JSON.readTree(row.getPayload()).get("data"))
+        .filter(data -> jobId.equals(data.get("publishJobId").asString()))
+        .toList();
   }
 
   /** A pull_request payload for a run's branch, merged or closed as told. */
