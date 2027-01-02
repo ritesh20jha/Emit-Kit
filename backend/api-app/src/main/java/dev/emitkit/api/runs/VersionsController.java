@@ -34,6 +34,6 @@ public class VersionsController {
           @RequestParam(name = "specSource", required = false)
           @Nullable String specSource) {
     SpecSource source = resolver.resolve(id, specSource, Permission.RUN_VIEW);
-    return versions.list(source.getId());
+    return versions.list(source.getProjectId(), source.getId());
   }
 }

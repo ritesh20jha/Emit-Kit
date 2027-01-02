@@ -37,6 +37,9 @@ public class PublishController {
   }
 
   @PostMapping("/api/v1/versions/{vid}/publish")
+  @ApiResponse(
+      responseCode = "202",
+      description = "The jobs of the publish: new ones queued, or the active ones already there")
   @Operation(
       summary =
           "Queue a publish of a version to its spec source's targets; an active job is returned"

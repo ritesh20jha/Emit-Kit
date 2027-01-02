@@ -27,6 +27,6 @@ public record PublishJobResponse(
     @Schema(requiredMode = RequiredMode.REQUIRED) String generator,
     @Schema(requiredMode = RequiredMode.REQUIRED) PublishRegistry registry,
     @Schema(requiredMode = RequiredMode.REQUIRED) PublishJobStatus status,
-    @Nullable String registryUrl,
+    @Schema(types = {"string", "null"}) @Nullable String registryUrl,
     @Schema(requiredMode = RequiredMode.REQUIRED) Instant createdAt,
-    @Nullable Instant finishedAt) {}
+    @Schema(types = {"string", "null"}) @Nullable Instant finishedAt) {}

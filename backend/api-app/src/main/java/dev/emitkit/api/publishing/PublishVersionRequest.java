@@ -1,5 +1,6 @@
 package dev.emitkit.api.publishing;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 
@@ -9,4 +10,5 @@ import org.jspecify.annotations.Nullable;
  *
  * @param targetIds the targets to publish, or null for all enabled targets of the source
  */
-public record PublishVersionRequest(@Nullable List<String> targetIds) {}
+public record PublishVersionRequest(
+    @Schema(types = {"array", "null"}) @Nullable List<String> targetIds) {}

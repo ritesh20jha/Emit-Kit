@@ -87,13 +87,16 @@ export function runDetail(summary: RunSummary): RunDetail {
 /** Published versions, newest first. The changelog of 1.4.0 carries markup that must show as text. */
 export const versions: VersionResponse[] = [
   {
+    id: "v-1-4-0",
     version: "1.4.0",
     changeType: "MINOR",
     changelog: 'Added the invoice endpoints.\n\n<img src=x onerror="alert(1)">',
     createdAt: "2026-11-10T09:00:00Z",
     runId: "r1",
+    specSourceId: "src-default",
+    publishes: [],
   },
-  { version: "1.3.2", changeType: "PATCH", changelog: "Fixed a typo in the Invoice schema.", createdAt: "2026-11-02T09:00:00Z", runId: "r3" },
+  { id: "v-1-3-2", version: "1.3.2", changeType: "PATCH", changelog: "Fixed a typo in the Invoice schema.", createdAt: "2026-11-02T09:00:00Z", runId: "r3", specSourceId: "src-default", publishes: [] },
 ];
 
 /** The project config the MSW handlers answer with. Its values pass the config form rules, so a save needs no fixing. */

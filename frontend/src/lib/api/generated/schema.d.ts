@@ -760,6 +760,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/publish-jobs/{jid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a publish job and its status */
+        get: operations["getPublishJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/publish-jobs/{jid}/log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download the log of a publish job */
+        get: operations["getPublishJobLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/runs/{runId}": {
         parameters: {
             query?: never;
@@ -1016,6 +1050,23 @@ export interface paths {
         post?: never;
         /** Revoke an API token */
         delete: operations["revokeToken"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/versions/{vid}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Queue a publish of a version to its spec source's targets; an active job is returned instead of a new one */
+        post: operations["publishVersion"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1467,10 +1518,34 @@ export interface components {
         };
         /** @enum {string} */
         PublishGenerator: "TYPESCRIPT" | "PYTHON" | "JAVA" | "KOTLIN";
+        PublishJobList: {
+            jobs: components["schemas"]["PublishJobResponse"][];
+        };
+        PublishJobResponse: {
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            finishedAt?: string | null;
+            generator: string;
+            id: string;
+            registry: components["schemas"]["PublishRegistry"];
+            registryUrl?: string | null;
+            runId: string;
+            status: components["schemas"]["PublishJobStatus"];
+            targetId: string;
+        };
+        /** @enum {string} */
+        PublishJobStatus: "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED" | "SKIPPED";
         /** @enum {string} */
         PublishMode: "ON_MERGE" | "MANUAL";
         /** @enum {string} */
         PublishRegistry: "NPM" | "PYPI" | "MAVEN_CENTRAL";
+        PublishStatusResponse: {
+            jobId: string;
+            registry: components["schemas"]["PublishRegistry"];
+            registryUrl?: string | null;
+            status: components["schemas"]["PublishJobStatus"];
+        };
         PublishTargetEntry: {
             credentialId: string;
             enabled: boolean;
@@ -1492,6 +1567,9 @@ export interface components {
             mode: components["schemas"]["PublishMode"];
             registry: components["schemas"]["PublishRegistry"];
             specSourceId: string;
+        };
+        PublishVersionRequest: {
+            targetIds?: string[] | null;
         };
         QueueView: {
             /** Format: int32 */
@@ -1745,7 +1823,10 @@ export interface components {
             changelog: string;
             /** Format: date-time */
             createdAt: string;
+            id: string;
+            publishes: components["schemas"]["PublishStatusResponse"][];
             runId: string;
+            specSourceId?: string | null;
             version: string;
         };
         /** @enum {string} */
@@ -3208,6 +3289,50 @@ export interface operations {
             };
         };
     };
+    getPublishJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishJobResponse"];
+                };
+            };
+        };
+    };
+    getPublishJobLog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stored log of the publish job, as UTF-8 text */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+        };
+    };
     getRun: {
         parameters: {
             query?: never;
@@ -3619,6 +3744,32 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    publishVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PublishVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description The jobs of the publish: new ones queued, or the active ones already there */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishJobList"];
+                };
             };
         };
     };

@@ -14,6 +14,9 @@ public interface PublishJobRecordRepository extends JpaRepository<PublishJobReco
 
   List<PublishJobRecord> findByRunId(String runId);
 
+  /** The jobs of several runs, in any state. One query serves a whole version list. */
+  List<PublishJobRecord> findByRunIdIn(Collection<String> runIds);
+
   /**
    * Loads the job with a row lock held until the transaction ends, so two writers cannot both
    * record an outcome for it.

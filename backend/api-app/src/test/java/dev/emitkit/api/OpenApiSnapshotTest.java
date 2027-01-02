@@ -197,6 +197,9 @@ class OpenApiSnapshotTest {
             "/runs/{runId}/artifact",
             "/runs/{runId}/lint",
             "/projects/{id}/versions",
+            "/versions/{vid}/publish",
+            "/publish-jobs/{jid}",
+            "/publish-jobs/{jid}/log",
             "/orgs/{orgId}/invites",
             "/invites/{iid}",
             "/invites/{iid}/resend",
@@ -221,6 +224,8 @@ class OpenApiSnapshotTest {
         .contains("201");
     assertThat(doc.at("/paths/~1runs~1{runId}~1rerun/post/responses").propertyNames())
         .contains("201");
+    assertThat(doc.at("/paths/~1versions~1{vid}~1publish/post/responses").propertyNames())
+        .contains("202");
   }
 
   /** The log stream is server-sent events only; a client must not expect JSON from it. */
