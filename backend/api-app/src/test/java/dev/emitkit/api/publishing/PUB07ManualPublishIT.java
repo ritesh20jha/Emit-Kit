@@ -3,6 +3,10 @@ package dev.emitkit.api.publishing;
 import static dev.emitkit.common.flags.FeatureFlag.API_TOKENS;
 import static dev.emitkit.common.flags.FeatureFlag.DIRECT_PUBLISH;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.doThrow;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -14,6 +18,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import dev.emitkit.common.id.Ids;
+import dev.emitkit.common.messaging.PublishJob;
+import dev.emitkit.common.messaging.Queues;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.Project;
 import dev.emitkit.domain.ProjectPublishTarget;
@@ -23,6 +29,7 @@ import dev.emitkit.domain.PublishJobStatus;
 import dev.emitkit.domain.PublishMode;
 import dev.emitkit.domain.RunTrigger;
 import dev.emitkit.domain.SdkVersion;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -37,12 +44,16 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.springframework.amqp.AmqpConnectException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -52,6 +63,8 @@ import tools.jackson.databind.node.ObjectNode;
  * publish.
  */
 class PUB07ManualPublishIT extends AbstractPublishIT {
+
+  @Autowired private PlatformTransactionManager transactions;
 
   private static final String PUBLISH = "/api/v1/versions/{vid}/publish";
   private static final String JOB = "/api/v1/publish-jobs/{jid}";
@@ -290,14 +303,26 @@ class PUB07ManualPublishIT extends AbstractPublishIT {
         target(p, src, PublishGenerator.TYPESCRIPT, PublishMode.ON_MERGE, true);
     GenerationRun run = newRun(p, src, RunTrigger.MANUAL);
     SdkVersion version = newVersion(run, "1.0.0");
-    CountDownLatch start = new CountDownLatch(1);
-    ExecutorService pool = Executors.newFixedThreadPool(2);
+    CountDownLatch locked = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(3);
     try {
+      // A transaction holds the run row lock, so both publishes must queue behind it. They
+      // start only after the holder has the lock, and the holder commits only once both are
+      // blocked on it. Without the run lock they would not block, and the test would time out.
+      Future<?> holder =
+          pool.submit(() ->
+              new TransactionTemplate(transactions)
+                  .executeWithoutResult(status -> {
+                    runs.findByIdForUpdate(run.getId());
+                    locked.countDown();
+                    await(release);
+                  }));
+      await(locked);
       List<Future<String>> answers = new ArrayList<>();
       for (int i = 0; i < 2; i++) {
         Callable<String> publishOnce =
             () -> {
-              await(start);
               MvcResult result =
                   publish(version.getId(), signedInAs(f.admin()), targetIdsBody(npm.getId()))
                       .andExpect(status().isAccepted())
@@ -306,7 +331,9 @@ class PUB07ManualPublishIT extends AbstractPublishIT {
             };
         answers.add(pool.submit(publishOnce));
       }
-      start.countDown();
+      awaitWaitingOn("generation_runs", 2);
+      release.countDown();
+      holder.get(WAIT_SECONDS, TimeUnit.SECONDS);
 
       List<String> ids = new ArrayList<>();
       for (Future<String> answer : answers) {
@@ -317,8 +344,47 @@ class PUB07ManualPublishIT extends AbstractPublishIT {
       assertThat(rows.get(0).getStatus()).isEqualTo(PublishJobStatus.QUEUED);
       assertThat(ids).containsExactly(rows.get(0).getId(), rows.get(0).getId());
     } finally {
+      release.countDown();
       shutdown(pool);
     }
+  }
+
+  @Test
+  void queuedJob_resendFails_answers500AndLeavesJobQueued() throws Exception {
+    Fixture f = newOrg();
+    Project p = project(f);
+    String src = defaultSourceId(p);
+    ProjectPublishTarget npm =
+        target(p, src, PublishGenerator.TYPESCRIPT, PublishMode.ON_MERGE, true);
+    GenerationRun run = newRun(p, src, RunTrigger.MANUAL);
+    SdkVersion version = newVersion(run, "1.0.0");
+    PublishJobRecord queued = newJob(run, npm);
+    doThrow(new AmqpConnectException(new IOException("broker down")))
+        .when(rabbit)
+        .convertAndSend(
+            eq(Queues.PUBLISH_EXCHANGE), eq(Queues.PUBLISH_ROUTING_KEY), any(PublishJob.class));
+
+    try {
+      publish(version.getId(), signedInAs(f.admin()), targetIdsBody(npm.getId()))
+          .andExpect(status().isInternalServerError())
+          .andExpect(jsonPath("$.code").value("INTERNAL"));
+    } finally {
+      // Put the spy back so the send works for the tests after this one.
+      doCallRealMethod()
+          .when(rabbit)
+          .convertAndSend(
+              eq(Queues.PUBLISH_EXCHANGE), eq(Queues.PUBLISH_ROUTING_KEY), any(PublishJob.class));
+    }
+
+    // The test thread holds no transaction once the request has returned, so these reads see
+    // only what committed. The failed re-send must not have touched the job.
+    Map<String, Object> row =
+        jdbc.queryForMap(
+            "select status, finished_at from publish_jobs where id = ?", queued.getId());
+    assertThat(row.get("status")).isEqualTo("QUEUED");
+    assertThat(row.get("finished_at")).isNull();
+    assertThat(publishFinishedFor(queued.getId())).isEmpty();
+    assertSent(queued.getId());
   }
 
   @Test
@@ -424,6 +490,35 @@ class PUB07ManualPublishIT extends AbstractPublishIT {
         .andExpect(jsonPath("$.registryUrl").value("https://registry.example.com/pkg"))
         .andExpect(jsonPath("$.createdAt").isNotEmpty())
         .andExpect(jsonPath("$.finishedAt").isNotEmpty());
+  }
+
+  @Test
+  void runsReadToken_canReadJobAndLog() throws Exception {
+    Fixture f = newOrg();
+    Project p = project(f);
+    String src = defaultSourceId(p);
+    ProjectPublishTarget npm =
+        target(p, src, PublishGenerator.TYPESCRIPT, PublishMode.ON_MERGE, true);
+    GenerationRun run = newRun(p, src, RunTrigger.MANUAL);
+    PublishJobRecord job = newJob(run, npm);
+    job.finish(PublishJobStatus.FAILED, null, "logs/token.txt", Instant.now());
+    jobs.saveAndFlush(job);
+    String text = "read with a runs:read token\n";
+    storage.objects.put("logs/token.txt", text.getBytes(StandardCharsets.UTF_8));
+    flags.set(API_TOKENS, true);
+    String bearer = apiToken(f.org(), f.admin(), "runs:read");
+
+    mvc.perform(get(JOB, job.getId()).header(HttpHeaders.AUTHORIZATION, bearer))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.id").value(job.getId()))
+        .andExpect(jsonPath("$.status").value("FAILED"));
+    MvcResult started =
+        mvc.perform(get(LOG, job.getId()).header(HttpHeaders.AUTHORIZATION, bearer))
+            .andExpect(request().asyncStarted())
+            .andReturn();
+    mvc.perform(asyncDispatch(started))
+        .andExpect(status().isOk())
+        .andExpect(content().string(text));
   }
 
   @Test
@@ -647,6 +742,34 @@ class PUB07ManualPublishIT extends AbstractPublishIT {
     ObjectNode problem = (ObjectNode) JSON.readTree(body);
     problem.remove("instance");
     return problem.toString();
+  }
+
+  /**
+   * Waits, bounded, until {@code count} backends are blocked on a lock while they run a statement
+   * on {@code table}. A timeout fails the test instead of hanging it.
+   */
+  private void awaitWaitingOn(String table, int count) throws InterruptedException {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+    while (waitingOn(table) < count) {
+      if (System.nanoTime() > deadline) {
+        throw new AssertionError(
+            "fewer than "
+                + count
+                + " backends waited on "
+                + table
+                + " within "
+                + WAIT_SECONDS
+                + "s");
+      }
+      Thread.sleep(20);
+    }
+  }
+
+  private int waitingOn(String table) {
+    return jdbc.queryForObject(
+        "select count(*) from pg_stat_activity where wait_event_type = 'Lock' and query ilike ?",
+        Integer.class,
+        "%" + table + "%");
   }
 
   /** The target ids of a publish response, in the order the response lists them. */

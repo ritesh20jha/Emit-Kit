@@ -27,8 +27,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Publishing after commit: a failed send of one job does not stop the sends of its sibling jobs, a
- * failed send marks its job FAILED and answers INTERNAL, and a rolled-back transaction sends
- * nothing.
+ * failed send of a new job marks it FAILED, a failed re-send leaves its job alone, and a
+ * rolled-back transaction sends nothing.
  */
 class PublishJobPublisherTest {
 
@@ -93,6 +93,32 @@ class PublishJobPublisherTest {
 
     verify(finisher)
         .finish("job-1", PublishJobStatus.FAILED, null, null, ErrorCode.INTERNAL.name());
+  }
+
+  @Test
+  void failedResend_neverCallsTheFinisher_andAnswersInternal() {
+    RabbitTemplate rabbit = mock(RabbitTemplate.class);
+    PublishJobFinisher finisher = mock(PublishJobFinisher.class);
+    AmqpConnectException sendError = new AmqpConnectException(new IOException("broker down"));
+    doThrow(sendError)
+        .when(rabbit)
+        .convertAndSend(
+            eq(Queues.PUBLISH_EXCHANGE), eq(Queues.PUBLISH_ROUTING_KEY), any(PublishJob.class));
+    PlatformTransactionManager transactions = noResourceTransactions();
+    PublishJobPublisher publisher = new PublishJobPublisher(rabbit, finisher, transactions);
+
+    assertThatThrownBy(() ->
+            new TransactionTemplate(transactions)
+                .executeWithoutResult(status -> publisher.resendAfterCommit("job-1")))
+        .isInstanceOfSatisfying(
+            AppException.class,
+            e -> {
+              assertThat(e.code()).isEqualTo(ErrorCode.INTERNAL);
+              assertThat(e.getMessage()).isEqualTo("Could not queue publish job");
+              assertThat(e.getCause()).isSameAs(sendError);
+            });
+
+    verifyNoInteractions(finisher);
   }
 
   @Test

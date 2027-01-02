@@ -18,9 +18,13 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Sends a publish job after its creating transaction commits. A failed send marks the job FAILED,
- * so it is not left QUEUED with no message behind it. Jobs created in one transaction each send
- * after the commit, and one failed send does not stop the others.
+ * Sends a publish job after its creating transaction commits. Jobs created in one transaction each
+ * send after the commit, and one failed send does not stop the others.
+ *
+ * <p>Two paths share the send. A job inserted by the call marks itself FAILED when its send fails,
+ * so it is not left QUEUED with no message behind it. A job that already existed and is re-sent
+ * leaves its row alone when the send fails: its first message may still be queued, or the worker
+ * may already have claimed it, so FAILED could drop a healthy job.
  */
 @Component
 class PublishJobPublisher {
@@ -42,62 +46,87 @@ class PublishJobPublisher {
   }
 
   /**
-   * Sends the job after the active transaction commits, or at once when none is active. A
-   * rolled-back transaction sends nothing.
+   * Sends a job this call inserted, after the active transaction commits, or at once when none is
+   * active. A failed send marks the job FAILED and throws INTERNAL. A rolled-back transaction sends
+   * nothing.
    *
    * @param jobId the publish job to send
    * @throws AppException with {@link ErrorCode#INTERNAL} when the send fails; the job is marked
    *     FAILED first
    */
   void publishAfterCommit(String jobId) {
+    schedule(jobId, true);
+  }
+
+  /**
+   * Re-sends a job that already exists and is QUEUED, after the active transaction commits. A
+   * failed send logs and throws INTERNAL, and leaves the job as it is: see the class comment.
+   *
+   * @param jobId the existing publish job to send again
+   * @throws AppException with {@link ErrorCode#INTERNAL} when the send fails
+   */
+  void resendAfterCommit(String jobId) {
+    schedule(jobId, false);
+  }
+
+  private void schedule(String jobId, boolean markFailedOnError) {
     if (TransactionSynchronizationManager.isSynchronizationActive()) {
-      TransactionSynchronizationManager.registerSynchronization(new SendOnCommit(jobId));
+      TransactionSynchronizationManager.registerSynchronization(
+          new SendOnCommit(jobId, markFailedOnError));
     } else {
-      send(jobId);
+      send(jobId, markFailedOnError);
     }
   }
 
   /**
    * Sends one job at the commit. Spring stops calling the other jobs' {@code afterCommit} once one
    * of them throws, so a job whose turn did not come sends in {@code afterCompletion} instead.
-   * Spring logs what {@code afterCompletion} throws; {@link #send} has already marked that job
-   * FAILED, and the caller gets the failure from the job whose {@code afterCommit} threw.
+   * Spring logs what {@code afterCompletion} throws; {@link #send} has already dealt with that
+   * job's failure, and the caller gets the failure from the job whose {@code afterCommit} threw.
    */
   private final class SendOnCommit implements TransactionSynchronization {
 
     private final String jobId;
+    private final boolean markFailedOnError;
     private boolean sendAttempted;
 
-    SendOnCommit(String jobId) {
+    SendOnCommit(String jobId, boolean markFailedOnError) {
       this.jobId = jobId;
+      this.markFailedOnError = markFailedOnError;
     }
 
     @Override
     public void afterCommit() {
       sendAttempted = true;
-      send(jobId);
+      send(jobId, markFailedOnError);
     }
 
     @Override
     public void afterCompletion(int status) {
       if (status == STATUS_COMMITTED && !sendAttempted) {
         sendAttempted = true;
-        send(jobId);
+        send(jobId, markFailedOnError);
       }
     }
   }
 
-  private void send(String jobId) {
+  /**
+   * Sends one message. On failure, a new job is marked FAILED in its own transaction first, and the
+   * error is rethrown as INTERNAL either way.
+   */
+  private void send(String jobId, boolean markFailedOnError) {
     try {
       rabbit.convertAndSend(
           Queues.PUBLISH_EXCHANGE, Queues.PUBLISH_ROUTING_KEY, new PublishJob(jobId, 1));
     } catch (RuntimeException e) {
       LOG.error("Could not publish publish job {}", jobId, e);
-      try {
-        markFailed(jobId);
-      } catch (RuntimeException markError) {
-        LOG.error("Could not mark publish job {} failed", jobId, markError);
-        e.addSuppressed(markError);
+      if (markFailedOnError) {
+        try {
+          markFailed(jobId);
+        } catch (RuntimeException markError) {
+          LOG.error("Could not mark publish job {} failed", jobId, markError);
+          e.addSuppressed(markError);
+        }
       }
       throw new AppException(ErrorCode.INTERNAL, QUEUE_FAILURE_MESSAGE, Map.of(), e);
     }

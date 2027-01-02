@@ -121,7 +121,8 @@ public class PublishJobService {
    * <p>A QUEUED job is sent again. If the process died after its commit and before its send, no
    * other path would ever send it, and the unique index would block a new job for the pair. A
    * duplicate message is harmless: the worker drops a delivery for a job that is not QUEUED. A
-   * RUNNING job is returned with no message.
+   * RUNNING job is returned with no message. If a re-send fails, the job is left as it is and the
+   * request answers INTERNAL; only a job this call inserted is marked FAILED on a failed send.
    *
    * @param versionId the version, as {@code sdk_versions.id}
    * @param targetIds the targets to publish, or null for all enabled targets of the source
@@ -154,7 +155,7 @@ public class PublishJobService {
       } else {
         PublishJobRecord job = active.get();
         if (job.getStatus() == PublishJobStatus.QUEUED) {
-          publisher.publishAfterCommit(job.getId());
+          publisher.resendAfterCommit(job.getId());
         }
         answers.add(toResponse(job, target));
       }
@@ -171,12 +172,12 @@ public class PublishJobService {
 
   /**
    * The stored log of a job, as a stream the caller must close. The stream is opened before the
-   * response starts, so a missing log is a problem response and not a broken body.
+   * response starts, so a missing log is a problem response and not a broken body. No transaction
+   * is held here: the storage call can be slow, and a pooled connection should not wait on it.
    *
    * @throws AppException with {@link ErrorCode#NOT_FOUND} when the job has no log or its object is
    *     gone
    */
-  @Transactional(readOnly = true)
   public InputStream log(String jobId) {
     PublishJobRecord job = requireJob(jobId);
     String logRef = job.getLogRef();
