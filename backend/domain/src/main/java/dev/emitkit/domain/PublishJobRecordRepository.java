@@ -1,6 +1,7 @@
 package dev.emitkit.domain;
 
 import jakarta.persistence.LockModeType;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -26,4 +27,11 @@ public interface PublishJobRecordRepository extends JpaRepository<PublishJobReco
 
   /** Whether any job, in any state, was ever queued for this run and target. */
   boolean existsByRunIdAndTargetId(String runId, String targetId);
+
+  /**
+   * The job of this run and target in one of the given states. The partial unique index allows at
+   * most one active job per pair, so this finds at most one row for the active states.
+   */
+  Optional<PublishJobRecord> findByRunIdAndTargetIdAndStatusIn(
+      String runId, String targetId, Collection<PublishJobStatus> statuses);
 }

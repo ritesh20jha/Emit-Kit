@@ -9,6 +9,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import dev.emitkit.api.access.ProjectAccess;
 import dev.emitkit.domain.FeatureFlags;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunRepository;
@@ -22,9 +23,11 @@ import dev.emitkit.domain.PublishJobRecord;
 import dev.emitkit.domain.PublishJobRecordRepository;
 import dev.emitkit.domain.PublishMode;
 import dev.emitkit.domain.RunTrigger;
+import dev.emitkit.domain.SdkVersionRepository;
 import dev.emitkit.domain.SpecSource;
 import dev.emitkit.domain.SpecSourceKind;
 import dev.emitkit.domain.SpecSourceRepository;
+import dev.emitkit.domain.storage.ArtifactStorage;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -75,7 +78,17 @@ class PublishJobServiceTest {
     PublishJobRecordRepository jobs = mock(PublishJobRecordRepository.class);
     PublishJobPublisher publisher = mock(PublishJobPublisher.class);
     PublishJobService service =
-        new PublishJobService(flags, projects, runs, sources, targets, jobs, publisher);
+        new PublishJobService(
+            flags,
+            projects,
+            runs,
+            sources,
+            targets,
+            jobs,
+            publisher,
+            mock(SdkVersionRepository.class),
+            mock(ProjectAccess.class),
+            mock(ArtifactStorage.class));
 
     service.enqueueOnMerge(run);
 
@@ -108,7 +121,10 @@ class PublishJobServiceTest {
             mock(SpecSourceRepository.class),
             mock(ProjectPublishTargetRepository.class),
             jobs,
-            publisher);
+            publisher,
+            mock(SdkVersionRepository.class),
+            mock(ProjectAccess.class),
+            mock(ArtifactStorage.class));
 
     service.enqueueOnMerge(run);
 
