@@ -41,7 +41,7 @@ class DocsOverridesTest {
   void overrideForAnotherGeneratorChangesNothing() {
     var other =
         TemplateOverrides.fromRepoFiles(
-            Map.of(".emitkit/templates/python-sdk/README.md.mustache", "OTHER\n"));
+            Map.of(".emitkit/templates/python-sdk/index.md.mustache", "OTHER\n"));
     assertThat(
             generator.generate(FixtureSpecs.load("petstore"), ctx().withTemplateOverrides(other)))
         .isEqualTo(generator.generate(FixtureSpecs.load("petstore"), ctx()));

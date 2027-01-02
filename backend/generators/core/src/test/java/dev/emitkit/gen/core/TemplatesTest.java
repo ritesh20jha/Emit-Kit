@@ -22,6 +22,18 @@ class TemplatesTest {
   }
 
   @Test
+  void generatorsWithTheSameBuiltInNameGetTheirOwnTemplate() {
+    // Built-in templates are cached per generator and template, so the order of these renders
+    // must not matter.
+    assertThat(Templates.forGenerator("other").render("hello", Map.of("name", "A")))
+        .isEqualTo("Other A\n");
+    assertThat(Templates.forGenerator("dummy").render("hello", Map.of("name", "A")))
+        .isEqualTo("Hello A\n");
+    assertThat(Templates.forGenerator("other").render("hello", Map.of("name", "A")))
+        .isEqualTo("Other A\n");
+  }
+
+  @Test
   void missingTemplateFails() {
     assertThatThrownBy(() -> t.render("nope", Map.of()))
         .hasMessageContaining("templates/dummy/nope.mustache");
