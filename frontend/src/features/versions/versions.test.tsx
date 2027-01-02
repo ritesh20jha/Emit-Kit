@@ -39,11 +39,14 @@ test("versions row expands changelog", async () => {
 
 /** Each source publishes its own 1.0.0, so the same version number appears once per source. */
 const firstRelease = (changelog: string): VersionResponse => ({
+  id: "v-1-0-0",
   version: "1.0.0",
   changeType: "MAJOR",
   changelog,
   createdAt: "2026-11-10T09:00:00Z",
   runId: "r1",
+  specSourceId: null,
+  publishes: [],
 });
 
 /** Opens the source switcher and picks the source with this label. */

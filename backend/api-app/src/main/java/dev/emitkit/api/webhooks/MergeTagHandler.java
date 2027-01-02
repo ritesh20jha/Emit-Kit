@@ -2,6 +2,7 @@ package dev.emitkit.api.webhooks;
 
 import static dev.emitkit.api.webhooks.GitHubWebhookController.forLog;
 
+import dev.emitkit.api.publishing.PublishJobService;
 import dev.emitkit.common.error.AppException;
 import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.domain.GenerationRun;
@@ -46,6 +47,7 @@ class MergeTagHandler {
   private final SpecSourceRepository specSources;
   private final VcsProvider vcsProvider;
   private final RunEvents runEvents;
+  private final PublishJobService publishJobs;
   private final TransactionTemplate transactions;
 
   MergeTagHandler(
@@ -54,12 +56,14 @@ class MergeTagHandler {
       SpecSourceRepository specSources,
       VcsProvider vcsProvider,
       RunEvents runEvents,
+      PublishJobService publishJobs,
       PlatformTransactionManager transactionManager) {
     this.runs = runs;
     this.configs = configs;
     this.specSources = specSources;
     this.vcsProvider = vcsProvider;
     this.runEvents = runEvents;
+    this.publishJobs = publishJobs;
     this.transactions = new TransactionTemplate(transactionManager);
   }
 
@@ -111,6 +115,9 @@ class MergeTagHandler {
         LOG.info("Tag {} already exists in {}; left as it is", forLog(tag), forLog(repo));
       }
     }
+    // Every delivery, not only one that created a tag: a delivery that died after the tag was
+    // created must still queue its jobs when GitHub redelivers it.
+    publishJobs.enqueueOnMerge(run);
     return created ? WebhookOutcome.tagged() : WebhookOutcome.ignored("tag-exists");
   }
 

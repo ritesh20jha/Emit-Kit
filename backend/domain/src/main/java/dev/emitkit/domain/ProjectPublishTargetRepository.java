@@ -18,6 +18,21 @@ public interface ProjectPublishTargetRepository
   List<ProjectPublishTarget> findBySpecSourceIdAndEnabledTrue(String specSourceId);
 
   /**
+   * The enabled targets of one spec source, in any mode, in id order. Each row is locked with
+   * {@code FOR KEY SHARE} until the transaction ends. That lets the job inserts that follow pass
+   * their foreign-key check, and it makes a replace that takes {@code FOR UPDATE} wait until those
+   * inserts commit. Call inside a transaction, after the run lock, as {@link
+   * #findByProjectIdForUpdate} requires.
+   */
+  @Query(
+      value =
+          "select * from project_publish_targets where spec_source_id = :specSourceId"
+              + " and enabled = true order by id for key share",
+      nativeQuery = true)
+  List<ProjectPublishTarget> findEnabledBySpecSourceIdForKeyShare(
+      @Param("specSourceId") String specSourceId);
+
+  /**
    * The project's targets, each locked until the transaction ends, in id order. This is a native
    * {@code FOR UPDATE}: the JPA {@code PESSIMISTIC_WRITE} renders as {@code FOR NO KEY UPDATE} on
    * PostgreSQL, which does not conflict with the {@code FOR KEY SHARE} lock a foreign-key check

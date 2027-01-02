@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 import dev.emitkit.common.secret.SecretCipher;
+import dev.emitkit.domain.DomainEventPublisher;
 import dev.emitkit.domain.GenerationRunRepository;
 import dev.emitkit.domain.OAuthAccountRepository;
 import dev.emitkit.domain.ProjectConfigRepository;
@@ -50,6 +51,7 @@ class PublishWorkerWiringTest {
           .withBean(
               PublishCredentialRepository.class, () -> mock(PublishCredentialRepository.class))
           .withBean(ProjectRepository.class, () -> mock(ProjectRepository.class))
+          .withBean(DomainEventPublisher.class, () -> mock(DomainEventPublisher.class))
           .withBean(GenerationRunRepository.class, () -> mock(GenerationRunRepository.class))
           .withBean(ProjectConfigRepository.class, () -> mock(ProjectConfigRepository.class))
           .withBean(SpecSourceRepository.class, () -> mock(SpecSourceRepository.class))

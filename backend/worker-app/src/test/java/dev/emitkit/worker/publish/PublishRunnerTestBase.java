@@ -14,6 +14,7 @@ import ch.qos.logback.core.read.ListAppender;
 import dev.emitkit.common.publish.PublishSecrets;
 import dev.emitkit.common.secret.SecretCipher;
 import dev.emitkit.common.secret.SecretContext;
+import dev.emitkit.domain.DomainEventPublisher;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunRepository;
 import dev.emitkit.domain.Project;
@@ -225,7 +226,8 @@ abstract class PublishRunnerTestBase {
             new PublishRegistryProperties.MavenCentral(
                 "https://central.sonatype.com", "https://repo1.maven.org/maven2"));
     planner = plannerWith(publishers(registry));
-    finisher = spy(new PublishJobFinisher(jobs));
+    finisher =
+        spy(new PublishJobFinisher(jobs, targets, projects, mock(DomainEventPublisher.class)));
     runner = runnerFor(planner);
 
     when(jobs.findByIdForUpdate(JOB)).thenReturn(Optional.of(job));
@@ -250,6 +252,7 @@ abstract class PublishRunnerTestBase {
     when(project.getRepoFullName()).thenReturn(REPO);
     when(project.getCreatedBy()).thenReturn("user1");
     when(projects.findById(PROJECT)).thenReturn(Optional.of(project));
+    when(projects.findByIdIncludingDeleted(PROJECT)).thenReturn(Optional.of(project));
     run = mock(GenerationRun.class);
     when(run.getProjectId()).thenReturn(PROJECT);
     when(run.getConfigId()).thenReturn("cfg1");

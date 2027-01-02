@@ -1912,6 +1912,79 @@
         ],
         "type": "string"
       },
+      "PublishJobList": {
+        "properties": {
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/PublishJobResponse"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "jobs"
+        ],
+        "type": "object"
+      },
+      "PublishJobResponse": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "finishedAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "generator": {
+            "$ref": "#/components/schemas/PublishGenerator"
+          },
+          "id": {
+            "type": "string"
+          },
+          "registry": {
+            "$ref": "#/components/schemas/PublishRegistry"
+          },
+          "registryUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "runId": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PublishJobStatus"
+          },
+          "targetId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "createdAt",
+          "generator",
+          "id",
+          "registry",
+          "runId",
+          "status",
+          "targetId"
+        ],
+        "type": "object"
+      },
+      "PublishJobStatus": {
+        "enum": [
+          "QUEUED",
+          "RUNNING",
+          "SUCCEEDED",
+          "FAILED",
+          "SKIPPED"
+        ],
+        "type": "string"
+      },
       "PublishMode": {
         "enum": [
           "ON_MERGE",
@@ -1926,6 +1999,31 @@
           "MAVEN_CENTRAL"
         ],
         "type": "string"
+      },
+      "PublishStatusResponse": {
+        "properties": {
+          "jobId": {
+            "type": "string"
+          },
+          "registry": {
+            "$ref": "#/components/schemas/PublishRegistry"
+          },
+          "registryUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/PublishJobStatus"
+          }
+        },
+        "required": [
+          "jobId",
+          "registry",
+          "status"
+        ],
+        "type": "object"
       },
       "PublishTargetEntry": {
         "properties": {
@@ -2015,6 +2113,20 @@
           "registry",
           "specSourceId"
         ],
+        "type": "object"
+      },
+      "PublishVersionRequest": {
+        "properties": {
+          "targetIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "QueueView": {
@@ -3069,8 +3181,23 @@
             "format": "date-time",
             "type": "string"
           },
+          "id": {
+            "type": "string"
+          },
+          "publishes": {
+            "items": {
+              "$ref": "#/components/schemas/PublishStatusResponse"
+            },
+            "type": "array"
+          },
           "runId": {
             "type": "string"
+          },
+          "specSourceId": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "version": {
             "type": "string"
@@ -3080,6 +3207,8 @@
           "changeType",
           "changelog",
           "createdAt",
+          "id",
+          "publishes",
           "runId",
           "version"
         ],
@@ -5451,6 +5580,68 @@
         ]
       }
     },
+    "/publish-jobs/{jid}": {
+      "get": {
+        "operationId": "getPublishJob",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "jid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishJobResponse"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Read a publish job and its status",
+        "tags": [
+          "Publishing"
+        ]
+      }
+    },
+    "/publish-jobs/{jid}/log": {
+      "get": {
+        "operationId": "getPublishJobLog",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "jid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The stored log of the publish job, as UTF-8 text"
+          }
+        },
+        "summary": "Download the log of a publish job",
+        "tags": [
+          "Publishing"
+        ]
+      }
+    },
     "/runs/{runId}": {
       "get": {
         "operationId": "getRun",
@@ -6074,6 +6265,46 @@
         "summary": "Revoke an API token",
         "tags": [
           "API tokens"
+        ]
+      }
+    },
+    "/versions/{vid}/publish": {
+      "post": {
+        "operationId": "publishVersion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishVersionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishJobList"
+                }
+              }
+            },
+            "description": "The jobs of the publish: new ones queued, or the active ones already there"
+          }
+        },
+        "summary": "Queue a publish of a version to its spec source's targets; an active job is returned instead of a new one",
+        "tags": [
+          "Publishing"
         ]
       }
     }

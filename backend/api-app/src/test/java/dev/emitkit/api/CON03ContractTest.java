@@ -35,6 +35,7 @@ import dev.emitkit.api.projects.SpecService;
 import dev.emitkit.api.projects.SpecSourceResolver;
 import dev.emitkit.api.projects.SpecSourceService;
 import dev.emitkit.api.publishing.PublishCredentialService;
+import dev.emitkit.api.publishing.PublishJobService;
 import dev.emitkit.api.publishing.PublishTargetService;
 import dev.emitkit.api.runs.LogStreamService;
 import dev.emitkit.api.runs.RunFilesService;
@@ -110,6 +111,7 @@ class CON03ContractTest {
   @MockitoBean private MemberRemovalService memberRemoval;
   @MockitoBean private PublishCredentialService publishCredentialService;
   @MockitoBean private PublishTargetService publishTargetService;
+  @MockitoBean private PublishJobService publishJobService;
   @MockitoBean private NotificationChannelService notificationChannels;
   @MockitoBean private NotificationRuleService notificationRules;
   @MockitoBean private NotificationMuteService notificationMutes;
