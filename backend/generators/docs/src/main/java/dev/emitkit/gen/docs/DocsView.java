@@ -1,6 +1,7 @@
 package dev.emitkit.gen.docs;
 
 import dev.emitkit.gen.core.DocsExamples;
+import dev.emitkit.gen.core.Templates;
 import dev.emitkit.spec.model.ApiModel;
 import dev.emitkit.spec.model.Operation;
 import dev.emitkit.spec.model.Parameter;
@@ -55,7 +56,11 @@ record DocsView(
 
   record FieldTable(String status, List<Schemas.Field> fields) {}
 
-  static DocsView of(ApiModel model, DocsGenerator.TagGroup group, Map<String, DocsExamples> ai) {
+  static DocsView of(
+      Templates templates,
+      ApiModel model,
+      DocsGenerator.TagGroup group,
+      Map<String, DocsExamples> ai) {
     String description = group.tag().description();
     boolean hasDescription = description != null && !description.isBlank();
     return new DocsView(
@@ -63,13 +68,15 @@ record DocsView(
         DocsView.cell(group.tag().name()),
         hasDescription,
         hasDescription ? description.strip() : "",
-        group.ops().stream().map(op -> op(model, op, ai.get(op.operationId()))).toList());
+        group.ops().stream()
+            .map(op -> op(templates, model, op, ai.get(op.operationId())))
+            .toList());
   }
 
-  private static Op op(ApiModel model, Operation op, DocsExamples override) {
+  private static Op op(Templates templates, ApiModel model, Operation op, DocsExamples override) {
     DocsExamples examples =
         override == null
-            ? Examples.render(model, op)
+            ? Examples.render(templates, model, op)
             : new DocsExamples(
                 unfence(override.curl()),
                 unfence(override.typescript()),

@@ -19,8 +19,6 @@ import java.util.List;
  */
 public final class CliGenerator implements Generator {
 
-  private static final Templates TEMPLATES = Templates.forGenerator("cli");
-
   @Override
   public GeneratorId id() {
     return GeneratorId.CLI;
@@ -28,25 +26,27 @@ public final class CliGenerator implements Generator {
 
   @Override
   public List<GeneratedFile> generate(ApiModel model, GeneratorContext ctx) {
+    Templates templates = Templates.forGenerator(templateName(), ctx.templateOverrides());
     CliView view = CliView.of(model, ctx);
     String root = cliRoot(ctx.outputDir());
     List<GeneratedFile> files = new ArrayList<>();
-    files.add(generated(root + "package.json", "package.json", view));
-    files.add(generated(root + "tsconfig.json", "tsconfig.json", view));
-    files.add(generated(root + "README.md", "README.md", view));
-    files.add(generated(root + "src/index.ts", "index.ts", view));
+    files.add(generated(templates, root + "package.json", "package.json", view));
+    files.add(generated(templates, root + "tsconfig.json", "tsconfig.json", view));
+    files.add(generated(templates, root + "README.md", "README.md", view));
+    files.add(generated(templates, root + "src/index.ts", "index.ts", view));
     for (CommandGroup group : view.groups()) {
       files.add(
           new GeneratedFile(
               root + "src/commands/" + group.name() + ".ts",
-              TEMPLATES.render("command.ts", group),
+              templates.render("command.ts", group),
               FileKind.GENERATED));
     }
     return List.copyOf(files);
   }
 
-  private static GeneratedFile generated(String path, String template, CliView view) {
-    return new GeneratedFile(path, TEMPLATES.render(template, view), FileKind.GENERATED);
+  private static GeneratedFile generated(
+      Templates templates, String path, String template, CliView view) {
+    return new GeneratedFile(path, templates.render(template, view), FileKind.GENERATED);
   }
 
   /** {@code outputDir} with any trailing slashes normalised to exactly one, then {@code cli/}. */

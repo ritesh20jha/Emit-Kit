@@ -17,7 +17,6 @@ final class Examples {
   /** The base URL used when the spec declares no absolute server. */
   static final String DEFAULT_BASE_URL = "https://api.example.com";
 
-  private static final Templates TEMPLATES = Templates.forGenerator("docs");
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{([^}]+)}");
   private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -35,7 +34,7 @@ final class Examples {
 
   private Examples() {}
 
-  static DocsExamples render(ApiModel model, Operation op) {
+  static DocsExamples render(Templates templates, ApiModel model, Operation op) {
     String url = baseUrl(model) + path(model, op);
     RequestBody body = op.requestBody();
     String json =
@@ -52,15 +51,15 @@ final class Examples {
             literal(json, '\''),
             literal(json, '"'));
     return new DocsExamples(
-        snippet("curl", request),
-        snippet("typescript", request),
-        snippet("python", request),
-        snippet("java", request),
+        snippet(templates, "curl", request),
+        snippet(templates, "typescript", request),
+        snippet(templates, "python", request),
+        snippet(templates, "java", request),
         "");
   }
 
-  private static String snippet(String name, Request request) {
-    return TEMPLATES.render("examples/" + name, request).stripTrailing();
+  private static String snippet(Templates templates, String name, Request request) {
+    return templates.render("examples/" + name, request).stripTrailing();
   }
 
   /** The first server without a trailing slash; a relative one is appended to the placeholder. */

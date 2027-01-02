@@ -17,4 +17,5 @@ dependencies {
     testImplementation(libs.spring.boot.starter.data.jpa.test)
     testImplementation(libs.testcontainers.core)
     testImplementation(libs.testcontainers.postgresql)
+    testImplementation(libs.jackson.databind)
 }
