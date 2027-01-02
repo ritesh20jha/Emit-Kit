@@ -20,8 +20,6 @@ import java.util.List;
  */
 public final class PythonSdkGenerator implements Generator {
 
-  private static final Templates TEMPLATES = Templates.forGenerator("python-sdk");
-
   @Override
   public GeneratorId id() {
     return GeneratorId.PY_SDK;
@@ -34,33 +32,35 @@ public final class PythonSdkGenerator implements Generator {
 
   @Override
   public List<GeneratedFile> generate(ApiModel model, GeneratorContext ctx) {
+    Templates templates = Templates.forGenerator(templateName(), ctx.templateOverrides());
     PyTypeRenderer types = new PyTypeRenderer(model);
     PyClientView view = PyClientView.of(model, ctx, types.exportedNames());
     String root = sdkRoot(ctx.outputDir());
     String pkg = root + view.packageDir() + "/";
     List<GeneratedFile> files = new ArrayList<>();
-    files.add(generated(root + "pyproject.toml", "pyproject.toml", view));
-    files.add(generated(root + "README.md", "README.md", view));
-    files.add(generated(pkg + "__init__.py", "__init__.py", view));
-    files.add(generated(pkg + "client.py", "client.py", view));
-    files.add(generated(pkg + "errors.py", "errors.py", view));
-    files.add(generated(pkg + "models.py", "models.py", types.modelsModule()));
+    files.add(generated(templates, root + "pyproject.toml", "pyproject.toml", view));
+    files.add(generated(templates, root + "README.md", "README.md", view));
+    files.add(generated(templates, pkg + "__init__.py", "__init__.py", view));
+    files.add(generated(templates, pkg + "client.py", "client.py", view));
+    files.add(generated(templates, pkg + "errors.py", "errors.py", view));
+    files.add(generated(templates, pkg + "models.py", "models.py", types.modelsModule()));
     // PEP 561 marker: type checkers use the package's inline annotations once it is installed.
     files.add(new GeneratedFile(pkg + "py.typed", "", FileKind.GENERATED));
     files.add(
         new GeneratedFile(
             pkg + "custom/__init__.py",
-            TEMPLATES.render("custom__init__.py", view),
+            templates.render("custom__init__.py", view),
             FileKind.CUSTOM_STUB));
-    files.addAll(PyResources.files(model, types, view, pkg, TEMPLATES));
+    files.addAll(PyResources.files(model, types, view, pkg, templates));
     if (ctx.options().generateTests()) {
-      files.addAll(PyTests.files(model, types, view, root, TEMPLATES));
+      files.addAll(PyTests.files(model, types, view, root, templates));
     }
     return List.copyOf(files);
   }
 
-  private static GeneratedFile generated(String path, String template, Object context) {
-    return new GeneratedFile(path, TEMPLATES.render(template, context), FileKind.GENERATED);
+  private static GeneratedFile generated(
+      Templates templates, String path, String template, Object context) {
+    return new GeneratedFile(path, templates.render(template, context), FileKind.GENERATED);
   }
 
   /**

@@ -32,6 +32,14 @@ import java.util.concurrent.TimeoutException;
  * <p>HTML escaping is off because the output is source code, not HTML. Missing sections and
  * variables fail loudly rather than rendering as empty text. Every render runs on its own virtual
  * thread under a time limit and an output size limit.
+ *
+ * <p>Built-in templates are compiled once per JVM and shared by every instance, keyed by generator
+ * and template. Override compilations are kept by the instance alone, so one repository's override
+ * never reaches a later render of another run.
+ *
+ * <p>A {@link MustacheException} from compiling or rendering a template, override or built-in, is
+ * rethrown with a message that names the template, {@code template {generator}/{template}: ...},
+ * and the original exception as its cause.
  */
 public final class Templates {
 
@@ -54,11 +62,15 @@ public final class Templates {
             throw new MustacheException("partials are not supported: " + name);
           });
 
+  /** Compiled built-in templates, shared by every instance. Overrides never enter it. */
+  private static final Map<BuiltIn, Template> BUILT_IN = new ConcurrentHashMap<>();
+
+  private record BuiltIn(String generator, String template) {}
+
   private final String generator;
   private final TemplateOverrides overrides;
   private final Duration timeout;
   private final int maxOutputBytes;
-  private final Map<String, Template> cache = new ConcurrentHashMap<>();
   private final Map<String, Template> overrideCache = new ConcurrentHashMap<>();
 
   private Templates(
@@ -107,7 +119,9 @@ public final class Templates {
    * "\n"} when it is first loaded.
    *
    * @throws IllegalArgumentException if the template is neither overridden nor on the classpath
-   * @throws com.samskivert.mustache.MustacheException if a variable or section is missing
+   * @throws com.samskivert.mustache.MustacheException if the template does not compile or a
+   *     variable or section is missing; the message starts with {@code template
+   *     {generator}/{template}: }
    * @throws AppException with {@link ErrorCode#TEMPLATE_LIMIT} if the render takes too long or
    *     produces too much output
    */
@@ -151,10 +165,15 @@ public final class Templates {
   }
 
   private String execute(String template, Object context) {
-    Template compiled = compiled(template);
-    var out = new BoundedWriter(maxOutputBytes, generator + "/" + template);
-    compiled.execute(context, out);
-    return out.result();
+    try {
+      Template compiled = compiled(template);
+      var out = new BoundedWriter(maxOutputBytes, generator + "/" + template);
+      compiled.execute(context, out);
+      return out.result();
+    } catch (MustacheException e) {
+      throw new MustacheException(
+          "template " + generator + "/" + template + ": " + e.getMessage(), e);
+    }
   }
 
   private Template compiled(String template) {
@@ -162,11 +181,11 @@ public final class Templates {
     if (override.isPresent()) {
       return overrideCache.computeIfAbsent(template, t -> compile(override.get()));
     }
-    return cache.computeIfAbsent(template, this::load);
+    return BUILT_IN.computeIfAbsent(new BuiltIn(generator, template), Templates::load);
   }
 
-  private Template load(String template) {
-    String path = ROOT + generator + "/" + template + SUFFIX;
+  private static Template load(BuiltIn key) {
+    String path = ROOT + key.generator() + "/" + key.template() + SUFFIX;
     InputStream in = Templates.class.getClassLoader().getResourceAsStream(path);
     if (in == null) {
       throw new IllegalArgumentException("Template not found on classpath: " + path);

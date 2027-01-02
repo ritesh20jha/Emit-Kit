@@ -198,4 +198,56 @@ class TemplatesOverrideTest {
         .isInstanceOf(AppException.class)
         .hasMessageContaining("exceeds 3 bytes");
   }
+
+  @Test
+  void overrideDoesNotLeakIntoLaterBuiltInInstance() {
+    assertThat(Templates.forGenerator("dummy", HELLO).render("hello", Map.of("name", "A")))
+        .isEqualTo("Override A\n");
+    assertThat(Templates.forGenerator("dummy").render("hello", Map.of("name", "A")))
+        .isEqualTo("Hello A\n");
+  }
+
+  @Test
+  void builtInDoesNotHideOverrideInLaterInstance() {
+    assertThat(Templates.forGenerator("dummy").render("hello", Map.of("name", "A")))
+        .isEqualTo("Hello A\n");
+    assertThat(Templates.forGenerator("dummy", HELLO).render("hello", Map.of("name", "A")))
+        .isEqualTo("Override A\n");
+    assertThat(Templates.forGenerator("dummy").render("hello", Map.of("name", "A")))
+        .isEqualTo("Hello A\n");
+  }
+
+  @Test
+  void syntaxErrorInOverrideNamesTheTemplate() {
+    TemplateOverrides broken =
+        TemplateOverrides.fromRepoFiles(
+            Map.of(".emitkit/templates/dummy/hello.mustache", "{{#open}}\nnever closed\n"));
+    assertThatThrownBy(() -> Templates.forGenerator("dummy", broken).render("hello", Map.of()))
+        .isInstanceOf(MustacheException.class)
+        .hasMessageStartingWith("template dummy/hello: ")
+        .hasCauseInstanceOf(MustacheException.class);
+  }
+
+  @Test
+  void syntaxErrorInBuiltInNamesTheTemplate() {
+    assertThatThrownBy(() -> Templates.forGenerator("broken").render("syntax", Map.of()))
+        .isInstanceOf(MustacheException.class)
+        .hasMessageStartingWith("template broken/syntax: ")
+        .hasCauseInstanceOf(MustacheException.class);
+  }
+
+  @Test
+  void missingVariableInOverrideNamesTheTemplate() {
+    assertThatThrownBy(() -> Templates.forGenerator("dummy", HELLO).render("hello", Map.of()))
+        .isInstanceOf(MustacheException.class)
+        .hasMessageStartingWith("template dummy/hello: ")
+        .hasCauseInstanceOf(MustacheException.class);
+  }
+
+  @Test
+  void missingVariableInBuiltInNamesTheTemplate() {
+    assertThatThrownBy(() -> Templates.forGenerator("dummy").render("hello", Map.of()))
+        .isInstanceOf(MustacheException.class)
+        .hasMessageStartingWith("template dummy/hello: ");
+  }
 }
