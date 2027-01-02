@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doThrow;
@@ -32,6 +33,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.BeforeEach;
@@ -263,6 +265,126 @@ class PUB07PublishTriggersIT extends AbstractPublishIT {
   }
 
   @Test
+  void failedJobBeforeMerge_mergeStillEnqueues() throws Exception {
+    String repo = newRepo("failed-before-merge");
+    Project project = connect(repo);
+    ProjectPublishTarget npm =
+        target(
+            project,
+            defaultSourceId(project),
+            PublishGenerator.TYPESCRIPT,
+            PublishMode.ON_MERGE,
+            true);
+    GenerationRun run = webhookRun(project, defaultSourceId(project));
+    finishedJob(run, npm, PublishJobStatus.FAILED);
+    String merge = commit(repo, "merged");
+
+    Response response =
+        deliver(delivery("pull_request", pullRequest(repo, "closed", true, run, merge)));
+
+    assertThat(response.body()).isEqualTo("{\"status\":\"tagged\"}");
+    List<PublishJobRecord> rows = jobsOf(run);
+    assertThat(rows).hasSize(2);
+    assertSent(idWithStatus(rows, PublishJobStatus.QUEUED));
+  }
+
+  @Test
+  void redeliveryAfterFailedSend_enqueuesAgain() throws Exception {
+    String repo = newRepo("failed-send-redelivery");
+    Project project = connect(repo);
+    target(
+        project, defaultSourceId(project), PublishGenerator.TYPESCRIPT, PublishMode.ON_MERGE, true);
+    GenerationRun run = webhookRun(project, defaultSourceId(project));
+    String merge = commit(repo, "merged");
+    Map<String, Object> payload = pullRequest(repo, "closed", true, run, merge);
+    Response first;
+    brokerDown();
+    try {
+      first = deliver(delivery("pull_request", payload));
+    } finally {
+      brokerUp();
+    }
+    assertThat(first.status()).isEqualTo(500);
+    String failedId = idWithStatus(jobsOf(run), PublishJobStatus.FAILED);
+    // The first delivery's refused send is still counted by the spy; only the redelivery's sends
+    // are checked below.
+    clearInvocations(rabbit);
+
+    Response again = deliver(delivery("pull_request", payload));
+
+    assertThat(again.body()).isEqualTo("{\"status\":\"ignored\",\"reason\":\"tag-exists\"}");
+    List<PublishJobRecord> rows = jobsOf(run);
+    assertThat(rows).hasSize(2);
+    assertThat(idWithStatus(rows, PublishJobStatus.FAILED)).isEqualTo(failedId);
+    assertSent(idWithStatus(rows, PublishJobStatus.QUEUED));
+  }
+
+  @Test
+  void skippedJobBeforeMerge_enqueuesNothing() throws Exception {
+    String repo = newRepo("skipped-before-merge");
+    Project project = connect(repo);
+    ProjectPublishTarget npm =
+        target(
+            project,
+            defaultSourceId(project),
+            PublishGenerator.TYPESCRIPT,
+            PublishMode.ON_MERGE,
+            true);
+    GenerationRun run = webhookRun(project, defaultSourceId(project));
+    finishedJob(run, npm, PublishJobStatus.SKIPPED);
+    String merge = commit(repo, "merged");
+
+    Response response =
+        deliver(delivery("pull_request", pullRequest(repo, "closed", true, run, merge)));
+
+    assertThat(response.body()).isEqualTo("{\"status\":\"tagged\"}");
+    List<PublishJobRecord> rows = jobsOf(run);
+    assertThat(rows).hasSize(1);
+    assertThat(rows.get(0).getStatus()).isEqualTo(PublishJobStatus.SKIPPED);
+    assertSent();
+  }
+
+  @Test
+  void firstSendFailsAfterWorkerClaimed_jobStaysRunning() throws Exception {
+    String repo = newRepo("claimed-then-failed");
+    Project project = connect(repo);
+    target(
+        project, defaultSourceId(project), PublishGenerator.TYPESCRIPT, PublishMode.ON_MERGE, true);
+    GenerationRun run = webhookRun(project, defaultSourceId(project));
+    String merge = commit(repo, "merged");
+    // The worker claims the job between its commit and the failed send. Its claim is a row update
+    // on another connection, as the worker makes it.
+    doAnswer(
+            invocation -> {
+              PublishJob message = invocation.getArgument(2);
+              CompletableFuture.runAsync(() ->
+                      jdbc.update(
+                          "update publish_jobs set status = 'RUNNING' where id = ?",
+                          message.jobId()))
+                  .join();
+              throw new AmqpConnectException(new IOException("broker down"));
+            })
+        .when(rabbit)
+        .convertAndSend(
+            eq(Queues.PUBLISH_EXCHANGE), eq(Queues.PUBLISH_ROUTING_KEY), any(PublishJob.class));
+
+    Response response;
+    try {
+      response = deliver(delivery("pull_request", pullRequest(repo, "closed", true, run, merge)));
+    } finally {
+      brokerUp();
+    }
+
+    assertThat(response.status()).isEqualTo(500);
+    String jobId = jobsOf(run).get(0).getId();
+    Map<String, Object> row =
+        jdbc.queryForMap("select status, finished_at from publish_jobs where id = ?", jobId);
+    assertThat(row.get("status")).isEqualTo("RUNNING");
+    assertThat(row.get("finished_at")).isNull();
+    assertThat(publishFinishedFor(jobId)).isEmpty();
+  }
+
+  @Test
   void messageSentOnlyAfterCommit() throws Exception {
     String repo = newRepo("after-commit");
     Project project = connect(repo);
@@ -323,6 +445,41 @@ class PUB07PublishTriggersIT extends AbstractPublishIT {
     assertThat(events).hasSize(1);
     assertThat(events.get(0).get("status").asString()).isEqualTo("FAILED");
     assertThat(events.get(0).get("failureCode").asString()).isEqualTo("INTERNAL");
+  }
+
+  /**
+   * A job of the run and target that already ended in {@code status}, as a past delivery left it.
+   */
+  private PublishJobRecord finishedJob(
+      GenerationRun run, ProjectPublishTarget target, PublishJobStatus status) {
+    PublishJobRecord job = newJob(run, target);
+    job.finish(status, null, null, Instant.now());
+    return jobs.saveAndFlush(job);
+  }
+
+  /** The id of a job in {@code status}. The test expects one such job. */
+  private static String idWithStatus(List<PublishJobRecord> rows, PublishJobStatus status) {
+    return rows.stream()
+        .filter(job -> job.getStatus() == status)
+        .map(PublishJobRecord::getId)
+        .findFirst()
+        .orElseThrow();
+  }
+
+  /** Makes every publish send fail, as a down broker does. */
+  private void brokerDown() {
+    doThrow(new AmqpConnectException(new IOException("broker down")))
+        .when(rabbit)
+        .convertAndSend(
+            eq(Queues.PUBLISH_EXCHANGE), eq(Queues.PUBLISH_ROUTING_KEY), any(PublishJob.class));
+  }
+
+  /** Puts the real send back after {@link #brokerDown}, so the later tests can publish. */
+  private void brokerUp() {
+    doCallRealMethod()
+        .when(rabbit)
+        .convertAndSend(
+            eq(Queues.PUBLISH_EXCHANGE), eq(Queues.PUBLISH_ROUTING_KEY), any(PublishJob.class));
   }
 
   /** A new repository in the fake VCS, named uniquely so no test sees another's data. */

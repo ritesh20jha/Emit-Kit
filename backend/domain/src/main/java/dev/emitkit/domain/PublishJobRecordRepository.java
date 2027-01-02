@@ -28,8 +28,9 @@ public interface PublishJobRecordRepository extends JpaRepository<PublishJobReco
   /** Whether any job, in any state, was ever queued for this target. */
   boolean existsByTargetId(String targetId);
 
-  /** Whether any job, in any state, was ever queued for this run and target. */
-  boolean existsByRunIdAndTargetId(String runId, String targetId);
+  /** Whether a job of this run and target is in one of the given states. */
+  boolean existsByRunIdAndTargetIdAndStatusIn(
+      String runId, String targetId, Collection<PublishJobStatus> statuses);
 
   /**
    * The job of this run and target in one of the given states. The partial unique index allows at

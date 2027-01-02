@@ -1940,7 +1940,7 @@
             ]
           },
           "generator": {
-            "type": "string"
+            "$ref": "#/components/schemas/PublishGenerator"
           },
           "id": {
             "type": "string"

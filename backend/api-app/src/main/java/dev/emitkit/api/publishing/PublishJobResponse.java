@@ -1,5 +1,6 @@
 package dev.emitkit.api.publishing;
 
+import dev.emitkit.domain.PublishGenerator;
 import dev.emitkit.domain.PublishJobStatus;
 import dev.emitkit.domain.PublishRegistry;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -24,7 +25,7 @@ public record PublishJobResponse(
     @Schema(requiredMode = RequiredMode.REQUIRED) String id,
     @Schema(requiredMode = RequiredMode.REQUIRED) String runId,
     @Schema(requiredMode = RequiredMode.REQUIRED) String targetId,
-    @Schema(requiredMode = RequiredMode.REQUIRED) String generator,
+    @Schema(requiredMode = RequiredMode.REQUIRED) PublishGenerator generator,
     @Schema(requiredMode = RequiredMode.REQUIRED) PublishRegistry registry,
     @Schema(requiredMode = RequiredMode.REQUIRED) PublishJobStatus status,
     @Schema(types = {"string", "null"}) @Nullable String registryUrl,

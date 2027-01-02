@@ -1526,7 +1526,7 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             finishedAt?: string | null;
-            generator: string;
+            generator: components["schemas"]["PublishGenerator"];
             id: string;
             registry: components["schemas"]["PublishRegistry"];
             registryUrl?: string | null;

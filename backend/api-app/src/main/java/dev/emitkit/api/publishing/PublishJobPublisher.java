@@ -5,6 +5,8 @@ import dev.emitkit.common.error.ErrorCode;
 import dev.emitkit.common.messaging.PublishJob;
 import dev.emitkit.common.messaging.Queues;
 import dev.emitkit.domain.PublishJobFinisher;
+import dev.emitkit.domain.PublishJobRecord;
+import dev.emitkit.domain.PublishJobRecordRepository;
 import dev.emitkit.domain.PublishJobStatus;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -21,10 +23,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  * Sends a publish job after its creating transaction commits. Jobs created in one transaction each
  * send after the commit, and one failed send does not stop the others.
  *
- * <p>Two paths share the send. A job inserted by the call marks itself FAILED when its send fails,
- * so it is not left QUEUED with no message behind it. A job that already existed and is re-sent
- * leaves its row alone when the send fails: its first message may still be queued, or the worker
- * may already have claimed it, so FAILED could drop a healthy job.
+ * <p>Two paths share the send. A job inserted by the call marks itself FAILED when its send fails
+ * and it is still QUEUED, so it is not left QUEUED with no message behind it. A job that already
+ * existed and is re-sent leaves its row alone when the send fails: its first message may still be
+ * queued, or the worker may already have claimed it, so FAILED could drop a healthy job.
  */
 @Component
 class PublishJobPublisher {
@@ -35,24 +37,29 @@ class PublishJobPublisher {
 
   private final RabbitTemplate rabbit;
   private final PublishJobFinisher finisher;
+  private final PublishJobRecordRepository jobs;
   private final TransactionTemplate requiresNew;
 
   PublishJobPublisher(
-      RabbitTemplate rabbit, PublishJobFinisher finisher, PlatformTransactionManager transactions) {
+      RabbitTemplate rabbit,
+      PublishJobFinisher finisher,
+      PublishJobRecordRepository jobs,
+      PlatformTransactionManager transactions) {
     this.rabbit = rabbit;
     this.finisher = finisher;
+    this.jobs = jobs;
     this.requiresNew = new TransactionTemplate(transactions);
     this.requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
   }
 
   /**
    * Sends a job this call inserted, after the active transaction commits, or at once when none is
-   * active. A failed send marks the job FAILED and throws INTERNAL. A rolled-back transaction sends
-   * nothing.
+   * active. A failed send marks the job FAILED if it is still QUEUED, and throws INTERNAL. A
+   * rolled-back transaction sends nothing.
    *
    * @param jobId the publish job to send
    * @throws AppException with {@link ErrorCode#INTERNAL} when the send fails; the job is marked
-   *     FAILED first
+   *     FAILED first, if it is still QUEUED
    */
   void publishAfterCommit(String jobId) {
     schedule(jobId, true);
@@ -111,8 +118,8 @@ class PublishJobPublisher {
   }
 
   /**
-   * Sends one message. On failure, a new job is marked FAILED in its own transaction first, and the
-   * error is rethrown as INTERNAL either way.
+   * Sends one message. On failure, a new job is marked FAILED in its own transaction first, if it
+   * is still QUEUED, and the error is rethrown as INTERNAL either way.
    */
   private void send(String jobId, boolean markFailedOnError) {
     try {
@@ -134,9 +141,17 @@ class PublishJobPublisher {
 
   /**
    * Marks the job FAILED in its own transaction, through the finisher that owns terminal states.
+   * The row is locked first, and the job is marked only while it is still QUEUED. A worker may
+   * already have claimed it, and a RUNNING job must end on its own outcome.
    */
   private void markFailed(String jobId) {
-    requiresNew.executeWithoutResult(status ->
-        finisher.finish(jobId, PublishJobStatus.FAILED, null, null, ErrorCode.INTERNAL.name()));
+    requiresNew.executeWithoutResult(status -> {
+      PublishJobRecord job = jobs.findByIdForUpdate(jobId).orElse(null);
+      if (job == null || job.getStatus() != PublishJobStatus.QUEUED) {
+        LOG.info("publish job {} is no longer queued; leaving it as it is", jobId);
+        return;
+      }
+      finisher.finish(jobId, PublishJobStatus.FAILED, null, null, ErrorCode.INTERNAL.name());
+    });
   }
 }

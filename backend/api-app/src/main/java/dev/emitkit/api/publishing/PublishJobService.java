@@ -35,8 +35,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Queues publish jobs for a run. One rule covers every path: a job for a run and target is active
- * while it is QUEUED or RUNNING, and a merge never queues a second job for a pair that has any job.
- * Every path locks the run row first, then reads the targets, so two callers cannot both insert.
+ * while it is QUEUED or RUNNING. A merge queues nothing for a pair that has a QUEUED, RUNNING,
+ * SUCCEEDED or SKIPPED job, but a FAILED job does not block it. Every path locks the run row first,
+ * then reads the targets, so two callers cannot both insert.
  */
 @Service
 public class PublishJobService {
@@ -44,10 +45,22 @@ public class PublishJobService {
   private static final String VERSION_NOT_FOUND = "version not found";
   private static final String JOB_NOT_FOUND = "publish job not found";
   private static final String LOG_NOT_FOUND = "publish log not found";
+  private static final String RUN_NOT_FOUND = "run not found";
 
   /** The states of a job that has not finished: the worker has not started it, or is running it. */
   private static final List<PublishJobStatus> ACTIVE =
       List.of(PublishJobStatus.QUEUED, PublishJobStatus.RUNNING);
+
+  /**
+   * The states of a job that stop a merge from queueing one for its pair. A FAILED job is left out:
+   * a failed send or a manual publish must not cancel the merge's own publish.
+   */
+  private static final List<PublishJobStatus> MERGE_BLOCKING =
+      List.of(
+          PublishJobStatus.QUEUED,
+          PublishJobStatus.RUNNING,
+          PublishJobStatus.SUCCEEDED,
+          PublishJobStatus.SKIPPED);
 
   private final FeatureFlags flags;
   private final ProjectRepository projects;
@@ -84,11 +97,12 @@ public class PublishJobService {
   }
 
   /**
-   * Queues one job for each enabled ON_MERGE target of the run's spec source that has no job for
-   * this run yet, and sends each job after the commit. Called once per merge delivery, whether or
-   * not it created a tag, so a delivery that died after the tag was created still queues. Does
-   * nothing while {@code DIRECT_PUBLISH} is off for the project's organization, and for a deleted
-   * project.
+   * Queues one job for each enabled ON_MERGE target of the run's spec source that has no QUEUED,
+   * RUNNING, SUCCEEDED or SKIPPED job for this run yet, and sends each job after the commit. A
+   * FAILED job does not count, so a merge after a failed send queues again. Called once per merge
+   * delivery, whether or not it created a tag, so a delivery that died after the tag was created
+   * still queues. Does nothing while {@code DIRECT_PUBLISH} is off for the project's organization,
+   * and for a deleted project.
    *
    * @param run the merged run, as the webhook loaded it
    * @throws AppException with {@link ErrorCode#NOT_FOUND} if the run or its spec source is missing
@@ -99,11 +113,12 @@ public class PublishJobService {
     if (project == null || !flags.isEnabled(FeatureFlag.DIRECT_PUBLISH, project.getOrgId())) {
       return;
     }
-    GenerationRun locked = lockRun(run.getId());
+    GenerationRun locked = lockRun(run.getId(), RUN_NOT_FOUND);
     List<PublishJobRecord> queued = new ArrayList<>();
     for (ProjectPublishTarget target : enabledTargetsOf(specSourceIdOf(locked))) {
       if (target.getMode() == PublishMode.ON_MERGE
-          && !jobs.existsByRunIdAndTargetId(locked.getId(), target.getId())) {
+          && !jobs.existsByRunIdAndTargetIdAndStatusIn(
+              locked.getId(), target.getId(), MERGE_BLOCKING)) {
         queued.add(insertQueued(locked.getId(), target.getId()));
       }
     }
@@ -120,9 +135,12 @@ public class PublishJobService {
    *
    * <p>A QUEUED job is sent again. If the process died after its commit and before its send, no
    * other path would ever send it, and the unique index would block a new job for the pair. A
-   * duplicate message is harmless: the worker drops a delivery for a job that is not QUEUED. A
-   * RUNNING job is returned with no message. If a re-send fails, the job is left as it is and the
-   * request answers INTERNAL; only a job this call inserted is marked FAILED on a failed send.
+   * duplicate message is normally harmless: the worker drops a delivery for a job that is no longer
+   * QUEUED. The rare exception is a broker redelivery of the duplicate ({@code redelivered=true})
+   * that arrives after the worker has claimed the job. The worker runs a RUNNING job on a
+   * redelivery, in case the consumer that claimed it died. A RUNNING job is returned with no
+   * message. If a re-send fails, the job is left as it is and the request answers INTERNAL; only a
+   * job this call inserted is marked FAILED on a failed send, and only while it is still QUEUED.
    *
    * @param versionId the version, as {@code sdk_versions.id}
    * @param targetIds the targets to publish, or null for all enabled targets of the source
@@ -141,7 +159,8 @@ public class PublishJobService {
     if (OrgAccessService.currentUserIdOrNull() == null) {
       throw new AppException(ErrorCode.FORBIDDEN, "API tokens cannot publish packages");
     }
-    GenerationRun run = lockRun(version.getRunId());
+    // A run deleted after the version was read answers as the version is missing.
+    GenerationRun run = lockRun(version.getRunId(), VERSION_NOT_FOUND);
     List<ProjectPublishTarget> chosen =
         chosenTargets(enabledTargetsOf(specSourceIdOf(run)), targetIds);
     List<PublishJobResponse> answers = new ArrayList<>();
@@ -260,7 +279,7 @@ public class PublishJobService {
         job.getId(),
         job.getRunId(),
         job.getTargetId(),
-        target.getGenerator().name(),
+        target.getGenerator(),
         target.getGenerator().registry(),
         job.getStatus(),
         job.getRegistryUrl(),
@@ -268,10 +287,13 @@ public class PublishJobService {
         job.getFinishedAt());
   }
 
-  /** Locks the run row until the transaction ends. Every queueing path starts here. */
-  private GenerationRun lockRun(String runId) {
+  /**
+   * Locks the run row until the transaction ends. Every queueing path starts here. A missing run
+   * answers {@code notFound}, which names whatever the caller was asked for.
+   */
+  private GenerationRun lockRun(String runId, String notFound) {
     return runs.findByIdForUpdate(runId)
-        .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, "run not found"));
+        .orElseThrow(() -> new AppException(ErrorCode.NOT_FOUND, notFound));
   }
 
   /**
