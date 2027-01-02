@@ -32,6 +32,8 @@ dependencies {
     // spring-amqp marks Jackson optional, so the JSON converter needs it at runtime; its constructor
     // overloads reference JsonMapper, so it is also needed at compile time.
     implementation(libs.jackson.databind)
+    // PyPI publisher: pyproject.toml is parsed with Jackson, not a hand-written TOML reader.
+    implementation(libs.jackson.dataformat.toml)
     implementation(libs.docker.java.core)
     implementation(libs.docker.java.transport.httpclient5)
     // PR bodies and breaking-change comments are markdown, rendered from templates without escaping.

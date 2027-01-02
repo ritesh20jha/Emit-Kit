@@ -32,7 +32,6 @@ public class NpmPublisher implements RegistryPublisher {
   private static final Pattern NPM_ERROR_LINE = Pattern.compile("(?m)^npm (?:error|ERR!).*$");
   private static final Pattern ALREADY_PUBLISHED =
       Pattern.compile("EPUBLISHCONFLICT|previously published versions|already present");
-  private static final int MAX_SHOWN_VERSION = 64;
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
   private final String registry;
@@ -130,7 +129,7 @@ public class NpmPublisher implements RegistryPublisher {
       // The version is repo-controlled, so it is shown without control characters and capped.
       throw new PermanentPublishException(
           "package.json version "
-              + shown(version.asString())
+              + PublishMessages.shownVersion(version.asString())
               + " does not match release "
               + target.version());
     }
@@ -139,16 +138,6 @@ public class NpmPublisher implements RegistryPublisher {
     if (!files.isArray() || files.size() == 0) {
       throw new PermanentPublishException("package.json has no files list");
     }
-  }
-
-  private static String shown(String value) {
-    StringBuilder shown = new StringBuilder();
-    value
-        .codePoints()
-        .filter(c -> !Character.isISOControl(c))
-        .limit(MAX_SHOWN_VERSION)
-        .forEach(shown::appendCodePoint);
-    return shown.toString();
   }
 
   private static String shellQuote(String value) {
