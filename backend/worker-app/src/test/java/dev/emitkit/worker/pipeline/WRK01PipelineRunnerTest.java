@@ -1054,17 +1054,18 @@ class WRK01PipelineRunnerTest {
       withFetchOutput(Map.of(CLI_INDEX, "X"));
       lintResults.saveAndFlush(
           new LintResult(null, runId, "info-contact", Severity.INFO, "$.info", "no contact"));
-      // FINALIZE parks the first attempt, so RUN_GENERATORS is left running for the retry.
-      scripts.put(FINALIZE, ctx -> new StepResult.Park());
+      // Parked before COMMIT_OUTPUT, which drops the template contents the retry needs.
+      scripts.put(SYNTAX_CHECK, ctx -> new StepResult.Park());
       runner().run(runId);
       GenerationRun run = reload();
       run.setStepOutputs(StepOutputs.without(run.getStepOutputs(), RUN_GENERATORS));
       runs.saveAndFlush(run);
-      scripts.remove(FINALIZE);
+      scripts.remove(SYNTAX_CHECK);
 
       runner().run(runId);
 
       assertThat(contexts).hasSize(2);
+      assertThat(contexts.getLast().templateOverrides().sourceOf("cli", "index.ts")).isPresent();
       assertThat(reload().getCurrentStep()).isEqualTo(FINALIZE);
       assertThat(outdatedRows()).hasSize(1);
       assertThat(lintResults.findByRunId(runId))

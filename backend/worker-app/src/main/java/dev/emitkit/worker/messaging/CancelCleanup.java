@@ -9,6 +9,7 @@ import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.vcs.VcsProvider;
 import dev.emitkit.worker.logs.RunLoggerFactory;
+import dev.emitkit.worker.pipeline.StepOutputs;
 import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -63,6 +64,7 @@ class CancelCleanup {
             r -> {
               r.setStatus(RunStatus.CANCELLED);
               r.setFinishedAt(Instant.now());
+              r.setStepOutputs(StepOutputs.withoutTemplateOverrides(r.getStepOutputs()));
               runEvents.runFinished(r);
             });
     if (ended) {
