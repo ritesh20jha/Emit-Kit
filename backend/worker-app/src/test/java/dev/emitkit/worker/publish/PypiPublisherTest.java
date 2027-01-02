@@ -26,7 +26,8 @@ class PypiPublisherTest {
   private static final String PROJECT = "https://pypi.org/project/";
   private static final String ESC = "\u001B";
   private static final String COMMAND =
-      "rm -rf /work/dist && mkdir /work/dist && TMPDIR=/work/dist python -m build --sdist --wheel"
+      "rm -rf /work/dist /work/in.tar && mkdir /work/dist && TMPDIR=/work/dist python -m build"
+          + " --sdist --wheel"
           + " --no-isolation --outdir /work/dist . && twine upload --non-interactive"
           + " --config-file /run/publish/.pypirc --repository pypi /work/dist/*";
   // Twine colours its errors even without a TTY, so the samples carry ANSI escapes.

@@ -27,9 +27,12 @@ public class PypiPublisher implements RegistryPublisher {
   static final String PYPIRC = ".pypirc";
   private static final String CONFIG_FILE = "/run/publish/.pypirc";
   // The image's TMPDIR is /work: without the override hatchling packs its temp files into the
-  // sdist. The dist is emptied first, so a dist/ committed to the repo is not uploaded.
+  // sdist. The dist is emptied first, so a dist/ committed to the repo is not uploaded. in.tar is
+  // the runner's copy of the package, already unpacked into /work: hatchling would pack it into the
+  // sdist too, with bytes that change on every rebuild, so it is removed first.
   private static final String COMMAND =
-      "rm -rf /work/dist && mkdir /work/dist && TMPDIR=/work/dist python -m build --sdist --wheel"
+      "rm -rf /work/dist /work/in.tar && mkdir /work/dist && TMPDIR=/work/dist python -m build"
+          + " --sdist --wheel"
           + " --no-isolation --outdir /work/dist . && twine upload --non-interactive"
           + " --config-file "
           + CONFIG_FILE

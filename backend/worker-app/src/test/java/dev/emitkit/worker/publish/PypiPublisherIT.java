@@ -48,15 +48,23 @@ class PypiPublisherIT extends PublishRunnerTestBase {
   /** The built package's name as the build prints it, with the underscore the wheel uses. */
   private static final String BUILT = "emitkit_it";
 
+  /** Printed before the sdist listing, so the checks can find where it starts. */
+  private static final String SDIST = "sdist-listing";
+
   /** Printed between the sdist listing and the dist/ listing, so the checks can find the latter. */
   private static final String LISTING = "dist-listing";
 
   /**
-   * Runs after the upload, so the checks see the sdist and dist/ as twine left them. The exit
-   * status is still the upload's, since each check runs only after the one before succeeds.
+   * Runs after the upload, so the checks see the sdist and dist/ as twine left them. The first echo
+   * ends twine's last line, which has no newline, so each marker and entry starts its own line. The
+   * exit status is still the upload's, since each check runs only after the one before succeeds.
    */
   private static final String CHECKS =
-      " && tar tzf /work/dist/*.tar.gz && echo " + LISTING + " && ls -A /work/dist";
+      " && echo && echo "
+          + SDIST
+          + " && tar tzf /work/dist/*.tar.gz && echo "
+          + LISTING
+          + " && ls -A /work/dist";
 
   /**
    * The build waits, then prints the credentials file and the token's Base64. The real output path
@@ -174,18 +182,24 @@ class PypiPublisherIT extends PublishRunnerTestBase {
         .isEqualTo(
             new PublishOutcome(PublishOutcome.Status.SUCCEEDED, PROJECT_URL + PACKAGE + "/1.0.0/"));
 
-    // The sdist holds no temp entry and no stale file. dist/ holds only the two built files after
-    // the upload: a stale file there would reach twine, which refuses it.
+    // The sdist holds exactly the package's files, and nothing the publish put in /work: no temp
+    // entry, no input archive, no stale file. hatchling adds PKG-INFO to the sources it packs.
+    // dist/ holds only the two built files after the upload: a stale file there would reach twine,
+    // which refuses it.
+    // Every line between the markers is checked, with no filter, so no entry can go unseen.
     List<String> lines = result.output().lines().toList();
-    List<String> sdist = lines.stream().filter(line -> line.startsWith(BUILT + "-1.0.0/")).toList();
-    assertThat(sdist).as("sdist entries").contains(BUILT + "-1.0.0/PKG-INFO");
-    assertThat(sdist).as("sdist entries in a temp dir").noneMatch(line -> line.contains("/tmp"));
-    assertThat(sdist)
-        .as("sdist entries naming a stale file")
-        .noneMatch(line -> line.contains("stale"));
-    assertThat(lines).as("dist/ listing marker").contains(LISTING);
-    int marker = lines.lastIndexOf(LISTING);
-    assertThat(lines.subList(marker + 1, lines.size()))
+    assertThat(lines).as("sdist and dist/ markers").contains(SDIST, LISTING);
+    int sdistAt = lines.indexOf(SDIST);
+    int listingAt = lines.indexOf(LISTING);
+    assertThat(listingAt).as("dist/ marker after the sdist marker").isGreaterThan(sdistAt);
+    assertThat(lines.subList(sdistAt + 1, listingAt))
+        .as("sdist entries")
+        .containsExactlyInAnyOrder(
+            BUILT + "-1.0.0/PKG-INFO",
+            BUILT + "-1.0.0/README.md",
+            BUILT + "-1.0.0/pyproject.toml",
+            BUILT + "-1.0.0/emitkit_it/__init__.py");
+    assertThat(lines.subList(listingAt + 1, lines.size()))
         .as("dist/ after the upload")
         .containsExactlyInAnyOrder(BUILT + "-1.0.0-py3-none-any.whl", BUILT + "-1.0.0.tar.gz");
   }
