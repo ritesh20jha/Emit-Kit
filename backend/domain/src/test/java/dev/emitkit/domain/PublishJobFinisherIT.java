@@ -16,7 +16,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
 
 /** Terminal-status writes for publish jobs (PUB-04). */
-@Import(PublishJobFinisher.class)
+@Import({PublishJobFinisher.class, DomainEventPublisher.class})
 class PublishJobFinisherIT extends PostgresIT {
 
   private static final Instant EPOCH = Instant.parse("2026-12-01T10:00:00Z");
