@@ -1,5 +1,7 @@
 package dev.emitkit.gen.kotlinsdk;
 
+import dev.emitkit.spec.naming.Language;
+import dev.emitkit.spec.naming.NameStrategy;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.Set;
@@ -19,18 +21,22 @@ final class KotlinNames {
           "Array",
           "Boolean",
           "ClientConfig",
+          "ContentType",
           "Double",
           "Error",
           "Exception",
+          "ExperimentalSerializationApi",
           "HttpClient",
           "HttpMethod",
           "HttpResponse",
           "Int",
+          "JsonClassDiscriminator",
           "JsonElement",
           "List",
           "Long",
           "Map",
           "Nothing",
+          "OptIn",
           "Pair",
           "SerialName",
           "Serializable",
@@ -72,7 +78,55 @@ final class KotlinNames {
           "when",
           "while");
 
+  private static final NameStrategy NAMES = NameStrategy.forLanguage(Language.KOTLIN);
+
   private KotlinNames() {}
+
+  /**
+   * The Kotlin type name for {@code raw}: PascalCase from the NameStrategy, with the characters a
+   * Kotlin identifier cannot hold dropped, the first letter capitalised again, and {@code Value}
+   * when none is left.
+   */
+  static String typeName(String raw) {
+    String name = identifier(NAMES.type(raw), "Value");
+    int first = name.codePointAt(0);
+    return new StringBuilder()
+        .appendCodePoint(Character.toUpperCase(first))
+        .append(name.substring(Character.charCount(first)))
+        .toString();
+  }
+
+  /**
+   * The Kotlin member name for {@code raw}: camelCase from the NameStrategy, cleaned as {@link
+   * #typeName} is, and backticked when it is a keyword.
+   */
+  static String memberName(String raw) {
+    return backtickIfKeyword(identifier(NAMES.member(raw).replace("`", ""), "value"));
+  }
+
+  /** {@code bare} in backticks when it is a Kotlin keyword, as a member name needs. */
+  static String backtickIfKeyword(String bare) {
+    return NAMES.isReserved(bare) ? "`" + bare + "`" : bare;
+  }
+
+  /**
+   * {@code name} without the characters a Kotlin identifier cannot hold: only letters and decimal
+   * digits in the Basic Multilingual Plane are kept. A leading digit gets {@code _} in front.
+   */
+  private static String identifier(String name, String fallback) {
+    StringBuilder out = new StringBuilder();
+    name.codePoints()
+        .filter(cp ->
+            cp <= Character.MAX_VALUE
+                && (Character.isLetter(cp)
+                    || Character.getType(cp) == Character.DECIMAL_DIGIT_NUMBER))
+        .forEach(out::appendCodePoint);
+    if (out.isEmpty()) {
+      return fallback;
+    }
+    boolean digit = Character.getType(out.codePointAt(0)) == Character.DECIMAL_DIGIT_NUMBER;
+    return digit ? "_" + out : out.toString();
+  }
 
   /**
    * The package of the SDK: {@code kotlinGroupId} and {@code kotlinArtifactId} joined by {@code .},
@@ -97,25 +151,53 @@ final class KotlinNames {
   }
 
   /**
+   * Whether the generated code uses {@code name} as a type, so that no model or client takes it.
+   */
+  static boolean isReservedTypeName(String name) {
+    return RESERVED_TYPE_NAMES.contains(name);
+  }
+
+  /**
    * {@code name} with {@code Model} appended, repeated, until it is neither a name the generated
-   * code uses nor one in {@code taken}. The caller adds each result to {@code taken}.
+   * code uses nor one in {@code taken}. The caller adds each result to {@code taken}, a set that
+   * compares names case-insensitively.
    */
   static String safeTypeName(String name, Set<String> taken) {
     String result = name;
-    while (RESERVED_TYPE_NAMES.contains(result) || taken.contains(result)) {
+    while (isReservedTypeName(result) || taken.contains(result)) {
       result += "Model";
     }
     return result;
   }
 
   /**
-   * A Kotlin string literal for {@code value}, in double quotes. The backslash, the double quote
-   * and the dollar sign are escaped, as are the line breaks and tabs. Other control characters, the
-   * DEL character and the Unicode line and paragraph separators become Unicode escapes, since a raw
-   * one would end a line. A dollar sign would otherwise start a template.
+   * {@code member} made unique among {@code used}, and added to it: an underscore is added until
+   * the name, without backticks, is new. A keyword is backticked again.
+   */
+  static String unique(String member, Set<String> used) {
+    String bare = member.replace("`", "");
+    while (!used.add(bare)) {
+      bare += "_";
+    }
+    return backtickIfKeyword(bare);
+  }
+
+  /**
+   * A Kotlin string literal for {@code value}, in double quotes. See {@link #templateText} for the
+   * escapes.
    */
   static String literal(String value) {
-    var out = new StringBuilder("\"");
+    return "\"" + templateText(value) + "\"";
+  }
+
+  /**
+   * {@code value} escaped for the inside of a Kotlin string, without the quotes. The backslash, the
+   * double quote and the dollar sign are escaped, as are the line breaks and tabs. Other control
+   * characters, the DEL character and the Unicode line and paragraph separators become Unicode
+   * escapes, since a raw one would end a line. A dollar sign would otherwise start a template.
+   */
+  static String templateText(String value) {
+    var out = new StringBuilder();
     for (char c : value.toCharArray()) {
       switch (c) {
         case '"' -> out.append("\\\"");
@@ -133,7 +215,7 @@ final class KotlinNames {
         }
       }
     }
-    return out.append('"').toString();
+    return out.toString();
   }
 
   /**

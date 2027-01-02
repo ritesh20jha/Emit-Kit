@@ -2,6 +2,8 @@ package dev.emitkit.gen.compile;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
+import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import dev.emitkit.gen.core.GeneratedFile;
 import java.io.IOException;
@@ -32,7 +34,9 @@ final class ToolchainContainer {
   static final String RUNTIME_PROPERTY = "emitkit.sandbox.runtime";
   private static final String DEFAULT_IMAGE = "emitkit/toolchain:test";
   private static final String DEFAULT_RUNTIME = "runc";
-  private static final Duration TIMEOUT = Duration.ofSeconds(180);
+  // Every run gets this budget: a run with generated tests also runs the test tools after the
+  // checks.
+  private static final Duration TIMEOUT = Duration.ofSeconds(300);
 
   private final String image;
   private final String runtime;
@@ -49,6 +53,21 @@ final class ToolchainContainer {
     }
     this.image = image;
     this.runtime = runtime;
+  }
+
+  /**
+   * Skips the calling test class when the toolchain image is missing, or fails it when {@code
+   * compile-tests.required} is true. For a class's {@code @BeforeAll}.
+   */
+  static void requireToolchainImage() {
+    String reason = new ToolchainContainer().unavailableReason();
+    if (reason == null) {
+      return;
+    }
+    if (Boolean.getBoolean("compile-tests.required")) {
+      fail("compile-tests.required=true but " + reason);
+    }
+    assumeTrue(false, reason);
   }
 
   /** Why the image cannot be used here, or {@code null} when it can. */
@@ -72,8 +91,16 @@ final class ToolchainContainer {
 
   /** Runs check.sh over {@code files} (repo-relative paths) for the given languages. */
   Report check(List<GeneratedFile> files, Set<String> languages) {
+    return check(files, languages, Set.of());
+  }
+
+  /**
+   * Runs check.sh over {@code files} for the given languages, then the test phase for {@code tests}
+   * (a subset of the languages, written to tests.txt; an empty set means no test phase).
+   */
+  Report check(List<GeneratedFile> files, Set<String> languages, Set<String> tests) {
     try {
-      return checkIn(files, languages);
+      return checkIn(files, languages, tests);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     } catch (InterruptedException e) {
@@ -82,13 +109,13 @@ final class ToolchainContainer {
     }
   }
 
-  private Report checkIn(List<GeneratedFile> files, Set<String> languages)
+  private Report checkIn(List<GeneratedFile> files, Set<String> languages, Set<String> tests)
       throws IOException, InterruptedException {
     Path dir = Files.createTempDirectory("compile-tests-");
     try {
       // The container runs as uid 10001, which must be able to write here.
       Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxrwxrwx"));
-      writeInput(dir.resolve("in.tar"), files, languages);
+      writeInput(dir.resolve("in.tar"), files, languages, tests);
       Path log = dir.resolve("docker.log");
       String name = "emitkit-compile-" + UUID.randomUUID();
       int code = exec(dockerRun(name, dir, image), log, TIMEOUT);
@@ -200,17 +227,28 @@ final class ToolchainContainer {
     Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
   }
 
-  /** Writes the check.sh input: {@code src/<path>} per file plus {@code languages.txt}. */
-  private static void writeInput(Path tar, List<GeneratedFile> files, Set<String> languages)
+  /**
+   * Writes the check.sh input: {@code src/<path>} per file, {@code languages.txt}, and {@code
+   * tests.txt} when {@code tests} is not empty.
+   */
+  private static void writeInput(
+      Path tar, List<GeneratedFile> files, Set<String> languages, Set<String> tests)
       throws IOException {
     try (var out = new TarArchiveOutputStream(Files.newOutputStream(tar))) {
       out.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX);
       for (GeneratedFile file : files) {
         putEntry(out, "src/" + file.path(), file.content().getBytes(UTF_8));
       }
-      putEntry(out, "languages.txt", (String.join("\n", languages) + "\n").getBytes(UTF_8));
+      putEntry(out, "languages.txt", lines(languages));
+      if (!tests.isEmpty()) {
+        putEntry(out, "tests.txt", lines(tests));
+      }
       out.finish();
     }
+  }
+
+  private static byte[] lines(Set<String> names) {
+    return (String.join("\n", names) + "\n").getBytes(UTF_8);
   }
 
   private static void putEntry(TarArchiveOutputStream out, String name, byte[] bytes)

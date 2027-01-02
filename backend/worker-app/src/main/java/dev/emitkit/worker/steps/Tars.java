@@ -24,6 +24,9 @@ final class Tars {
   /** The entry that lists the languages to check, one per line. */
   static final String LANGUAGES = "languages.txt";
 
+  /** The entry that lists the languages whose generated tests run, one per line. */
+  static final String TESTS = "tests.txt";
+
   /** An output file may grow to this many bytes, or {@link #ENTRY_GROWTH} times its size. */
   static final long MIN_ENTRY_LIMIT = 1L << 20;
 
@@ -38,16 +41,33 @@ final class Tars {
 
   private Tars() {}
 
-  /** Writes {@code src/<path>} for each path under {@code filesDir}, then {@code languages.txt}. */
-  static void writeInput(Path target, Path filesDir, List<String> paths, Set<String> languages)
+  /**
+   * Writes {@code src/<path>} for each path under {@code filesDir}, then {@code languages.txt}, and
+   * {@code tests.txt} when {@code tests} is not empty.
+   */
+  static void writeInput(
+      Path target, Path filesDir, List<String> paths, Set<String> languages, Set<String> tests)
       throws IOException {
     try (TarArchiveOutputStream tar = new TarArchiveOutputStream(Files.newOutputStream(target))) {
       tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX);
       for (String path : paths) {
         add(tar, SRC + path, Files.readAllBytes(filesDir.resolve(path)));
       }
-      add(tar, LANGUAGES, (String.join("\n", languages) + "\n").getBytes(StandardCharsets.UTF_8));
+      add(tar, LANGUAGES, lines(languages));
+      if (!tests.isEmpty()) {
+        add(tar, TESTS, lines(tests));
+      }
     }
+  }
+
+  /** Writes {@link #writeInput(Path, Path, List, Set, Set)} with no tests.txt. */
+  static void writeInput(Path target, Path filesDir, List<String> paths, Set<String> languages)
+      throws IOException {
+    writeInput(target, filesDir, paths, languages, Set.of());
+  }
+
+  private static byte[] lines(Set<String> values) {
+    return (String.join("\n", values) + "\n").getBytes(StandardCharsets.UTF_8);
   }
 
   /**

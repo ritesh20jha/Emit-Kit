@@ -1,5 +1,8 @@
 package com.acme.petskt
 
+import com.acme.petskt.resources.AuthorsApi
+import com.acme.petskt.resources.BooksApi
+import com.acme.petskt.resources.LoansApi
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 
@@ -17,6 +20,12 @@ class BookshelfApiClient(
     internal val http: HttpClient = config.httpClient ?: HttpClient(CIO)
 
     private val ownsHttp: Boolean = config.httpClient == null
+
+    val books: BooksApi = BooksApi(this)
+
+    val authors: AuthorsApi = AuthorsApi(this)
+
+    val loans: LoansApi = LoansApi(this)
 
     /** Closes the HTTP client the SDK created; a supplied httpClient is left open. */
     override fun close() {

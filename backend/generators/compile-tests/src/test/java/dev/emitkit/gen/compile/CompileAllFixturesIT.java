@@ -1,8 +1,6 @@
 package dev.emitkit.gen.compile;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assertions.fail;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import dev.emitkit.gen.cli.CliGenerator;
 import dev.emitkit.gen.core.GeneratedFile;
@@ -52,14 +50,7 @@ class CompileAllFixturesIT {
 
   @BeforeAll
   static void requireToolchain() {
-    String reason = new ToolchainContainer().unavailableReason();
-    if (reason == null) {
-      return;
-    }
-    if (Boolean.getBoolean("compile-tests.required")) {
-      fail("compile-tests.required=true but " + reason);
-    }
-    assumeTrue(false, reason);
+    ToolchainContainer.requireToolchainImage();
   }
 
   static Stream<Arguments> fixturesTimesGenerators() {

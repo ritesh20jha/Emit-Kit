@@ -224,10 +224,23 @@ Existing installs must add the five variables to `.env.prod`, copying them from 
    )
    ```
 
-2. Check out the new release tag and rebuild:
+2. Check out the new release tag, load the sandbox toolchain image, and rebuild:
 
    ```sh
    git fetch --tags && git checkout <tag>
+   ```
+
+   The worker's default sandbox image follows `deploy/docker/toolchain/VERSION`. In this release that is `3`, so `emitkit/toolchain:3`. The sandbox daemon has its own image store, so load the image there before the worker is upgraded. Otherwise every run fails at the syntax check. Load it the way the publisher image is loaded in [Publish egress stack](#publish-egress-stack):
+
+   ```sh
+   TOOLCHAIN=$(cat deploy/docker/toolchain/VERSION)
+   DOCKER_HOST=unix:///run/emitkit-sandbox/docker.sock docker pull ghcr.io/<owner>/emitkit-toolchain:$TOOLCHAIN
+   DOCKER_HOST=unix:///run/emitkit-sandbox/docker.sock docker tag ghcr.io/<owner>/emitkit-toolchain:$TOOLCHAIN emitkit/toolchain:$TOOLCHAIN
+   ```
+
+   Then rebuild:
+
+   ```sh
    $COMPOSE up -d --wait --build
    $COMPOSE up -d --force-recreate caddy
    ```

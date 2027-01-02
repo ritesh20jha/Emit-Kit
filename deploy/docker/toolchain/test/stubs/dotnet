@@ -1,4 +1,18 @@
 #!/bin/sh
 # Stub dotnet: logs argv to $STUB_LOG when set (argv[0] name, one arg per line, then ---), exits STUB_DOTNET_EXIT.
+# `dotnet build` creates bin/ and obj/ (with obj/project.assets.json) in its cwd when STUB_DOTNET_MAKE_OUTPUT is set,
+# as a real build does. `dotnet test` exits STUB_DOTNET_TEST_EXIT and, when STUB_DOTNET_TEST_STATE is set, writes the
+# state it sees to that file: whether obj/project.assets.json exists and the .NET variables (or "unset").
 [ -z "${STUB_LOG:-}" ] || printf '%s\n' "$(basename "$0")" "$@" '---' >> "$STUB_LOG"
+if [ "${1:-}" = build ] && [ -n "${STUB_DOTNET_MAKE_OUTPUT:-}" ]; then
+  mkdir -p bin obj && : > bin/Demo.dll && : > obj/project.assets.json
+fi
+if [ "${1:-}" = test ]; then
+  if [ -n "${STUB_DOTNET_TEST_STATE:-}" ]; then
+    if [ -f obj/project.assets.json ]; then assets=yes; else assets=no; fi
+    printf 'assets=%s\nNUGET_PACKAGES=%s\nDOTNET_CLI_HOME=%s\nXDG_RUNTIME_DIR=%s\n' "$assets" \
+      "${NUGET_PACKAGES-unset}" "${DOTNET_CLI_HOME-unset}" "${XDG_RUNTIME_DIR-unset}" > "$STUB_DOTNET_TEST_STATE"
+  fi
+  exit "${STUB_DOTNET_TEST_EXIT:-0}"
+fi
 exit "${STUB_DOTNET_EXIT:-0}"

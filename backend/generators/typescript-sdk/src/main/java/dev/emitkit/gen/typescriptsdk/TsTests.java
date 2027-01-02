@@ -40,21 +40,22 @@ public final class TsTests {
 
   private TsTests() {}
 
-  /** The test files under {@code root}: the fake transport, then one file per resource. */
+  /**
+   * The test files under {@code root}: the fake transport, then one file per resource. A resource
+   * with no operation gets no file, and with no resource file there are no tests at all, so nothing
+   * is emitted: vitest fails when it finds no test file.
+   */
   static List<GeneratedFile> files(
       ApiModel model, TsClientView view, String root, Templates templates) {
-    List<GeneratedFile> files = new ArrayList<>();
-    files.add(
-        new GeneratedFile(
-            root + "test/fake-transport.ts",
-            templates.render("test-fake-transport.ts", Map.of()),
-            FileKind.GENERATED));
+    List<GeneratedFile> resources = new ArrayList<>();
     for (TsResources.Group group : view.resources()) {
+      List<TsResources.Call> calls = TsResources.calls(group);
+      if (calls.isEmpty()) {
+        continue;
+      }
       String tests =
-          TsResources.calls(group).stream()
-              .map(call -> test(model, view, group, call))
-              .collect(joining("\n\n"));
-      files.add(
+          calls.stream().map(call -> test(model, view, group, call)).collect(joining("\n\n"));
+      resources.add(
           new GeneratedFile(
               root + "test/" + group.file() + ".test.ts",
               templates.render(
@@ -65,6 +66,16 @@ public final class TsTests {
                       "tests", tests)),
               FileKind.GENERATED));
     }
+    if (resources.isEmpty()) {
+      return List.of();
+    }
+    List<GeneratedFile> files = new ArrayList<>();
+    files.add(
+        new GeneratedFile(
+            root + "test/fake-transport.ts",
+            templates.render("test-fake-transport.ts", Map.of()),
+            FileKind.GENERATED));
+    files.addAll(resources);
     return List.copyOf(files);
   }
 

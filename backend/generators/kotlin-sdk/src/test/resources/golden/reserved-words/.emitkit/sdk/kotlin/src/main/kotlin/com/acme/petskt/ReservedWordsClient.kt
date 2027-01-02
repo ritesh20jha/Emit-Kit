@@ -1,5 +1,7 @@
 package com.acme.petskt
 
+import com.acme.petskt.resources.DefaultApi
+import com.acme.petskt.resources.UserApi
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 
@@ -17,6 +19,10 @@ class ReservedWordsClient(
     internal val http: HttpClient = config.httpClient ?: HttpClient(CIO)
 
     private val ownsHttp: Boolean = config.httpClient == null
+
+    val user: UserApi = UserApi(this)
+
+    val default: DefaultApi = DefaultApi(this)
 
     /** Closes the HTTP client the SDK created; a supplied httpClient is left open. */
     override fun close() {

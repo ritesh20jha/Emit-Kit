@@ -605,7 +605,7 @@ final class JavaResourceRenderer {
 
   private static void addLiteral(List<String> parts, String text) {
     if (!text.isEmpty()) {
-      parts.add(JavaClientView.quote(text));
+      parts.add(JavaClientView.quote(PathEncoding.encodeLiteral(text)));
     }
   }
 

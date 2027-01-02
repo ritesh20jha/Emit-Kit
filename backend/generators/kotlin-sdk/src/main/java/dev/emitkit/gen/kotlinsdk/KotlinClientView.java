@@ -5,13 +5,12 @@ import dev.emitkit.spec.model.ApiModel;
 import dev.emitkit.spec.model.SecurityScheme;
 import dev.emitkit.spec.model.SecurityScheme.Kind;
 import dev.emitkit.spec.model.Server;
-import dev.emitkit.spec.naming.Language;
-import dev.emitkit.spec.naming.NameStrategy;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Values rendered by the Kotlin SDK templates. {@code *Literal} fields are Kotlin string literals,
@@ -31,7 +30,12 @@ record KotlinClientView(
     String defaultBaseUrlLiteral,
     boolean hasDefaultBaseUrl,
     List<Credential> credentials,
-    boolean hasCredentials) {
+    boolean hasCredentials,
+    List<String> imports,
+    List<ClientResource> resources) {
+
+  private static final String HTTP_CLIENT = "io.ktor.client.HttpClient";
+  private static final String CIO_ENGINE = "io.ktor.client.engine.cio.CIO";
 
   private static final Pattern ABSOLUTE_HTTP_URL =
       Pattern.compile("https?://[^{}\\s\\p{Cc}\\p{Zl}\\p{Zp}]+");
@@ -46,14 +50,28 @@ record KotlinClientView(
   record Credential(
       String scheme, String schemeLiteral, String setting, String condition, String apply) {}
 
+  /** A property of the client that holds the resource class of one tag. */
+  record ClientResource(String name, String className) {}
+
   static KotlinClientView of(ApiModel model, GeneratorContext ctx) {
     String group = requireName(ctx.names().kotlinGroupId(), "kotlinGroupId");
     String artifact = requireName(ctx.names().kotlinArtifactId(), "kotlinArtifactId");
+    String packageName = KotlinNames.packageOf(group, artifact);
     String defaultUrl = defaultBaseUrl(model.servers());
     List<Credential> credentials = credentials(model.securitySchemes());
+    List<ClientResource> resources =
+        KotlinResourceRenderer.groups(model).stream()
+            .map(g -> new ClientResource(g.property(), g.className()))
+            .toList();
+    List<String> imports =
+        Stream.concat(
+                Stream.of(HTTP_CLIENT, CIO_ENGINE),
+                resources.stream().map(r -> packageName + ".resources." + r.className()))
+            .sorted()
+            .toList();
     return new KotlinClientView(
-        KotlinNames.packageOf(group, artifact),
-        clientName(NameStrategy.forLanguage(Language.KOTLIN).type(model.info().title())),
+        packageName,
+        clientName(KotlinNames.typeName(model.info().title())),
         KotlinNames.oneLine(model.info().title()),
         KotlinNames.oneLine(ctx.version()),
         KotlinNames.oneLine(group + ":" + artifact + ":" + ctx.version()),
@@ -64,7 +82,9 @@ record KotlinClientView(
         KotlinNames.literal(defaultUrl),
         !defaultUrl.isEmpty(),
         credentials,
-        !credentials.isEmpty());
+        !credentials.isEmpty(),
+        imports,
+        resources);
   }
 
   private static String requireName(String value, String property) {
@@ -74,9 +94,18 @@ record KotlinClientView(
     return value;
   }
 
-  /** Appends {@code Client} unless the name already ends with it. */
+  /**
+   * Appends {@code Client} unless the name already ends with it. A name that the generated code
+   * uses as a type gets {@code Api} before the suffix, so that {@code HttpClient} becomes {@code
+   * HttpApiClient} and does not clash with Ktor's.
+   */
   static String clientName(String typeName) {
-    return typeName.endsWith("Client") ? typeName : typeName + "Client";
+    String base =
+        typeName.endsWith("Client")
+            ? typeName.substring(0, typeName.length() - "Client".length())
+            : typeName;
+    String name = base + "Client";
+    return KotlinNames.isReservedTypeName(name) ? base + "ApiClient" : name;
   }
 
   /** The first server when it is an absolute http(s) URL without template variables, else empty. */

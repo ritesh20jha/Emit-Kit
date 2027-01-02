@@ -7,3 +7,4 @@ ktlint_standard_filename = disabled
 ktlint_standard_property-naming = disabled
 ktlint_standard_enum-entry-name-case = disabled
 ktlint_standard_class-naming = disabled
+ktlint_standard_function-naming = disabled

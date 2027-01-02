@@ -3,6 +3,7 @@ package dev.emitkit.gen.kotlinsdk;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.Set;
+import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 
 class KotlinNamesTest {
@@ -61,5 +62,34 @@ class KotlinNamesTest {
     assertThat(KotlinNames.safeTypeName("Pet", Set.of("Pet"))).isEqualTo("PetModel");
     assertThat(KotlinNames.safeTypeName("Pet", Set.of("Pet", "PetModel")))
         .isEqualTo("PetModelModel");
+  }
+
+  @Test
+  void typeNameDropsTheCharactersKotlinRejects() {
+    assertThat(KotlinNames.typeName("Pets m\u00b2")).isEqualTo("PetsM");
+    assertThat(KotlinNames.typeName("x\uD835\uDC00y")).isEqualTo("Xy");
+    assertThat(KotlinNames.typeName("\u00b2")).isEqualTo("Value");
+    assertThat(KotlinNames.typeName("\u00b2b")).isEqualTo("B");
+  }
+
+  @Test
+  void typeNameKeepsALeadingDigitAfterAUnderscore() {
+    assertThat(KotlinNames.typeName("\u00b23d")).isEqualTo("_3d");
+  }
+
+  @Test
+  void memberNameDropsTheCharactersKotlinRejectsAndBackticksKeywords() {
+    assertThat(KotlinNames.memberName("m\u00b2x")).isEqualTo("mx");
+    assertThat(KotlinNames.memberName("cla\u00b2ss")).isEqualTo("`class`");
+    assertThat(KotlinNames.memberName("\u00b2")).isEqualTo("`value`");
+    assertThat(KotlinNames.memberName("\u00b23d")).isEqualTo("_3d");
+    assertThat(KotlinNames.memberName("pet_id")).isEqualTo("petId");
+  }
+
+  @Test
+  void safeTypeNameTreatsNamesThatDifferOnlyInCaseAsClashes() {
+    var taken = new TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+    taken.add("Petstore");
+    assertThat(KotlinNames.safeTypeName("PETSTORE", taken)).isEqualTo("PETSTOREModel");
   }
 }
