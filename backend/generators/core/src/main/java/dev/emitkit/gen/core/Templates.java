@@ -23,6 +23,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Mustache templates for one generator. A template comes from the repository override {@code
@@ -31,7 +32,19 @@ import java.util.concurrent.TimeoutException;
  *
  * <p>HTML escaping is off because the output is source code, not HTML. Missing sections and
  * variables fail loudly rather than rendering as empty text. Every render runs on its own virtual
- * thread under a time limit and an output size limit.
+ * thread under a time limit and an output size limit. The renders from overrides of one instance
+ * also share a total output limit, so a generator that renders one override many times (the docs
+ * generator renders each example once per operation) cannot exhaust the heap. Built-in renders do
+ * not count towards that total.
+ *
+ * <p>Built-in templates are compiled once per JVM and shared by every instance, keyed by generator
+ * and template. Override compilations are kept by the instance alone, so one repository's override
+ * never reaches a later render of another run.
+ *
+ * <p>A {@link MustacheException} from compiling or rendering a template, override or built-in, is
+ * rethrown with a message that names the template, {@code template {generator}/{template}: ...},
+ * and the original exception as its cause. The original message is cut to 500 characters and an
+ * ellipsis when it is longer, so that a huge tag name cannot make the message huge.
  */
 public final class Templates {
 
@@ -40,6 +53,12 @@ public final class Templates {
 
   /** The UTF-8 size a single template render may produce. */
   static final int MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
+
+  /** The UTF-8 size all renders from overrides of one instance may produce together. */
+  static final int MAX_OVERRIDE_TOTAL_BYTES = 20 * 1024 * 1024;
+
+  /** The longest original message kept when a template error is rethrown. */
+  private static final int MAX_MESSAGE_CHARS = 500;
 
   private static final String ROOT = "templates/";
   private static final String SUFFIX = ".mustache";
@@ -54,19 +73,30 @@ public final class Templates {
             throw new MustacheException("partials are not supported: " + name);
           });
 
+  /** Compiled built-in templates, shared by every instance. Overrides never enter it. */
+  private static final Map<BuiltIn, Template> BUILT_IN = new ConcurrentHashMap<>();
+
+  private record BuiltIn(String generator, String template) {}
+
   private final String generator;
   private final TemplateOverrides overrides;
   private final Duration timeout;
   private final int maxOutputBytes;
-  private final Map<String, Template> cache = new ConcurrentHashMap<>();
+  private final int maxOverrideTotalBytes;
   private final Map<String, Template> overrideCache = new ConcurrentHashMap<>();
+  private final AtomicLong overrideBytes = new AtomicLong();
 
   private Templates(
-      String generator, TemplateOverrides overrides, Duration timeout, int maxOutputBytes) {
+      String generator,
+      TemplateOverrides overrides,
+      Duration timeout,
+      int maxOutputBytes,
+      int maxOverrideTotalBytes) {
     this.generator = generator;
     this.overrides = overrides;
     this.timeout = timeout;
     this.maxOutputBytes = maxOutputBytes;
+    this.maxOverrideTotalBytes = maxOverrideTotalBytes;
   }
 
   /**
@@ -94,11 +124,22 @@ public final class Templates {
   /** As {@link #forGenerator(String, TemplateOverrides)} with the given render limits. */
   static Templates limited(
       String name, TemplateOverrides overrides, Duration timeout, int maxOutputBytes) {
+    return limited(name, overrides, timeout, maxOutputBytes, MAX_OVERRIDE_TOTAL_BYTES);
+  }
+
+  /** As {@link #limited(String, TemplateOverrides, Duration, int)} with the given total limit. */
+  static Templates limited(
+      String name,
+      TemplateOverrides overrides,
+      Duration timeout,
+      int maxOutputBytes,
+      int maxOverrideTotalBytes) {
     return new Templates(
         Objects.requireNonNull(name, "name"),
         Objects.requireNonNull(overrides, "overrides"),
         Objects.requireNonNull(timeout, "timeout"),
-        maxOutputBytes);
+        maxOutputBytes,
+        maxOverrideTotalBytes);
   }
 
   /**
@@ -107,9 +148,12 @@ public final class Templates {
    * "\n"} when it is first loaded.
    *
    * @throws IllegalArgumentException if the template is neither overridden nor on the classpath
-   * @throws com.samskivert.mustache.MustacheException if a variable or section is missing
-   * @throws AppException with {@link ErrorCode#TEMPLATE_LIMIT} if the render takes too long or
-   *     produces too much output
+   * @throws com.samskivert.mustache.MustacheException if the template does not compile or a
+   *     variable or section is missing; the message starts with {@code template
+   *     {generator}/{template}: }
+   * @throws AppException with {@link ErrorCode#TEMPLATE_LIMIT} if the render takes too long,
+   *     produces too much output, or the override renders of this instance pass their total limit
+   *     of 20 MB, in which case the render is not kept
    */
   public String render(String template, Object context) {
     Objects.requireNonNull(template, "template");
@@ -151,10 +195,34 @@ public final class Templates {
   }
 
   private String execute(String template, Object context) {
-    Template compiled = compiled(template);
-    var out = new BoundedWriter(maxOutputBytes, generator + "/" + template);
-    compiled.execute(context, out);
-    return out.result();
+    try {
+      boolean fromOverride = overrides.sourceOf(generator, template).isPresent();
+      Template compiled = compiled(template);
+      var out = new BoundedWriter(maxOutputBytes, generator + "/" + template);
+      compiled.execute(context, out);
+      if (fromOverride) {
+        countOverrideBytes(out.bytes());
+      }
+      return out.result();
+    } catch (MustacheException e) {
+      throw new MustacheException(
+          "template " + generator + "/" + template + ": " + cut(e.getMessage()), e);
+    }
+  }
+
+  /**
+   * Adds the bytes of an override render to the instance total and fails once it passes the limit.
+   */
+  private void countOverrideBytes(long bytes) {
+    if (overrideBytes.addAndGet(bytes) > maxOverrideTotalBytes) {
+      throw new AppException(
+          ErrorCode.TEMPLATE_LIMIT,
+          "template overrides of "
+              + generator
+              + " rendered more than "
+              + formatBytes(maxOverrideTotalBytes)
+              + " in total");
+    }
   }
 
   private Template compiled(String template) {
@@ -162,11 +230,11 @@ public final class Templates {
     if (override.isPresent()) {
       return overrideCache.computeIfAbsent(template, t -> compile(override.get()));
     }
-    return cache.computeIfAbsent(template, this::load);
+    return BUILT_IN.computeIfAbsent(new BuiltIn(generator, template), Templates::load);
   }
 
-  private Template load(String template) {
-    String path = ROOT + generator + "/" + template + SUFFIX;
+  private static Template load(BuiltIn key) {
+    String path = ROOT + key.generator() + "/" + key.template() + SUFFIX;
     InputStream in = Templates.class.getClassLoader().getResourceAsStream(path);
     if (in == null) {
       throw new IllegalArgumentException("Template not found on classpath: " + path);
@@ -180,6 +248,14 @@ public final class Templates {
 
   private static Template compile(String source) {
     return COMPILER.compile(source.replace("\r\n", "\n"));
+  }
+
+  /**
+   * At most {@link #MAX_MESSAGE_CHARS} characters of a message, then an ellipsis when it is cut.
+   */
+  private static String cut(String message) {
+    String text = String.valueOf(message);
+    return text.length() > MAX_MESSAGE_CHARS ? text.substring(0, MAX_MESSAGE_CHARS) + "…" : text;
   }
 
   private static String formatDuration(Duration d) {
@@ -256,6 +332,10 @@ public final class Templates {
 
     @Override
     public void close() {}
+
+    long bytes() {
+      return bytes;
+    }
 
     String result() {
       return text.toString();

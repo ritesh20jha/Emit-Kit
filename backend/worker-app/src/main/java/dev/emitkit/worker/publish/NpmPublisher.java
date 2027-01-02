@@ -32,13 +32,12 @@ public class NpmPublisher implements RegistryPublisher {
   private static final Pattern NPM_ERROR_LINE = Pattern.compile("(?m)^npm (?:error|ERR!).*$");
   private static final Pattern ALREADY_PUBLISHED =
       Pattern.compile("EPUBLISHCONFLICT|previously published versions|already present");
-  private static final int MAX_SHOWN_VERSION = 64;
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
   private final String registry;
 
   public NpmPublisher(PublishRegistryProperties properties) {
-    String url = stripTrailingSlashes(properties.npm().url());
+    String url = PublishText.stripTrailingSlashes(properties.npm().url());
     if (URI.create(url).getHost() == null) {
       throw new IllegalArgumentException(
           "emitkit.publish.registries.npm.url must name a host, got a URL without one");
@@ -130,7 +129,7 @@ public class NpmPublisher implements RegistryPublisher {
       // The version is repo-controlled, so it is shown without control characters and capped.
       throw new PermanentPublishException(
           "package.json version "
-              + shown(version.asString())
+              + PublishText.shownVersion(version.asString())
               + " does not match release "
               + target.version());
     }
@@ -141,25 +140,7 @@ public class NpmPublisher implements RegistryPublisher {
     }
   }
 
-  private static String shown(String value) {
-    StringBuilder shown = new StringBuilder();
-    value
-        .codePoints()
-        .filter(c -> !Character.isISOControl(c))
-        .limit(MAX_SHOWN_VERSION)
-        .forEach(shown::appendCodePoint);
-    return shown.toString();
-  }
-
   private static String shellQuote(String value) {
     return "'" + value.replace("'", "'\\''") + "'";
-  }
-
-  private static String stripTrailingSlashes(String url) {
-    String result = url;
-    while (result.endsWith("/")) {
-      result = result.substring(0, result.length() - 1);
-    }
-    return result;
   }
 }

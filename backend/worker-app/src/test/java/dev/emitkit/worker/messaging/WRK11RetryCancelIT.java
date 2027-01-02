@@ -45,9 +45,11 @@ import dev.emitkit.worker.pipeline.PipelineRunner;
 import dev.emitkit.worker.pipeline.PipelineStep;
 import dev.emitkit.worker.pipeline.RunContext;
 import dev.emitkit.worker.pipeline.RunLogger;
+import dev.emitkit.worker.pipeline.StepOutputs;
 import dev.emitkit.worker.pipeline.StepResult;
 import dev.emitkit.worker.pipeline.StepTimings;
 import dev.emitkit.worker.steps.CalcVersionStep;
+import dev.emitkit.worker.steps.FetchOutput;
 import dev.emitkit.worker.steps.FinalizeStep;
 import dev.emitkit.worker.steps.RunGeneratorsStep;
 import dev.emitkit.worker.steps.WorkDir;
@@ -232,6 +234,7 @@ class WRK11RetryCancelIT {
   @Test
   void unexpectedException_failsTheRunAsInternal_andKeepsItsDetailOut() {
     AtomicReference<RunLogger> logger = new AtomicReference<>();
+    fetchATemplate();
     fakes.on(
         LINT_SPEC,
         ctx -> {
@@ -247,6 +250,7 @@ class WRK11RetryCancelIT {
     assertThat(run.getStatus()).isEqualTo(RunStatus.FAILED);
     assertThat(run.getFailureCode()).isEqualTo("INTERNAL");
     assertThat(run.getFailureMessage()).isEqualTo("Internal error");
+    assertTemplatesDropped(run);
     assertThat(run.getFinishedAt()).isNotNull();
     // FAILED is committed before the failure's own log lines are saved, so wait for the last one.
     awaitLogLine("Internal error");
@@ -276,6 +280,7 @@ class WRK11RetryCancelIT {
 
   @Test
   void fourthTransientFailure_goesToDlq_andFails() {
+    fetchATemplate();
     AtomicInteger lintCalls = new AtomicInteger();
     fakes.on(
         LINT_SPEC,
@@ -290,6 +295,7 @@ class WRK11RetryCancelIT {
     GenerationRun run = reload();
     assertThat(run.getFailureCode()).isEqualTo("STORAGE_ERROR");
     assertThat(run.getFailureMessage()).isEqualTo("Gave up after 3 retries: blip");
+    assertTemplatesDropped(run);
     assertThat(run.getFinishedAt()).isNotNull();
     assertThat(run.getAttempt()).isEqualTo(3);
     // The first delivery and three retries: the fourth failure is the one that dead-letters.
@@ -299,6 +305,7 @@ class WRK11RetryCancelIT {
 
   @Test
   void cancelDuringSandbox_killsContainerAndCleansBranch() {
+    fetchATemplate();
     // The branch a run cuts before it commits, so a cancel has something to clean up.
     fakes.vcs().createBranch(repo, branch, fakes.vcs().branchHead(repo, "main"));
     updateRun(r -> r.setBranchName(branch));
@@ -320,6 +327,7 @@ class WRK11RetryCancelIT {
     rabbit.convertAndSend(Queues.CONTROL_EXCHANGE, "", new ControlMessage("CANCEL", runId));
 
     await().atMost(Duration.ofSeconds(3)).until(() -> reload().getStatus() == RunStatus.CANCELLED);
+    assertTemplatesDropped(reload());
     assertThat(reload().isCancelRequested()).isFalse();
     assertThat(killed).isTrue();
     assertThat(fakes.vcs().branches(repo)).doesNotContain(branch);
@@ -452,6 +460,21 @@ class WRK11RetryCancelIT {
         .during(Duration.ofSeconds(1))
         .atMost(Duration.ofSeconds(5))
         .until(() -> fakes.vcs().calls("openPr").size() == 1);
+  }
+
+  /** Makes FETCH_SPEC save one template override, as with TEMPLATE_OVERRIDES on. */
+  private void fetchATemplate() {
+    fakes.on(
+        FETCH_SPEC,
+        ctx ->
+            new StepResult.Continue(
+                new FetchOutput(
+                    "sha", null, Map.of(".emitkit/templates/cli/index.ts.mustache", "X"))));
+  }
+
+  private static void assertTemplatesDropped(GenerationRun run) {
+    assertThat(StepOutputs.read(run.getStepOutputs(), FETCH_SPEC, FetchOutput.class))
+        .hasValue(new FetchOutput("sha", null));
   }
 
   private List<GenerationRunLog> logLines() {

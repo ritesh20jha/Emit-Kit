@@ -34,8 +34,6 @@ import org.jspecify.annotations.Nullable;
  */
 public final class McpGenerator implements Generator {
 
-  private static final Templates TEMPLATES = Templates.forGenerator("mcp");
-
   /** Python member names are snake_case, the form MCP tool names use. */
   private static final NameStrategy NAMES = NameStrategy.forLanguage(Language.PYTHON);
 
@@ -48,14 +46,15 @@ public final class McpGenerator implements Generator {
 
   @Override
   public List<GeneratedFile> generate(ApiModel model, GeneratorContext ctx) {
+    Templates templates = Templates.forGenerator(templateName(), ctx.templateOverrides());
     McpView view = McpView.of(model, ctx, tools(model));
     String root = mcpRoot(ctx.outputDir());
     return List.of(
-        generated(root + "package.json", "package.json", view),
-        generated(root + "tsconfig.json", "tsconfig.json", view),
-        generated(root + "README.md", "README.md", view),
-        generated(root + "src/server.ts", "server.ts", view),
-        generated(root + "src/tools.ts", "tools.ts", view));
+        generated(templates, root + "package.json", "package.json", view),
+        generated(templates, root + "tsconfig.json", "tsconfig.json", view),
+        generated(templates, root + "README.md", "README.md", view),
+        generated(templates, root + "src/server.ts", "server.ts", view),
+        generated(templates, root + "src/tools.ts", "tools.ts", view));
   }
 
   /** One tool per operation, in model order, with names unique within the server. */
@@ -296,8 +295,9 @@ public final class McpGenerator implements Generator {
     return (base.isEmpty() ? "" : base + "/") + "mcp/";
   }
 
-  private static GeneratedFile generated(String path, String template, McpView view) {
-    return new GeneratedFile(path, TEMPLATES.render(template, view), FileKind.GENERATED);
+  private static GeneratedFile generated(
+      Templates templates, String path, String template, McpView view) {
+    return new GeneratedFile(path, templates.render(template, view), FileKind.GENERATED);
   }
 
   private static String truncate(String text, int max) {

@@ -37,6 +37,7 @@ class PublishWorkerWiringTest {
               PublishWorkerConfig.class,
               WorkerVcsConfig.class,
               NpmPublisher.class,
+              PypiPublisher.class,
               PublishPackageLoader.class,
               PublishLogStore.class,
               PublishJobPlanner.class,
@@ -68,6 +69,7 @@ class PublishWorkerWiringTest {
     context.run(ctx -> {
       assertThat(ctx).doesNotHaveBean(VcsProvider.class);
       assertThat(ctx).doesNotHaveBean(NpmPublisher.class);
+      assertThat(ctx).doesNotHaveBean(PypiPublisher.class);
       assertThat(ctx).doesNotHaveBean(PublishPackageLoader.class);
       assertThat(ctx).doesNotHaveBean(PublishLogStore.class);
       assertThat(ctx).doesNotHaveBean(PublishJobPlanner.class);
@@ -85,6 +87,7 @@ class PublishWorkerWiringTest {
           assertThat(ctx).hasNotFailed();
           assertThat(ctx).hasSingleBean(VcsProvider.class);
           assertThat(ctx).hasSingleBean(NpmPublisher.class);
+          assertThat(ctx).hasSingleBean(PypiPublisher.class);
           assertThat(ctx).hasSingleBean(PublishPackageLoader.class);
           assertThat(ctx).hasSingleBean(PublishLogStore.class);
           assertThat(ctx).hasSingleBean(PublishJobPlanner.class);

@@ -137,7 +137,10 @@ public final class CommitOutputStep implements PipelineStep {
       // redelivered run does not post the comment again.
       if (!saveRun(
           runId,
-          r -> r.setStepOutputs(StepOutputs.with(r.getStepOutputs(), COMMIT_OUTPUT, posted)))) {
+          r ->
+              r.setStepOutputs(
+                  StepOutputs.withoutTemplateOverrides(
+                      StepOutputs.with(r.getStepOutputs(), COMMIT_OUTPUT, posted))))) {
         return new StepResult.Park();
       }
       return new StepResult.Continue(posted);

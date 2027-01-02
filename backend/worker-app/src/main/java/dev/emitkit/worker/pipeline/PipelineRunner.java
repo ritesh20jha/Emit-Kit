@@ -279,6 +279,10 @@ public class PipelineRunner {
       // A new generation makes the saved outputs of the later file steps stale.
       outputs = StepOutputs.without(outputs, StepName.SYNTAX_CHECK, StepName.PACKAGE_ARTIFACT);
     }
+    if (step == StepName.COMMIT_OUTPUT) {
+      // Nothing is regenerated once COMMIT_OUTPUT has an output, so the template contents go.
+      outputs = StepOutputs.withoutTemplateOverrides(outputs);
+    }
     run.setStepOutputs(outputs);
   }
 
@@ -295,6 +299,8 @@ public class PipelineRunner {
     run.setCurrentStep(step);
     run.setStatus(RunStatus.FAILED);
     run.setFailure(failure.code().name(), failure.message());
+    // A failed run is never resumed, so its template contents are not kept on the row.
+    run.setStepOutputs(StepOutputs.withoutTemplateOverrides(run.getStepOutputs()));
     run.setFinishedAt(clock.instant());
     runEvents.runFinished(run);
   }

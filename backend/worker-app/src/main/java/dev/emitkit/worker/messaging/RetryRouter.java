@@ -8,6 +8,7 @@ import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.worker.logs.RunLoggerFactory;
 import dev.emitkit.worker.pipeline.RunLogger;
+import dev.emitkit.worker.pipeline.StepOutputs;
 import java.time.Duration;
 import java.time.Instant;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -96,6 +97,7 @@ class RetryRouter {
               r.setStatus(RunStatus.FAILED);
               r.setFailure(failure.code().name(), message);
               r.setFinishedAt(Instant.now());
+              r.setStepOutputs(StepOutputs.withoutTemplateOverrides(r.getStepOutputs()));
               runEvents.runFinished(r);
             });
     if (!failed) {

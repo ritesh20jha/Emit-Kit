@@ -12,6 +12,7 @@ import dev.emitkit.worker.logs.RunLoggerFactory;
 import dev.emitkit.worker.pipeline.CancelledException;
 import dev.emitkit.worker.pipeline.PipelineRunner;
 import dev.emitkit.worker.pipeline.RunLogger;
+import dev.emitkit.worker.pipeline.StepOutputs;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
@@ -151,6 +152,7 @@ class GenerationJobListener {
               r.setStatus(RunStatus.FAILED);
               r.setFailure(ErrorCode.INTERNAL.name(), "Internal error");
               r.setFinishedAt(Instant.now());
+              r.setStepOutputs(StepOutputs.withoutTemplateOverrides(r.getStepOutputs()));
               runEvents.runFinished(r);
             });
     if (failed) {

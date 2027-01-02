@@ -12,6 +12,7 @@ import dev.emitkit.common.secret.SecretCipher;
 import dev.emitkit.domain.FeatureFlags;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunRepository;
+import dev.emitkit.domain.LintResultRepository;
 import dev.emitkit.domain.Organization;
 import dev.emitkit.domain.OrganizationRepository;
 import dev.emitkit.domain.OutputKind;
@@ -67,6 +68,7 @@ import org.springframework.boot.persistence.autoconfigure.EntityScan;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -235,7 +237,10 @@ class RunGeneratorsStepDirectPublishTest {
             cipher,
             new ChatModelFactory(new AiProperties("gemini-test", Duration.ofSeconds(30), 1)),
             flags,
-            repo);
+            repo,
+            runs,
+            mock(LintResultRepository.class),
+            mock(PlatformTransactionManager.class));
     StepResult result =
         step.execute(
             new RunContext(

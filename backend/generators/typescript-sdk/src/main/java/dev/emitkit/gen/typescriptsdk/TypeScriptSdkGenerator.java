@@ -20,8 +20,6 @@ import java.util.Map;
  */
 public final class TypeScriptSdkGenerator implements Generator {
 
-  private static final Templates TEMPLATES = Templates.forGenerator("typescript-sdk");
-
   @Override
   public GeneratorId id() {
     return GeneratorId.TS_SDK;
@@ -34,45 +32,49 @@ public final class TypeScriptSdkGenerator implements Generator {
 
   @Override
   public List<GeneratedFile> generate(ApiModel model, GeneratorContext ctx) {
+    Templates templates = Templates.forGenerator(templateName(), ctx.templateOverrides());
     TsClientView view = TsClientView.of(model, ctx);
     TsNames names = TsNames.of(model, view.className());
     String root = sdkRoot(ctx.outputDir());
     List<GeneratedFile> files = new ArrayList<>();
-    files.add(generated(root + "package.json", "package.json", view));
-    files.add(generated(root + "tsconfig.json", "tsconfig.json", view));
-    files.add(generated(root + "README.md", "README.md", view));
-    files.add(generated(root + "src/client.ts", "client.ts", view));
-    files.add(generated(root + "src/errors.ts", "errors.ts", view));
-    files.add(generated(root + "src/index.ts", "index.ts", view));
+    files.add(generated(templates, root + "package.json", "package.json", view));
+    files.add(generated(templates, root + "tsconfig.json", "tsconfig.json", view));
+    files.add(generated(templates, root + "README.md", "README.md", view));
+    files.add(generated(templates, root + "src/client.ts", "client.ts", view));
+    files.add(generated(templates, root + "src/errors.ts", "errors.ts", view));
+    files.add(generated(templates, root + "src/index.ts", "index.ts", view));
     files.add(
         new GeneratedFile(
             root + "src/custom/index.ts",
-            TEMPLATES.render("custom-index.ts", view),
+            templates.render("custom-index.ts", view),
             FileKind.CUSTOM_STUB));
-    files.add(new GeneratedFile(root + "src/types.ts", types(model, names), FileKind.GENERATED));
+    files.add(
+        new GeneratedFile(
+            root + "src/types.ts", types(templates, model, names), FileKind.GENERATED));
     for (TsResources.Group group : view.resources()) {
       files.add(
           new GeneratedFile(
               root + "src/resources/" + group.file() + ".ts",
-              TsResources.render(TEMPLATES, group, names),
+              TsResources.render(templates, group, names),
               FileKind.GENERATED));
     }
     if (ctx.options().generateTests()) {
-      files.addAll(TsTests.files(model, view, root, TEMPLATES));
+      files.addAll(TsTests.files(model, view, root, templates));
     }
     return List.copyOf(files);
   }
 
   /** The schema declarations; a module with no schemas still exports nothing, so it stays valid. */
-  private static String types(ApiModel model, TsNames names) {
+  private static String types(Templates templates, ApiModel model, TsNames names) {
     String declarations = TsTypeRenderer.declarations(model, names);
-    return TEMPLATES.render(
+    return templates.render(
         "types.ts",
         Map.of("declarations", declarations.isEmpty() ? "\nexport {};\n" : declarations));
   }
 
-  private static GeneratedFile generated(String path, String template, TsClientView view) {
-    return new GeneratedFile(path, TEMPLATES.render(template, view), FileKind.GENERATED);
+  private static GeneratedFile generated(
+      Templates templates, String path, String template, TsClientView view) {
+    return new GeneratedFile(path, templates.render(template, view), FileKind.GENERATED);
   }
 
   /**

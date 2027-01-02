@@ -23,7 +23,6 @@ import java.util.Set;
 public final class WorkflowsGenerator implements Generator {
 
   private static final String WORKFLOW_DIR = ".github/workflows/";
-  private static final Templates TEMPLATES = Templates.forGenerator("workflows");
 
   private static final List<Target> TARGETS =
       List.of(
@@ -38,6 +37,7 @@ public final class WorkflowsGenerator implements Generator {
 
   @Override
   public List<GeneratedFile> generate(ApiModel model, GeneratorContext ctx) {
+    Templates templates = Templates.forGenerator(templateName(), ctx.templateOverrides());
     Set<String> requested = Set.copyOf(ctx.sdkLanguages());
     List<GeneratedFile> files = new ArrayList<>();
     Set<GeneratorId> directPublished = ctx.options().directPublishGenerators();
@@ -54,7 +54,7 @@ public final class WorkflowsGenerator implements Generator {
       files.add(
           new GeneratedFile(
               WORKFLOW_DIR + "emitkit-publish-" + target.ecosystem() + ".yml",
-              TEMPLATES.render(target.template(), context),
+              templates.render(target.template(), context),
               FileKind.GENERATED));
     }
     return List.copyOf(files);

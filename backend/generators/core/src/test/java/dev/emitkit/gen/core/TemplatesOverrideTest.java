@@ -198,4 +198,105 @@ class TemplatesOverrideTest {
         .isInstanceOf(AppException.class)
         .hasMessageContaining("exceeds 3 bytes");
   }
+
+  @Test
+  void overrideRendersTogetherPastTheTotalLimitFail() {
+    // "Override A\n" is 11 bytes, so the second render takes the total to 22, past 20.
+    Templates templates = Templates.limited("dummy", HELLO, Duration.ofSeconds(5), 10_000_000, 20);
+    assertThat(templates.render("hello", Map.of("name", "A"))).isEqualTo("Override A\n");
+    assertThatThrownBy(() -> templates.render("hello", Map.of("name", "A")))
+        .isInstanceOfSatisfying(
+            AppException.class,
+            e -> {
+              assertThat(e.code()).isEqualTo(ErrorCode.TEMPLATE_LIMIT);
+              assertThat(e.getMessage())
+                  .isEqualTo("template overrides of dummy rendered more than 20 bytes in total");
+            });
+  }
+
+  @Test
+  void overrideTotalExactlyAtTheLimitPasses() {
+    // Two renders of 11 bytes make exactly 22.
+    Templates templates = Templates.limited("dummy", HELLO, Duration.ofSeconds(5), 10_000_000, 22);
+    assertThat(templates.render("hello", Map.of("name", "A"))).isEqualTo("Override A\n");
+    assertThat(templates.render("hello", Map.of("name", "A"))).isEqualTo("Override A\n");
+  }
+
+  @Test
+  void manyBuiltInRendersPastTheTotalLimitNeverFail() {
+    Templates templates =
+        Templates.limited("dummy", TemplateOverrides.NONE, Duration.ofSeconds(5), 10_000_000, 20);
+    for (int i = 0; i < 100; i++) {
+      assertThat(templates.render("hello", Map.of("name", "A"))).isEqualTo("Hello A\n");
+    }
+  }
+
+  @Test
+  void overrideDoesNotLeakIntoLaterBuiltInInstance() {
+    assertThat(Templates.forGenerator("dummy", HELLO).render("hello", Map.of("name", "A")))
+        .isEqualTo("Override A\n");
+    assertThat(Templates.forGenerator("dummy").render("hello", Map.of("name", "A")))
+        .isEqualTo("Hello A\n");
+  }
+
+  @Test
+  void builtInDoesNotHideOverrideInLaterInstance() {
+    assertThat(Templates.forGenerator("dummy").render("hello", Map.of("name", "A")))
+        .isEqualTo("Hello A\n");
+    assertThat(Templates.forGenerator("dummy", HELLO).render("hello", Map.of("name", "A")))
+        .isEqualTo("Override A\n");
+    assertThat(Templates.forGenerator("dummy").render("hello", Map.of("name", "A")))
+        .isEqualTo("Hello A\n");
+  }
+
+  @Test
+  void longMustacheMessageIsCutAfterThePrefix() {
+    // A 900 KB tag name is echoed in the message of the missing variable.
+    String tagName = "x".repeat(900_000);
+    TemplateOverrides huge =
+        TemplateOverrides.fromRepoFiles(
+            Map.of(".emitkit/templates/dummy/hello.mustache", "{{" + tagName + "}}"));
+    assertThatThrownBy(() -> Templates.forGenerator("dummy", huge).render("hello", Map.of()))
+        .isInstanceOf(MustacheException.class)
+        .satisfies(e -> {
+          String message = e.getMessage();
+          assertThat(message).startsWith("template dummy/hello: ");
+          assertThat(message.length()).isLessThanOrEqualTo("template dummy/hello: ".length() + 501);
+          assertThat(message).endsWith("…");
+        });
+  }
+
+  @Test
+  void syntaxErrorInOverrideNamesTheTemplate() {
+    TemplateOverrides broken =
+        TemplateOverrides.fromRepoFiles(
+            Map.of(".emitkit/templates/dummy/hello.mustache", "{{#open}}\nnever closed\n"));
+    assertThatThrownBy(() -> Templates.forGenerator("dummy", broken).render("hello", Map.of()))
+        .isInstanceOf(MustacheException.class)
+        .hasMessageStartingWith("template dummy/hello: ")
+        .hasCauseInstanceOf(MustacheException.class);
+  }
+
+  @Test
+  void syntaxErrorInBuiltInNamesTheTemplate() {
+    assertThatThrownBy(() -> Templates.forGenerator("broken").render("syntax", Map.of()))
+        .isInstanceOf(MustacheException.class)
+        .hasMessageStartingWith("template broken/syntax: ")
+        .hasCauseInstanceOf(MustacheException.class);
+  }
+
+  @Test
+  void missingVariableInOverrideNamesTheTemplate() {
+    assertThatThrownBy(() -> Templates.forGenerator("dummy", HELLO).render("hello", Map.of()))
+        .isInstanceOf(MustacheException.class)
+        .hasMessageStartingWith("template dummy/hello: ")
+        .hasCauseInstanceOf(MustacheException.class);
+  }
+
+  @Test
+  void missingVariableInBuiltInNamesTheTemplate() {
+    assertThatThrownBy(() -> Templates.forGenerator("dummy").render("hello", Map.of()))
+        .isInstanceOf(MustacheException.class)
+        .hasMessageStartingWith("template dummy/hello: ");
+  }
 }

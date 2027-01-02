@@ -9,29 +9,16 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
-import ch.qos.logback.classic.Level;
-import ch.qos.logback.classic.Logger;
 import dev.emitkit.common.publish.PublishSecrets;
 import dev.emitkit.common.secret.SecretContext;
 import dev.emitkit.domain.PublishJobStatus;
 import dev.emitkit.worker.sandbox.PublishSandboxRunner;
 import dev.emitkit.worker.sandbox.PublishStack;
-import java.nio.charset.StandardCharsets;
-import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Base64;
-import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.slf4j.LoggerFactory;
 
 /**
  * The real publish path, with Verdaccio and the real sandbox: the token never reaches a log, a
@@ -54,13 +41,8 @@ class PublishLogCaptureIT extends PublishRunnerTestBase {
           + " && sed -n 's/.*_authToken=//p' /run/publish/.npmrc | tr -d '[:space:]' | base64 -w0"
           + " && echo && mkdir -p dist && echo 'export {};' > dist/index.js\"}}\n";
 
-  private static final Duration INSPECT_FOR = Duration.ofMinutes(2);
-
   private static PublishStack stack;
   private static String token;
-
-  private Logger wire;
-  private Level previousWire;
 
   @BeforeAll
   static void startStack() {
@@ -76,17 +58,14 @@ class PublishLogCaptureIT extends PublishRunnerTestBase {
     }
   }
 
-  /** The shipped config pins the HTTP wire log to INFO; the test does the same. */
   @BeforeEach
-  void pinWireLog() {
-    wire = (Logger) LoggerFactory.getLogger("org.apache.hc.client5.http.wire");
-    previousWire = wire.getLevel();
-    wire.setLevel(Level.INFO);
+  void setWireLog() {
+    pinWireLog();
   }
 
   @AfterEach
-  void restoreWireLog() {
-    wire.setLevel(previousWire);
+  void resetWireLog() {
+    restoreWireLog();
   }
 
   @Override
@@ -113,22 +92,8 @@ class PublishLogCaptureIT extends PublishRunnerTestBase {
   void token_neverLogged() throws Exception {
     String encoded = encodedToken(token);
     assertThat(token).isNotBlank().hasSizeGreaterThanOrEqualTo(20);
-    var finished = new AtomicBoolean(false);
-    List<String> readings;
-    try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
-      Future<List<String>> inspected = pool.submit(() -> inspectWhileRunning(finished));
-      try {
-        runner.run(JOB, 1, false);
-      } finally {
-        finished.set(true);
-      }
-      readings = inspected.get(60, TimeUnit.SECONDS);
-    }
+    runJobInspecting(stack::runningSandboxConfigs, token);
 
-    assertThat(readings).as("sandbox containers inspected while running").isNotEmpty();
-    for (String reading : readings) {
-      assertThat(reading).doesNotContain(token).doesNotContain(encoded);
-    }
     assertThat(job.getStatus()).isEqualTo(PublishJobStatus.SUCCEEDED);
     assertThat(job.getRegistryUrl()).isEqualTo(PublishStack.REGISTRY_URL + "/emitkit-it/1.2.3");
     assertThat(storage.objects).containsKey(LOG_KEY);
@@ -158,25 +123,5 @@ class PublishLogCaptureIT extends PublishRunnerTestBase {
     assertNoSecret(logs.list, WRONG_TOKEN);
     assertNoSecretInFields(job, WRONG_TOKEN);
     assertNoSecretInObjects(storage.objects.values(), WRONG_TOKEN);
-  }
-
-  /**
-   * Reads the configuration of the running sandbox containers until {@code finished} is set, and
-   * returns every reading.
-   */
-  private List<String> inspectWhileRunning(AtomicBoolean finished) throws InterruptedException {
-    long deadline = System.nanoTime() + INSPECT_FOR.toNanos();
-    List<String> readings = new ArrayList<>();
-    while (!finished.get() && System.nanoTime() < deadline) {
-      readings.addAll(stack.runningSandboxConfigs());
-      Thread.sleep(100);
-    }
-    return readings;
-  }
-
-  private static String encodedToken(String secret) {
-    return Base64.getEncoder()
-        .encodeToString(secret.getBytes(StandardCharsets.UTF_8))
-        .replaceAll("=+$", "");
   }
 }

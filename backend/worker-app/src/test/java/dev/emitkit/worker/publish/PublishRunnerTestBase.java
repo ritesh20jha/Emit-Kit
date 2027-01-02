@@ -51,11 +51,20 @@ import java.lang.reflect.InvocationTargetException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.junit.jupiter.api.AfterEach;
@@ -115,6 +124,11 @@ abstract class PublishRunnerTestBase {
   final ListAppender<ILoggingEvent> logs = new ListAppender<>();
   final Logger root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
   Level savedLevel;
+  Logger wire;
+  Level previousWire;
+
+  /** How long a job run is inspected at most. */
+  static final Duration INSPECT_FOR = Duration.ofMinutes(2);
 
   PublishJobPlanner planner;
   PublishJobFinisher finisher;
@@ -208,11 +222,10 @@ abstract class PublishRunnerTestBase {
     var registry =
         new PublishRegistryProperties(
             new PublishRegistryProperties.Npm(npmUrl()),
-            new PublishRegistryProperties.Pypi(
-                "https://upload.pypi.org/legacy/", "https://pypi.org/project/"),
+            new PublishRegistryProperties.Pypi(pypiUrl(), pypiProjectUrl()),
             new PublishRegistryProperties.MavenCentral(
                 "https://central.sonatype.com", "https://repo1.maven.org/maven2"));
-    planner = plannerWith(List.of(new NpmPublisher(registry)));
+    planner = plannerWith(publishers(registry));
     finisher =
         spy(new PublishJobFinisher(jobs, targets, projects, mock(DomainEventPublisher.class)));
     runner = runnerFor(planner);
@@ -222,17 +235,18 @@ abstract class PublishRunnerTestBase {
         .thenReturn(
             Optional.of(
                 new ProjectPublishTarget(
-                    TARGET,
-                    PROJECT,
-                    "src1",
-                    PublishGenerator.TYPESCRIPT,
-                    CREDENTIAL,
-                    PublishMode.ON_MERGE)));
+                    TARGET, PROJECT, "src1", generator(), CREDENTIAL, PublishMode.ON_MERGE)));
     when(credentials.findById(CREDENTIAL))
         .thenReturn(
             Optional.of(
                 new PublishCredential(
-                    CREDENTIAL, ORG, PublishRegistry.NPM, "npm", CIPHERTEXT, "{}", "user1")));
+                    CREDENTIAL,
+                    ORG,
+                    registry(),
+                    registry().name().toLowerCase(Locale.ROOT),
+                    CIPHERTEXT,
+                    "{}",
+                    "user1")));
     project = mock(Project.class);
     when(project.getOrgId()).thenReturn(ORG);
     when(project.getRepoFullName()).thenReturn(REPO);
@@ -260,7 +274,7 @@ abstract class PublishRunnerTestBase {
         .thenAnswer(this::sandboxRuns);
 
     vcs.createRepo("acme", "api", false);
-    seed(REPO, TAG, Map.of(DIR + "package.json", packageJson()));
+    seed(REPO, TAG, packageFiles());
   }
 
   @AfterEach
@@ -288,6 +302,41 @@ abstract class PublishRunnerTestBase {
   /** The package.json at the release tag. */
   String packageJson() {
     return PACKAGE_JSON;
+  }
+
+  /** The publishers the planner knows, built from the registry endpoints. npm by default. */
+  List<RegistryPublisher> publishers(PublishRegistryProperties registries) {
+    return List.of(new NpmPublisher(registries));
+  }
+
+  /** The PyPI upload endpoint the publisher targets. */
+  String pypiUrl() {
+    return "https://upload.pypi.org/legacy/";
+  }
+
+  /** The PyPI project page prefix the publisher links to. */
+  String pypiProjectUrl() {
+    return "https://pypi.org/project/";
+  }
+
+  /** The generator of the target. */
+  PublishGenerator generator() {
+    return PublishGenerator.TYPESCRIPT;
+  }
+
+  /** The registry of the target and of its credential. */
+  PublishRegistry registry() {
+    return PublishRegistry.NPM;
+  }
+
+  /** The package directory at the release tag, with a trailing slash. */
+  String packageDir() {
+    return DIR;
+  }
+
+  /** The package files at the release tag, keyed by their full path. */
+  Map<String, String> packageFiles() {
+    return Map.of(packageDir() + "package.json", packageJson());
   }
 
   // helpers
@@ -364,6 +413,63 @@ abstract class PublishRunnerTestBase {
 
   String storedLog() {
     return new String(storage.objects.get(LOG_KEY), StandardCharsets.UTF_8);
+  }
+
+  /** The shipped config pins the HTTP wire log to INFO. An IT that runs a job does the same. */
+  void pinWireLog() {
+    wire = (Logger) LoggerFactory.getLogger("org.apache.hc.client5.http.wire");
+    previousWire = wire.getLevel();
+    wire.setLevel(Level.INFO);
+  }
+
+  void restoreWireLog() {
+    wire.setLevel(previousWire);
+  }
+
+  /**
+   * Runs the job once while {@code configs} is read in a loop, then checks that the containers were
+   * seen and that no reading holds the secret or its Base64 form. Only the ITs call this: the
+   * readings come from real containers.
+   */
+  void runJobInspecting(Supplier<List<String>> configs, String secret) throws Exception {
+    String encoded = encodedToken(secret);
+    var finished = new AtomicBoolean(false);
+    List<String> readings;
+    try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+      Future<List<String>> inspected = pool.submit(() -> readWhileRunning(configs, finished));
+      try {
+        runner.run(JOB, 1, false);
+      } finally {
+        finished.set(true);
+      }
+      readings = inspected.get(60, TimeUnit.SECONDS);
+    }
+
+    assertThat(readings).as("sandbox containers inspected while running").isNotEmpty();
+    for (String reading : readings) {
+      assertThat(reading).doesNotContain(secret).doesNotContain(encoded);
+    }
+  }
+
+  /**
+   * Reads the configuration of the running sandbox containers until {@code finished} is set, and
+   * returns every reading. The read is bounded, so a job that never ends cannot hang the test.
+   */
+  private static List<String> readWhileRunning(
+      Supplier<List<String>> configs, AtomicBoolean finished) throws InterruptedException {
+    long deadline = System.nanoTime() + INSPECT_FOR.toNanos();
+    List<String> readings = new ArrayList<>();
+    while (!finished.get() && System.nanoTime() < deadline) {
+      readings.addAll(configs.get());
+      Thread.sleep(100);
+    }
+    return readings;
+  }
+
+  static String encodedToken(String secret) {
+    return Base64.getEncoder()
+        .encodeToString(secret.getBytes(StandardCharsets.UTF_8))
+        .replaceAll("=+$", "");
   }
 
   List<String> warnings() {

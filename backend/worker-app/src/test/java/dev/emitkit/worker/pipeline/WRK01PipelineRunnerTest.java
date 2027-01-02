@@ -30,6 +30,8 @@ import dev.emitkit.domain.DomainEventPublisher;
 import dev.emitkit.domain.FeatureFlags;
 import dev.emitkit.domain.GenerationRun;
 import dev.emitkit.domain.GenerationRunRepository;
+import dev.emitkit.domain.LintResult;
+import dev.emitkit.domain.LintResultRepository;
 import dev.emitkit.domain.Organization;
 import dev.emitkit.domain.OrganizationRepository;
 import dev.emitkit.domain.OutputKind;
@@ -42,12 +44,16 @@ import dev.emitkit.domain.ProjectRepository;
 import dev.emitkit.domain.RunEvents;
 import dev.emitkit.domain.RunStatus;
 import dev.emitkit.domain.RunTrigger;
+import dev.emitkit.domain.Severity;
 import dev.emitkit.domain.SpecSnapshot;
 import dev.emitkit.domain.SpecSnapshotRepository;
 import dev.emitkit.domain.SpecSource;
 import dev.emitkit.domain.SpecSourceKind;
 import dev.emitkit.domain.SpecSourceRepository;
 import dev.emitkit.domain.StepName;
+import dev.emitkit.domain.TemplateFinding;
+import dev.emitkit.domain.TemplateOverrideSummary;
+import dev.emitkit.domain.TemplateOverridesOutput;
 import dev.emitkit.domain.User;
 import dev.emitkit.domain.UserRepository;
 import dev.emitkit.domain.VersionStrategy;
@@ -57,11 +63,13 @@ import dev.emitkit.gen.core.Generator;
 import dev.emitkit.gen.core.GeneratorContext;
 import dev.emitkit.gen.core.GeneratorId;
 import dev.emitkit.gen.core.GeneratorOptions;
+import dev.emitkit.gen.core.TemplateOverrides;
 import dev.emitkit.spec.model.ApiModel;
 import dev.emitkit.spec.model.ApiModelJson;
 import dev.emitkit.spec.model.Info;
 import dev.emitkit.vcs.VcsProvider;
 import dev.emitkit.worker.messaging.WorkerProperties;
+import dev.emitkit.worker.steps.FetchOutput;
 import dev.emitkit.worker.steps.GeneratorRegistry;
 import dev.emitkit.worker.steps.RunGeneratorsStep;
 import dev.emitkit.worker.steps.WorkDir;
@@ -102,6 +110,7 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.util.FileSystemUtils;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -135,6 +144,7 @@ class WRK01PipelineRunnerTest {
   @Autowired private SpecSnapshotRepository snapshots;
   @Autowired private SecretCipher cipher;
   @Autowired private ProjectPublishTargetRepository targets;
+  @Autowired private LintResultRepository lintResults;
   @Autowired private JdbcTemplate jdbc;
 
   @TempDir Path workRoot;
@@ -897,6 +907,216 @@ class WRK01PipelineRunnerTest {
       assertThat(run.getFailureCode()).isNull();
     }
 
+    private static final String CLI_INDEX = ".emitkit/templates/cli/index.ts.mustache";
+
+    @Test
+    void noFetchOutput_generatorsReceiveNone() {
+      configure(List.of(OutputKind.CLI), List.of(), null);
+
+      runner().run(runId);
+
+      assertThat(contexts.getFirst().templateOverrides()).isEqualTo(TemplateOverrides.NONE);
+      assertThat(reload().getCurrentStep()).isEqualTo(FINALIZE);
+      assertThat(runOutput().templateOverrides()).isNull();
+      assertThat(lintResults.findByRunId(runId)).isEmpty();
+    }
+
+    @Test
+    void flagOffEmptyMap_generatorsReceiveNone() {
+      configure(List.of(OutputKind.CLI), List.of(), null);
+      withFetchOutput(Map.of());
+
+      runner().run(runId);
+
+      assertThat(contexts.getFirst().templateOverrides()).isEqualTo(TemplateOverrides.NONE);
+      assertThat(runOutput().templateOverrides()).isNull();
+      assertThat(lintResults.findByRunId(runId)).isEmpty();
+    }
+
+    @Test
+    void overridesReachGeneratorsAndSummaryIsStored() {
+      configure(List.of(OutputKind.CLI), List.of(), null);
+      withFetchOutput(Map.of(CLI_INDEX, "{{! emitkit-contract: 1 }}\nX"));
+
+      runner().run(runId);
+
+      assertThat(contexts.getFirst().templateOverrides().sourceOf("cli", "index.ts")).isPresent();
+      TemplateOverridesOutput overrides = runOutput().templateOverrides();
+      assertThat(overrides.overrides())
+          .containsExactly(new TemplateOverrideSummary("cli", "index.ts", CLI_INDEX, 1, false));
+      assertThat(overrides.findings()).isEmpty();
+      assertThat(outdatedRows()).isEmpty();
+    }
+
+    @Test
+    void outdatedOverride_savesWarningLintResult() {
+      configure(List.of(OutputKind.CLI), List.of(), null);
+      withFetchOutput(Map.of(CLI_INDEX, "{{! emitkit-contract: 0 }}\nX"));
+
+      runner().run(runId);
+
+      String message = "template declares contract 0 but generator cli is at contract 1";
+      TemplateOverridesOutput overrides = runOutput().templateOverrides();
+      assertThat(overrides.overrides())
+          .containsExactly(new TemplateOverrideSummary("cli", "index.ts", CLI_INDEX, 0, true));
+      assertThat(overrides.findings())
+          .containsExactly(
+              new TemplateFinding("template-contract-outdated", "WARNING", CLI_INDEX, 1, message));
+      LintResult row = onlyOutdatedRow();
+      assertThat(row.getSeverity()).isEqualTo(Severity.WARNING);
+      assertThat(row.getJsonPath()).isEqualTo(CLI_INDEX);
+      assertThat(row.getMessage()).isEqualTo(message + " (line 1)");
+    }
+
+    @Test
+    void noMarker_savesWarningWithoutLine() {
+      configure(List.of(OutputKind.CLI), List.of(), null);
+      withFetchOutput(Map.of(CLI_INDEX, "X"));
+
+      runner().run(runId);
+
+      TemplateFinding finding = runOutput().templateOverrides().findings().getFirst();
+      assertThat(finding.line()).isNull();
+      assertThat(finding.message())
+          .isEqualTo(
+              "template declares no emitkit-contract version; generator cli is at contract 1");
+      assertThat(onlyOutdatedRow().getMessage()).isEqualTo(finding.message());
+    }
+
+    @Test
+    void overrideForUnselectedGenerator_isIgnoredAndRaisesNoFinding() {
+      String mcpTools = ".emitkit/templates/mcp/tools.ts.mustache";
+      configure(List.of(OutputKind.CLI), List.of(), null);
+      withFetchOutput(Map.of(mcpTools, "{{! emitkit-contract: 0 }}\nX"));
+
+      runner().run(runId);
+
+      TemplateOverridesOutput overrides = runOutput().templateOverrides();
+      assertThat(overrides.overrides())
+          .containsExactly(new TemplateOverrideSummary("mcp", "tools.ts", mcpTools, 0, false));
+      assertThat(overrides.findings()).isEmpty();
+      assertThat(outdatedRows()).isEmpty();
+    }
+
+    @Test
+    void finishedRun_keepsTheSummaryAndDropsTheTemplateContents() {
+      configure(List.of(OutputKind.CLI), List.of(), null);
+      withFetchOutput(Map.of(CLI_INDEX, "X"));
+
+      runner().run(runId);
+
+      assertThat(reload().getCurrentStep()).isEqualTo(FINALIZE);
+      assertThat(StepOutputs.read(reload().getStepOutputs(), FETCH_SPEC, FetchOutput.class))
+          .hasValueSatisfying(fetched -> {
+            assertThat(fetched.commitSha()).isEqualTo("sha");
+            assertThat(fetched.templateOverrides()).isEmpty();
+          });
+      assertThat(runOutput().templateOverrides()).isNotNull();
+    }
+
+    @Test
+    void failedRun_dropsTheTemplateContents() {
+      configure(List.of(OutputKind.CLI), List.of(), null);
+      withFetchOutput(Map.of(CLI_INDEX, "X"));
+      scripts.put(PARSE_SPEC, ctx -> new StepResult.Fail(ErrorCode.SPEC_INVALID, "bad spec"));
+
+      runner().run(runId);
+
+      assertThat(reload().getStatus()).isEqualTo(RunStatus.FAILED);
+      assertThat(StepOutputs.read(reload().getStepOutputs(), FETCH_SPEC, FetchOutput.class))
+          .hasValueSatisfying(fetched -> {
+            assertThat(fetched.commitSha()).isEqualTo("sha");
+            assertThat(fetched.templateOverrides()).isEmpty();
+          });
+    }
+
+    @Test
+    void redeliveredBeforeCommit_withoutWorkDir_regeneratesWithTheOverrides() throws Exception {
+      configure(List.of(OutputKind.CLI), List.of(), null);
+      withFetchOutput(Map.of(CLI_INDEX, "X"));
+      // The first attempt parks after RUN_GENERATORS has saved, before COMMIT_OUTPUT.
+      scripts.put(SYNTAX_CHECK, ctx -> new StepResult.Park());
+      runner().run(runId);
+      assertThat(contexts).hasSize(1);
+      FileSystemUtils.deleteRecursively(workRoot.resolve(runId));
+      scripts.remove(SYNTAX_CHECK);
+
+      runner().run(runId);
+
+      assertThat(contexts).hasSize(2);
+      assertThat(contexts.getLast().templateOverrides().sourceOf("cli", "index.ts")).isPresent();
+      assertThat(reload().getCurrentStep()).isEqualTo(FINALIZE);
+    }
+
+    @Test
+    void retriedStep_doesNotDuplicateLintResultsAndKeepsLintSpecRows() {
+      configure(List.of(OutputKind.CLI), List.of(), null);
+      withFetchOutput(Map.of(CLI_INDEX, "X"));
+      lintResults.saveAndFlush(
+          new LintResult(null, runId, "info-contact", Severity.INFO, "$.info", "no contact"));
+      // Parked before COMMIT_OUTPUT, which drops the template contents the retry needs.
+      scripts.put(SYNTAX_CHECK, ctx -> new StepResult.Park());
+      runner().run(runId);
+      GenerationRun run = reload();
+      run.setStepOutputs(StepOutputs.without(run.getStepOutputs(), RUN_GENERATORS));
+      runs.saveAndFlush(run);
+      scripts.remove(SYNTAX_CHECK);
+
+      runner().run(runId);
+
+      assertThat(contexts).hasSize(2);
+      assertThat(contexts.getLast().templateOverrides().sourceOf("cli", "index.ts")).isPresent();
+      assertThat(reload().getCurrentStep()).isEqualTo(FINALIZE);
+      assertThat(outdatedRows()).hasSize(1);
+      assertThat(lintResults.findByRunId(runId))
+          .anySatisfy(row -> assertThat(row.getRuleId()).isEqualTo("info-contact"));
+    }
+
+    @Test
+    void terminalRun_parksWithoutWritingLintResults() {
+      configure(List.of(OutputKind.CLI), List.of(), null);
+      withFetchOutput(Map.of(CLI_INDEX, "X"));
+      behaviour.put(
+          GeneratorId.CLI,
+          ctx -> {
+            GenerationRun run = reload();
+            run.setStatus(RunStatus.CANCELLED);
+            runs.saveAndFlush(run);
+            return List.of(new GeneratedFile("cli/out.txt", "x", FileKind.GENERATED));
+          });
+
+      runner().run(runId);
+
+      assertThat(reload().getStatus()).isEqualTo(RunStatus.CANCELLED);
+      assertThat(reload().getCurrentStep()).isEqualTo(RUN_GENERATORS);
+      assertThat(order).doesNotContain(FINALIZE);
+      assertThat(lintResults.findByRunId(runId)).isEmpty();
+      assertThat(workRoot.resolve(runId).resolve("files/cli/out.txt")).doesNotExist();
+    }
+
+    /** Saves a FETCH_SPEC output that carries {@code templates}, as a run with the flag on has. */
+    private void withFetchOutput(Map<String, String> templates) {
+      saveOutput(FETCH_SPEC, new FetchOutput("sha", null, templates));
+    }
+
+    /** The output RUN_GENERATORS saved for this run. */
+    private RunGeneratorsStep.Output runOutput() {
+      return StepOutputs.read(
+              reload().getStepOutputs(), RUN_GENERATORS, RunGeneratorsStep.Output.class)
+          .orElseThrow();
+    }
+
+    private List<LintResult> outdatedRows() {
+      return lintResults.findByRunId(runId).stream()
+          .filter(row -> row.getRuleId().equals(TemplateOverrides.OUTDATED_RULE))
+          .toList();
+    }
+
+    private LintResult onlyOutdatedRow() {
+      assertThat(outdatedRows()).hasSize(1);
+      return outdatedRows().getFirst();
+    }
+
     private void configure(List<OutputKind> outputs, List<String> languages, String aiKey) {
       ProjectConfig config = configs.findById(reload().getConfigId()).orElseThrow();
       config.setOutputs(new ArrayList<>(outputs));
@@ -932,6 +1152,8 @@ class WRK01PipelineRunnerTest {
     }
 
     private PipelineRunner runner() {
+      // No FETCH_SPEC output: a null output reads as absent, where the fake's string would not.
+      scripts.put(FETCH_SPEC, ctx -> new StepResult.Continue(null));
       List<PipelineStep> pipeline = new ArrayList<>(steps(RUN_GENERATORS));
       pipeline.add(
           new RunGeneratorsStep(
@@ -941,7 +1163,10 @@ class WRK01PipelineRunnerTest {
               cipher,
               new ChatModelFactory(new AiProperties(defaultModel, Duration.ofSeconds(30), 1)),
               flags,
-              targets));
+              targets,
+              runs,
+              lintResults,
+              transactions));
       return runnerWith(pipeline);
     }
 

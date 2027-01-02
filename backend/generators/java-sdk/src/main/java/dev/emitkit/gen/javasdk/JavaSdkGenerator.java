@@ -13,8 +13,6 @@ import java.util.List;
 /** Emits a Java SDK under {@code {outputDir}sdk/java/}. Output is byte-stable. */
 public final class JavaSdkGenerator implements Generator {
 
-  private static final Templates TEMPLATES = Templates.forGenerator("java-sdk");
-
   /** The exception subclasses the client raises, one per status family. */
   private static final List<ExceptionClass> EXCEPTIONS =
       List.of(
@@ -40,54 +38,57 @@ public final class JavaSdkGenerator implements Generator {
 
   @Override
   public List<GeneratedFile> generate(ApiModel model, GeneratorContext ctx) {
+    Templates templates = Templates.forGenerator(templateName(), ctx.templateOverrides());
     JavaClientView view = JavaClientView.of(model, ctx);
     String root = sdkRoot(ctx.outputDir());
     String src = root + "src/main/java/" + view.packagePath() + "/";
     List<GeneratedFile> files = new ArrayList<>();
-    files.add(generated(root + "build.gradle.kts", "build.gradle.kts", view));
-    files.add(generated(root + "settings.gradle.kts", "settings.gradle.kts", view));
-    files.add(generated(root + "README.md", "README.md", view));
-    files.add(generated(src + view.className() + ".java", "Client.java", view));
-    files.add(generated(src + "ClientConfig.java", "ClientConfig.java", view));
-    files.add(generated(src + "ApiException.java", "ApiException.java", view));
+    files.add(generated(templates, root + "build.gradle.kts", "build.gradle.kts", view));
+    files.add(generated(templates, root + "settings.gradle.kts", "settings.gradle.kts", view));
+    files.add(generated(templates, root + "README.md", "README.md", view));
+    files.add(generated(templates, src + view.className() + ".java", "Client.java", view));
+    files.add(generated(templates, src + "ClientConfig.java", "ClientConfig.java", view));
+    files.add(generated(templates, src + "ApiException.java", "ApiException.java", view));
     for (ExceptionClass exception : EXCEPTIONS) {
       ExceptionView context =
           new ExceptionView(view.packageName(), exception.name(), exception.summary());
       files.add(
           new GeneratedFile(
               src + exception.name() + ".java",
-              TEMPLATES.render("exception-subclass.java", context),
+              templates.render("exception-subclass.java", context),
               FileKind.GENERATED));
     }
     files.add(
         new GeneratedFile(
             src + "custom/package-info.java",
-            TEMPLATES.render("custom-package-info.java", view),
+            templates.render("custom-package-info.java", view),
             FileKind.CUSTOM_STUB));
     JavaTypeRenderer types = new JavaTypeRenderer(model, view.packageName());
     for (JavaTypeRenderer.TypeFile file : types.files()) {
-      files.add(typeFile(src + "model/" + file.name() + ".java", file, types.modelPackage()));
+      files.add(
+          typeFile(templates, src + "model/" + file.name() + ".java", file, types.modelPackage()));
     }
     String resources = view.packageName() + ".resources";
     for (JavaTypeRenderer.TypeFile file : JavaResourceRenderer.files(model, types, view)) {
-      files.add(typeFile(src + "resources/" + file.name() + ".java", file, resources));
+      files.add(typeFile(templates, src + "resources/" + file.name() + ".java", file, resources));
     }
     if (ctx.options().generateTests()) {
-      files.addAll(JavaTests.files(model, view, TEMPLATES, root));
+      files.addAll(JavaTests.files(model, view, templates, root));
     }
     return List.copyOf(files);
   }
 
   /** A model or resource file: the shared skeleton around one top-level type. */
   private static GeneratedFile typeFile(
-      String path, JavaTypeRenderer.TypeFile file, String packageName) {
+      Templates templates, String path, JavaTypeRenderer.TypeFile file, String packageName) {
     FileView view =
         new FileView(packageName, JavaTypeRenderer.importBlock(file.imports()), file.body());
-    return new GeneratedFile(path, TEMPLATES.render("Model.java", view), FileKind.GENERATED);
+    return new GeneratedFile(path, templates.render("Model.java", view), FileKind.GENERATED);
   }
 
-  private static GeneratedFile generated(String path, String template, JavaClientView view) {
-    return new GeneratedFile(path, TEMPLATES.render(template, view), FileKind.GENERATED);
+  private static GeneratedFile generated(
+      Templates templates, String path, String template, JavaClientView view) {
+    return new GeneratedFile(path, templates.render(template, view), FileKind.GENERATED);
   }
 
   /** {@code outputDir} with trailing slashes normalised to one, then {@code sdk/java/}. */

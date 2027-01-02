@@ -26,8 +26,6 @@ import org.jspecify.annotations.Nullable;
  */
 public final class DocsGenerator implements Generator {
 
-  private static final Templates TEMPLATES = Templates.forGenerator("docs");
-
   /** Page file stems are kebab-case. */
   private static final NameStrategy STEMS = NameStrategy.forLanguage(Language.TYPESCRIPT);
 
@@ -41,13 +39,14 @@ public final class DocsGenerator implements Generator {
 
   @Override
   public List<GeneratedFile> generate(ApiModel model, GeneratorContext ctx) {
+    Templates templates = Templates.forGenerator(templateName(), ctx.templateOverrides());
     String root = docsRoot(ctx.outputDir(), ctx.version());
     List<TagGroup> groups = groups(model);
     var files = new ArrayList<GeneratedFile>();
-    files.add(generated(root + "index.md", "index.md", IndexView.of(model, groups)));
+    files.add(generated(templates, root + "index.md", "index.md", IndexView.of(model, groups)));
     for (TagGroup group : groups) {
-      var view = DocsView.of(model, group, aiExamples(ctx, group));
-      files.add(generated(root + group.file(), "tag.md", view));
+      var view = DocsView.of(templates, model, group, aiExamples(ctx, group));
+      files.add(generated(templates, root + group.file(), "tag.md", view));
     }
     return List.copyOf(files);
   }
@@ -103,7 +102,8 @@ public final class DocsGenerator implements Generator {
     return (base.isEmpty() ? "" : base + "/") + "docs/v" + version + "/";
   }
 
-  private static GeneratedFile generated(String path, String template, Object view) {
-    return new GeneratedFile(path, TEMPLATES.render(template, view), FileKind.GENERATED);
+  private static GeneratedFile generated(
+      Templates templates, String path, String template, Object view) {
+    return new GeneratedFile(path, templates.render(template, view), FileKind.GENERATED);
   }
 }

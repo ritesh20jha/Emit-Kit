@@ -16,6 +16,12 @@ public interface LintResultRepository extends JpaRepository<LintResult, String> 
    */
   void deleteByRunId(String runId);
 
+  /**
+   * Deletes the findings of a run with one rule, so a retried RUN_GENERATORS replaces its own
+   * findings and keeps the others. Call inside a transaction.
+   */
+  void deleteByRunIdAndRuleId(String runId, String ruleId);
+
   /** How many findings a run has at each severity. A severity with no findings has no entry. */
   @Query(
       "select new dev.emitkit.domain.SeverityCount(l.severity, count(l))"
