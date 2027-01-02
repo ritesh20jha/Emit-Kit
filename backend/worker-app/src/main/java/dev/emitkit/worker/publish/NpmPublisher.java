@@ -37,7 +37,7 @@ public class NpmPublisher implements RegistryPublisher {
   private final String registry;
 
   public NpmPublisher(PublishRegistryProperties properties) {
-    String url = stripTrailingSlashes(properties.npm().url());
+    String url = PublishText.stripTrailingSlashes(properties.npm().url());
     if (URI.create(url).getHost() == null) {
       throw new IllegalArgumentException(
           "emitkit.publish.registries.npm.url must name a host, got a URL without one");
@@ -129,7 +129,7 @@ public class NpmPublisher implements RegistryPublisher {
       // The version is repo-controlled, so it is shown without control characters and capped.
       throw new PermanentPublishException(
           "package.json version "
-              + PublishMessages.shownVersion(version.asString())
+              + PublishText.shownVersion(version.asString())
               + " does not match release "
               + target.version());
     }
@@ -142,13 +142,5 @@ public class NpmPublisher implements RegistryPublisher {
 
   private static String shellQuote(String value) {
     return "'" + value.replace("'", "'\\''") + "'";
-  }
-
-  private static String stripTrailingSlashes(String url) {
-    String result = url;
-    while (result.endsWith("/")) {
-      result = result.substring(0, result.length() - 1);
-    }
-    return result;
   }
 }

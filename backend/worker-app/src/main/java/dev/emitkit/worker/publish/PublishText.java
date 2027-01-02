@@ -1,11 +1,11 @@
 package dev.emitkit.worker.publish;
 
-/** Text that the publishers put into failure messages. */
-final class PublishMessages {
+/** Text helpers that the publishers share. */
+final class PublishText {
 
   private static final int MAX_SHOWN_VERSION = 64;
 
-  private PublishMessages() {}
+  private PublishText() {}
 
   /**
    * A version read from the repo, ready for an error message. Control characters are dropped and
@@ -19,5 +19,14 @@ final class PublishMessages {
         .limit(MAX_SHOWN_VERSION)
         .forEach(shown::appendCodePoint);
     return shown.toString();
+  }
+
+  /** The URL without its trailing slashes, so a caller can add exactly one. */
+  static String stripTrailingSlashes(String url) {
+    String result = url;
+    while (result.endsWith("/")) {
+      result = result.substring(0, result.length() - 1);
+    }
+    return result;
   }
 }

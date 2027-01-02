@@ -54,7 +54,7 @@ public class PypiPublisher implements RegistryPublisher {
     }
     // Twine takes the repository as configured, trailing slash included.
     this.repository = url;
-    this.projectUrl = stripTrailingSlashes(properties.pypi().projectUrl()) + "/";
+    this.projectUrl = PublishText.stripTrailingSlashes(properties.pypi().projectUrl()) + "/";
   }
 
   @Override
@@ -154,17 +154,9 @@ public class PypiPublisher implements RegistryPublisher {
     if (!version.asString().equals(target.version())) {
       throw new PermanentPublishException(
           "pyproject.toml version "
-              + PublishMessages.shownVersion(version.asString())
+              + PublishText.shownVersion(version.asString())
               + " does not match release "
               + target.version());
     }
-  }
-
-  private static String stripTrailingSlashes(String url) {
-    String result = url;
-    while (result.endsWith("/")) {
-      result = result.substring(0, result.length() - 1);
-    }
-    return result;
   }
 }

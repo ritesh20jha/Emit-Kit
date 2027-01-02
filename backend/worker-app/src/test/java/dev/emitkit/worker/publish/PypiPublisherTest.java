@@ -117,7 +117,7 @@ class PypiPublisherTest {
   }
 
   @Test
-  void classify_exit0_isSucceededWithProjectUrl() {
+  void classify_exit0_isSucceeded() {
     PublishOutcome outcome = publisher(UPLOAD).classify(0, BUILT_100 + "Uploading done\n");
 
     assertThat(outcome.status()).isEqualTo(Status.SUCCEEDED);
@@ -231,6 +231,23 @@ class PypiPublisherTest {
   @Test
   void classify_fileExistsBeforeALaterHttpError_isFailed() {
     PublishOutcome outcome = publisher(UPLOAD).classify(1, FILE_EXISTS_400 + FORBIDDEN_403);
+
+    assertThat(outcome).isEqualTo(new PublishOutcome(Status.FAILED, null));
+  }
+
+  @Test
+  void classify_400OtherReason_afterFileExistsInBuildOutput_isFailed() {
+    // The phrase is only in the build output, and the 400 that twine reports has another reason.
+    PublishOutcome outcome =
+        publisher(UPLOAD)
+            .classify(
+                1,
+                "ERROR    File already exists in dist\n"
+                    + ESC
+                    + "[31mERROR   "
+                    + ESC
+                    + "[0m HTTPError: 400 Bad Request from https://upload.pypi.org/legacy/\n"
+                    + "           The description failed to render in the default format.\n");
 
     assertThat(outcome).isEqualTo(new PublishOutcome(Status.FAILED, null));
   }
