@@ -93,6 +93,8 @@ jmustache = { module = "com.samskivert:jmustache", version.ref = "jmustache" }
 java-diff-utils = { module = "io.github.java-diff-utils:java-diff-utils", version.ref = "java-diff-utils" }
 # Spring Vault needs Jackson on the classpath for its JSON bodies (optional there). Boot 4 manages Jackson 3.
 jackson-databind = { module = "tools.jackson.core:jackson-databind" }
+# Reads pyproject.toml for the PyPI publisher. Version comes from the Boot 4 (Jackson 3) BOM.
+jackson-dataformat-toml = { module = "tools.jackson.dataformat:jackson-dataformat-toml" }
 spring-boot-starter-data-jpa = { module = "org.springframework.boot:spring-boot-starter-data-jpa" }
 spring-boot-starter-data-jpa-test = { module = "org.springframework.boot:spring-boot-starter-data-jpa-test" }
 spring-boot-starter-flyway = { module = "org.springframework.boot:spring-boot-starter-flyway" }
