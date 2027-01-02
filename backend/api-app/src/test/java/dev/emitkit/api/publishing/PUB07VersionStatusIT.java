@@ -43,9 +43,11 @@ class PUB07VersionStatusIT extends AbstractPublishIT {
         target(p, src, PublishGenerator.TYPESCRIPT, PublishMode.ON_MERGE, true);
     GenerationRun run = newRun(p, src, RunTrigger.MANUAL);
     newVersion(run, "1.2.0");
+    // The winner is inserted first. The loser is inserted after it and backdated, so it has the
+    // larger id and only createdAt can pick the winner.
+    PublishJobRecord newer = finished(newJob(run, npm), PublishJobStatus.SUCCEEDED, NPM_URL);
     PublishJobRecord older = finished(newJob(run, npm), PublishJobStatus.FAILED, null);
     backdate(older, Duration.ofDays(1));
-    PublishJobRecord newer = finished(newJob(run, npm), PublishJobStatus.SUCCEEDED, NPM_URL);
 
     listVersions(f, p, src)
         .andExpect(status().isOk())
@@ -98,9 +100,10 @@ class PUB07VersionStatusIT extends AbstractPublishIT {
     ProjectPublishTarget java = target(p, src, PublishGenerator.JAVA, PublishMode.ON_MERGE, true);
     GenerationRun run = newRun(p, src, RunTrigger.MANUAL);
     newVersion(run, "1.0.0");
+    // The winner is inserted first; the loser is backdated, so only createdAt can pick the winner.
+    PublishJobRecord newerJava = finished(newJob(run, java), PublishJobStatus.SUCCEEDED, MAVEN_URL);
     PublishJobRecord olderKotlin = finished(newJob(run, kotlin), PublishJobStatus.FAILED, null);
     backdate(olderKotlin, Duration.ofDays(1));
-    PublishJobRecord newerJava = finished(newJob(run, java), PublishJobStatus.SUCCEEDED, MAVEN_URL);
 
     listVersions(f, p, src)
         .andExpect(status().isOk())
@@ -109,6 +112,31 @@ class PUB07VersionStatusIT extends AbstractPublishIT {
         .andExpect(jsonPath("$[0].publishes[0].status").value("SUCCEEDED"))
         .andExpect(jsonPath("$[0].publishes[0].jobId").value(newerJava.getId()))
         .andExpect(jsonPath("$[0].publishes[0].registryUrl").value(MAVEN_URL));
+  }
+
+  @Test
+  void oneVersion_twoRegistries_listedInRegistryOrder() throws Exception {
+    Fixture f = newOrg();
+    Project p = project(f);
+    String src = defaultSourceId(p);
+    ProjectPublishTarget npm =
+        target(p, src, PublishGenerator.TYPESCRIPT, PublishMode.ON_MERGE, true);
+    ProjectPublishTarget pypi = target(p, src, PublishGenerator.PYTHON, PublishMode.ON_MERGE, true);
+    GenerationRun run = newRun(p, src, RunTrigger.MANUAL);
+    newVersion(run, "1.0.0");
+    // PyPI is inserted first, so the response order cannot come from insertion order.
+    PublishJobRecord pypiJob = finished(newJob(run, pypi), PublishJobStatus.SUCCEEDED, null);
+    PublishJobRecord npmJob = finished(newJob(run, npm), PublishJobStatus.FAILED, null);
+
+    listVersions(f, p, src)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].publishes.length()").value(2))
+        .andExpect(jsonPath("$[0].publishes[0].registry").value("NPM"))
+        .andExpect(jsonPath("$[0].publishes[0].status").value("FAILED"))
+        .andExpect(jsonPath("$[0].publishes[0].jobId").value(npmJob.getId()))
+        .andExpect(jsonPath("$[0].publishes[1].registry").value("PYPI"))
+        .andExpect(jsonPath("$[0].publishes[1].status").value("SUCCEEDED"))
+        .andExpect(jsonPath("$[0].publishes[1].jobId").value(pypiJob.getId()));
   }
 
   @Test

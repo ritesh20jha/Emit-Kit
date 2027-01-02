@@ -96,10 +96,14 @@ public class VersionService {
     Map<String, ProjectPublishTarget> targetsById = targetsOf(runJobs);
     Map<String, EnumMap<PublishRegistry, PublishJobRecord>> newest = new HashMap<>();
     for (PublishJobRecord job : runJobs) {
-      PublishRegistry registry = targetsById.get(job.getTargetId()).getGenerator().registry();
+      ProjectPublishTarget target = targetsById.get(job.getTargetId());
+      if (target == null) {
+        continue;
+      }
       newest
           .computeIfAbsent(job.getRunId(), run -> new EnumMap<>(PublishRegistry.class))
-          .merge(registry, job, (a, b) -> NEWEST.compare(a, b) >= 0 ? a : b);
+          .merge(
+              target.getGenerator().registry(), job, (a, b) -> NEWEST.compare(a, b) >= 0 ? a : b);
     }
     Map<String, List<PublishStatusResponse>> result = new HashMap<>();
     newest.forEach((runId, byRegistry) ->
@@ -110,21 +114,15 @@ public class VersionService {
   }
 
   /**
-   * The targets the jobs publish with, by id. A job always has its target: the foreign key
-   * cascades.
+   * The targets the jobs publish with, by id. A target deleted after the jobs were read is absent,
+   * and its jobs are skipped. The two reads are not locked together, so the delete can fall between
+   * them, and the list must still answer.
    */
   private Map<String, ProjectPublishTarget> targetsOf(List<PublishJobRecord> runJobs) {
     List<String> targetIds =
         runJobs.stream().map(PublishJobRecord::getTargetId).distinct().toList();
-    Map<String, ProjectPublishTarget> byId =
-        targets.findAllById(targetIds).stream()
-            .collect(Collectors.toMap(ProjectPublishTarget::getId, Function.identity()));
-    for (String targetId : targetIds) {
-      if (!byId.containsKey(targetId)) {
-        throw new IllegalStateException("publish job has no target " + targetId);
-      }
-    }
-    return byId;
+    return targets.findAllById(targetIds).stream()
+        .collect(Collectors.toMap(ProjectPublishTarget::getId, Function.identity()));
   }
 
   /** Whether publishing is on for the project's organization. A missing project has none. */
